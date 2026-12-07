@@ -1,0 +1,64 @@
+package com.paylume.hr;
+
+import jakarta.servlet.DispatcherType;
+import java.util.Locale;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+
+@Configuration
+class SecurityConfig {
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    UserDetailsService users(JdbcClient jdbc) {
+        return email -> jdbc.sql("SELECT email, password_hash, role FROM accounts WHERE email = :email")
+                .param("email", email.strip().toLowerCase(Locale.ROOT))
+                .query((row, index) -> User.withUsername(row.getString("email"))
+                        .password(row.getString("password_hash"))
+                        .roles(row.getString("role")).build())
+                .optional().orElseThrow(() -> new UsernameNotFoundException("Account not found"));
+    }
+
+    @Bean
+    SecurityFilterChain security(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(routes -> routes
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/swagger.html", "/assets/**",
+                                "/api/health", "/api/csrf").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
+                        .requestMatchers("/api/companies").hasRole("OWNER")
+                        .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/holidays").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/holidays/*").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/holidays").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/leave").hasAnyRole("MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/reviews", "/api/reviews/*").hasAnyRole("MANAGER", "COMPANY_ADMIN")
+                        .requestMatchers("/api/me", "/api/password", "/api/logout").authenticated()
+                        .anyRequest().denyAll())
+                .formLogin(login -> login.loginPage("/")
+                        .loginProcessingUrl("/api/login")
+                        .usernameParameter("email")
+                        .successHandler((request, response, authentication) -> response.setStatus(204))
+                        .failureHandler((request, response, error) -> response.setStatus(401)))
+                .logout(logout -> logout.logoutUrl("/api/logout")
+                        .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
+                .requestCache(AbstractHttpConfigurer::disable)
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint((request, response, error) -> response.setStatus(401))
+                        .accessDeniedHandler((request, response, error) -> response.setStatus(403)));
+        return http.build();
+    }
+}

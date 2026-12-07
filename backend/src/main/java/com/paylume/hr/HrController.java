@@ -1,0 +1,141 @@
+package com.paylume.hr;
+
+import static org.springframework.http.HttpStatus.CREATED;
+import static org.springframework.http.HttpStatus.NO_CONTENT;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.security.Principal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api")
+class HrController {
+    record Registration(@NotBlank @Size(max = 120) String company, @NotBlank @Size(max = 120) String name,
+                        @NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(min = 12, max = 72) String password) {}
+    record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
+                     @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
+                     @Size(max = 36) String managerId) {}
+    record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
+    record NewLeave(@NotNull HrService.LeaveType type, @NotNull LocalDate start, @NotNull LocalDate end) {}
+    record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
+    record PasswordChange(@NotBlank @Size(max = 72) String current,
+                          @NotBlank @Size(min = 12, max = 72) String replacement) {}
+
+    private final HrService hr;
+
+    HrController(HrService hr) {
+        this.hr = hr;
+    }
+
+    @GetMapping("/health")
+    Map<String, String> health() {
+        return Map.of("status", "up");
+    }
+
+    @GetMapping("/csrf")
+    ResponseEntity<Map<String, String>> csrf(CsrfToken token) {
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(Map.of("header", token.getHeaderName(), "token", token.getToken()));
+    }
+
+    @PostMapping("/register")
+    @ResponseStatus(CREATED)
+    void register(@Valid @RequestBody Registration input) {
+        hr.register(input.company(), input.name(), input.email(), input.password());
+    }
+
+    @GetMapping("/me")
+    HrService.Person me(Principal principal) {
+        return hr.person(principal.getName());
+    }
+
+    @PostMapping("/password")
+    @ResponseStatus(NO_CONTENT)
+    void changePassword(Principal principal, @Valid @RequestBody PasswordChange input, HttpServletRequest request) {
+        hr.changePassword(me(principal), input.current(), input.replacement());
+        request.getSession(false).invalidate();
+        SecurityContextHolder.clearContext();
+    }
+
+    @GetMapping("/companies")
+    List<HrService.Company> companies() {
+        return hr.companies();
+    }
+
+    @GetMapping("/people")
+    List<HrService.Person> people(Principal principal) {
+        return hr.people(me(principal));
+    }
+
+    @PostMapping("/people")
+    @ResponseStatus(CREATED)
+    void addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
+        hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId());
+    }
+
+    @GetMapping("/holidays")
+    List<HrService.Holiday> holidays(Principal principal) {
+        return hr.holidays(me(principal));
+    }
+
+    @PostMapping("/holidays")
+    @ResponseStatus(CREATED)
+    void addHoliday(Principal principal, @Valid @RequestBody NewHoliday input) {
+        hr.addHoliday(me(principal), input.name(), input.date());
+    }
+
+    @DeleteMapping("/holidays/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void deleteHoliday(Principal principal, @PathVariable String id) {
+        hr.deleteHoliday(me(principal), id);
+    }
+
+    @GetMapping("/leave")
+    List<HrService.Leave> leave(Principal principal) {
+        return hr.leave(me(principal));
+    }
+
+    @PostMapping("/leave")
+    @ResponseStatus(CREATED)
+    void requestLeave(Principal principal, @Valid @RequestBody NewLeave input) {
+        hr.requestLeave(me(principal), input.type(), input.start(), input.end());
+    }
+
+    @GetMapping("/reviews")
+    List<HrService.Leave> reviews(Principal principal) {
+        return hr.reviews(me(principal));
+    }
+
+    @PatchMapping("/reviews/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void decide(Principal principal, @PathVariable String id, @Valid @RequestBody Review input) {
+        hr.decide(me(principal), id, input.status(), input.note());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    ResponseEntity<Map<String, String>> knownError(ResponseStatusException error) {
+        String message = error.getReason() == null ? "This request could not be completed." : error.getReason();
+        return ResponseEntity.status(error.getStatusCode()).body(Map.of("message", message));
+    }
+
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    Map<String, String> badInput() {
+        return Map.of("message", "Check the required fields, dates, email format, and length limits.");
+    }
+}

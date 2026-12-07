@@ -1,0 +1,11 @@
+# Competitor and product references
+
+Research checked December 7, 2026. The comparison describes documented product capabilities. Availability can depend on plan and configuration.
+
+| Competitor | What they build | What their leave tools offer | How PayLume compares |
+| --- | --- | --- | --- |
+| Zoho People | A multi-module HR system with employee self-service, attendance, and leave management | Leave requests and history, holiday calendars, balances, compensatory time, manager approvals, and calendar sync | PayLume covers requests, company holidays, status history, and one assigned reviewer. Zoho documents additional leave accounting, compensatory time, and sync. [Employee leave](https://help.zoho.com/portal/en/kb/people/zoho-people-4-0/employee-handbook-zoho-people-4-0/employee-leave/articles/zoho-people-employee-leave) · [Mobile manager approvals](https://help.zoho.com/portal/en/kb/people/mobile/mobile-app-guide/articles/zoho-people-mobile-application-help-guide) |
+| BambooHR | An HR platform with employee records and configurable HR workflows | Time-off requests and approvals, configurable policies and accruals, shared availability, and customization of approval workflows | PayLume provides a direct manager review queue and company calendar. BambooHR documents configurable policies, workflow steps, and shared visibility. [PTO reference](https://partners.bamboohr.com/pto/) · [Platform customization](https://www.bamboohr.com/resources/guides/100-ways-to-customize-bamboohr) |
+| Factorial | A workforce HR platform with role-based absence administration | Employee self-service, manager approvals, bulk assignment, time off in days or hours, and requests to change or cancel approved leave | PayLume covers full-date requests with a single decision. Factorial expands the workflow with partial-day requests, bulk actions, and approved-request changes. [Time-off workflow](https://help.factorialhr.com/en_US/how-to-request-and-assign-time-off) · [Changes and cancellations](https://help.factorialhr.com/absences-approvals/how-to-request-a-change-or-cancellation-of-approved-time-off) |
+
+PayLume’s platform owner view is for operating multiple customer companies. Each company's admin manages its own people and calendar. The architecture folder describes how the Spring Boot implementation enforces those boundaries.

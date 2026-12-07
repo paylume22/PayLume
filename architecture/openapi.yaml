@@ -1,0 +1,368 @@
+openapi: 3.0.3
+info:
+  title: PayLume HR API
+  version: 1.0.0
+  description: |
+    Sign in using POST /api/login. The browser keeps the JSESSIONID cookie.
+    Before any write, obtain X-CSRF-TOKEN from GET /api/csrf in the same session.
+    This Swagger page fetches and applies the token automatically.
+servers:
+  - url: /
+security:
+  - session: []
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      operationId: health
+      summary: Check whether the HTTP service responds
+      security: []
+      responses:
+        '200':
+          description: Service is up
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string, example: up } } }
+  /api/csrf:
+    get:
+      tags: [Session]
+      operationId: getCsrfToken
+      summary: Get the token for this browser session
+      security: []
+      responses:
+        '200':
+          description: CSRF header and token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [header, token]
+                properties:
+                  header: { type: string, example: X-CSRF-TOKEN }
+                  token: { type: string }
+  /api/register:
+    post:
+      tags: [Session]
+      operationId: registerCompany
+      summary: Register a company and its first company admin
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Credentials'
+                - type: object
+                  required: [company, name]
+                  properties:
+                    company: { type: string, maxLength: 120 }
+                    name: { type: string, maxLength: 120 }
+      responses:
+        '201': { description: Company and admin created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/login:
+    post:
+      tags: [Session]
+      operationId: signIn
+      summary: Start a signed-in browser session
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '204': { description: Signed in and session cookie issued }
+        '401': { description: Invalid credentials }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/logout:
+    post:
+      tags: [Session]
+      operationId: signOut
+      summary: End the browser session
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Session ended }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/me:
+    get:
+      tags: [Session]
+      operationId: getCurrentUser
+      summary: Get your user profile and role
+      responses:
+        '200':
+          description: Signed-in user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Person' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/password:
+    post:
+      tags: [Session]
+      operationId: changePassword
+      summary: Change your password and end the current session
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, replacement]
+              properties:
+                current: { type: string, format: password, maxLength: 72 }
+                replacement: { type: string, format: password, minLength: 12, maxLength: 72 }
+      responses:
+        '204': { description: Password changed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/companies:
+    get:
+      tags: [Owner]
+      operationId: listCompanies
+      summary: List registered companies and account counts
+      description: Platform owner only.
+      responses:
+        '200':
+          description: Company summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+                    createdOn: { type: string, format: date }
+                    peopleCount: { type: integer, format: int64 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/people:
+    get:
+      tags: [People]
+      operationId: listPeople
+      summary: List your company’s team members
+      description: Company admin only.
+      responses:
+        '200':
+          description: Company team directory
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Person' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [People]
+      operationId: addPerson
+      summary: Create a manager or employee account
+      description: Company admin only. An employee needs a manager from the same company.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Credentials'
+                - type: object
+                  required: [name, role]
+                  properties:
+                    name: { type: string, maxLength: 120 }
+                    role: { type: string, enum: [MANAGER, EMPLOYEE] }
+                    managerId: { type: string, format: uuid, description: Required for employees }
+      responses:
+        '201': { description: Account created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/holidays:
+    get:
+      tags: [Holidays]
+      operationId: listHolidays
+      summary: List holidays published by your company
+      responses:
+        '200':
+          description: Company calendar in date order
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Holiday' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Holidays]
+      operationId: publishHoliday
+      summary: Publish a company holiday
+      description: Company admin only. A company can publish one entry per date.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, date]
+              properties:
+                name: { type: string, maxLength: 120 }
+                date: { type: string, format: date }
+      responses:
+        '201': { description: Holiday created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/holidays/{id}:
+    delete:
+      tags: [Holidays]
+      operationId: removeHoliday
+      summary: Remove a holiday from your company calendar
+      description: Company admin only.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Holiday removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/leave:
+    get:
+      tags: [Leave]
+      operationId: listOwnLeave
+      summary: Read your leave request history
+      description: Employees and managers.
+      responses:
+        '200':
+          description: Your requests
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Leave' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Leave]
+      operationId: requestLeave
+      summary: Send a leave request to your assigned reviewer
+      description: Employees and managers. Date ranges are inclusive.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeaveDates' }
+      responses:
+        '201': { description: Pending request created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/reviews:
+    get:
+      tags: [Approvals]
+      operationId: listAssignedReviews
+      summary: List requests assigned to you, with pending first
+      description: Managers and company admins.
+      responses:
+        '200':
+          description: Assigned reviews and decisions
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Leave' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/reviews/{id}:
+    patch:
+      tags: [Approvals]
+      operationId: decideReview
+      summary: Approve or reject a pending request assigned to you
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [APPROVED, REJECTED] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '204': { description: Decision saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: JSESSIONID }
+  parameters:
+    Csrf:
+      in: header
+      name: X-CSRF-TOKEN
+      description: Required by the server. The local Swagger UI adds it automatically.
+      schema: { type: string }
+    Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Unauthorized: { description: Sign-in required }
+    Forbidden: { description: Role is forbidden or CSRF token is invalid or absent }
+    BadRequest:
+      description: Invalid selection or input
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Record is missing or outside the actor’s scope
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: Duplicate record, overlapping request, or state conflict
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties: { message: { type: string } }
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254, example: hr@example.test }
+        password: { type: string, format: password, minLength: 12, maxLength: 72, description: Maximum of 72 UTF-8 bytes }
+    Person:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE] }
+        companyId: { type: string, format: uuid, nullable: true }
+        companyName: { type: string, nullable: true }
+        managerId: { type: string, format: uuid, nullable: true }
+        managerName: { type: string, nullable: true }
+    Holiday:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        date: { type: string, format: date }
+    LeaveDates:
+      type: object
+      required: [type, start, end]
+      properties:
+        type: { type: string, enum: [ANNUAL, SICK, PERSONAL, OTHER] }
+        start: { type: string, format: date }
+        end: { type: string, format: date }
+    Leave:
+      allOf:
+        - $ref: '#/components/schemas/LeaveDates'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            employeeName: { type: string }
+            reviewerName: { type: string }
+            status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
+            reviewNote: { type: string, nullable: true }

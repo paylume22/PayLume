@@ -1,0 +1,42 @@
+# Low-level design
+
+## Backend components
+
+| Component | Responsibility |
+| --- | --- |
+| `SecurityConfig` | Spring Security form login, cookie session, CSRF and route-level role checks |
+| `HrController` | JSON input records, validation, business routes, and error mapping |
+| `HrService` | Owner initialization, tenant-scoped JDBC queries, assignments, and state transitions |
+| `schema.sql` | Initial tables, tenant foreign keys, uniqueness, and indexes |
+
+## Data model
+
+```mermaid
+erDiagram
+    COMPANY ||--o{ ACCOUNT : contains
+    COMPANY ||--o{ HOLIDAY : publishes
+    COMPANY ||--o{ LEAVE_REQUEST : owns
+    ACCOUNT o|--o{ ACCOUNT : supervises
+    ACCOUNT ||--o{ LEAVE_REQUEST : submits
+    ACCOUNT ||--o{ LEAVE_REQUEST : reviews
+```
+
+| Entity | Keys and stored data |
+| --- | --- |
+| Company | ID, display name, registration date |
+| Account | ID, globally unique normalized email, name, BCrypt hash, role, optional company and reviewer |
+| Holiday | ID, company, name, date. Date is unique within the company. |
+| Leave request | ID, company, requester, reviewer, type, start and end, status, created and decided timestamps, optional review note |
+
+Composite foreign keys bind reporting lines, requesters, and reviewers to the same company. UUIDs are generated server-side. The leave indexes cover company and actor lookups ordered by creation time.
+
+## Invariants and error handling
+
+- Registration writes the company and its initial admin in one transaction.
+- Account email is trimmed and lowercased. BCrypt input is limited to 72 UTF-8 bytes. Changing a password ends the active session used for that change.
+- Creating a leave request locks the requester’s account during overlap validation and insert. Pending and approved requests occupy their inclusive date ranges.
+- The assigned reviewer is captured when a request is submitted. A scoped conditional update moves only Pending requests to Approved or Rejected. Repeated decisions return a conflict.
+- Authorization failures use 401 for sign-in and 403 for role or CSRF failure. Business errors return a JSON message with 400, 404, or 409. Cross-company records are outside the caller’s scope and return 404 on record-level operations.
+- The app uses date-only holiday and leave values. Database timestamps capture creation and decision instants.
+
+The [OpenAPI contract](openapi.yaml) describes payloads and status codes. The [smoke test](../deployment-and-setup/smoke-test.mjs) exercises role restrictions, the employee-to-manager and manager-to-admin paths, and isolation across two companies.

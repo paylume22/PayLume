@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: paylume-hr
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./deployment-and-setup/Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_JDBC_URL
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: PAYLUME_OWNER_EMAIL
+        sync: false
+      - key: PAYLUME_OWNER_PASSWORD
+        sync: false
