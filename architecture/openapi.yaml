@@ -184,6 +184,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/people/{id}/manager:
+    patch:
+      tags: [People]
+      operationId: reassignManager
+      summary: Change an employee’s reporting manager
+      description: Company admin only. Existing requests retain their assigned reviewer.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [managerId]
+              properties:
+                managerId: { type: string, format: uuid }
+      responses:
+        '204': { description: Reporting manager saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/audit:
+    get:
+      tags: [Audit]
+      operationId: listCompanyAudit
+      summary: List the latest 100 administrative events for your company
+      description: Company admin only. Events cover registration, account creation, reporting changes, and holidays.
+      responses:
+        '200':
+          description: Company events ordered newest first
+          content:
+            application/json:
+              schema: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/AuditEvent' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/holidays:
     get:
       tags: [Holidays]
@@ -220,6 +256,29 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/holidays/{id}:
+    patch:
+      tags: [Holidays]
+      operationId: editHoliday
+      summary: Update a company holiday’s name and date
+      description: Company admin only. The new date must be available in the company calendar.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, date]
+              properties:
+                name: { type: string, maxLength: 120 }
+                date: { type: string, format: date }
+      responses:
+        '204': { description: Holiday saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
     delete:
       tags: [Holidays]
       operationId: removeHoliday
@@ -231,6 +290,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/leave-types:
+    get:
+      tags: [Leave]
+      operationId: listLeaveTypes
+      summary: List available built-in and company leave types
+      description: Company admins, managers, and employees.
+      responses:
+        '200':
+          description: Available leave types
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/LeaveType' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Leave]
+      operationId: addLeaveType
+      summary: Create a custom paid or unpaid leave type for your company
+      description: Company admin only. The name must be unique within the company and distinct from built-in names.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, paid]
+              properties:
+                name: { type: string, maxLength: 80 }
+                paid: { type: boolean }
+      responses:
+        '201': { description: Leave type created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/leave:
     get:
       tags: [Leave]
@@ -322,6 +417,18 @@ components:
       description: Duplicate record, overlapping request, or state conflict
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   schemas:
+    AuditEvent:
+      type: object
+      required: [id, actorName, action, targetId, targetLabel, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorName: { type: string }
+        action:
+          type: string
+          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
+        targetId: { type: string, format: uuid }
+        targetLabel: { type: string }
+        createdAt: { type: string, format: date-time }
     Error:
       type: object
       required: [message]
@@ -349,11 +456,19 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         date: { type: string, format: date }
+    LeaveType:
+      type: object
+      required: [id, name, paid, builtIn]
+      properties:
+        id: { type: string, maxLength: 36, example: CASUAL }
+        name: { type: string, example: Casual leave }
+        paid: { type: boolean }
+        builtIn: { type: boolean }
     LeaveDates:
       type: object
       required: [type, start, end]
       properties:
-        type: { type: string, enum: [ANNUAL, SICK, PERSONAL, OTHER] }
+        type: { type: string, maxLength: 36, example: CASUAL, description: Leave type ID returned by GET /api/leave-types }
         start: { type: string, format: date }
         end: { type: string, format: date }
     Leave:
@@ -364,5 +479,7 @@ components:
             id: { type: string, format: uuid }
             employeeName: { type: string }
             reviewerName: { type: string }
+            typeName: { type: string }
+            paid: { type: boolean }
             status: { type: string, enum: [PENDING, APPROVED, REJECTED] }
             reviewNote: { type: string, nullable: true }

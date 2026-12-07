@@ -1,26 +1,38 @@
 import { cloneElement, useCallback, useEffect, useId, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from './api.js'
+import Calendar from './Calendar.jsx'
 import './styles.css'
 
 const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company admin', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
-const leaveTypes = { ANNUAL: 'Annual leave', SICK: 'Sick leave', PERSONAL: 'Personal leave', OTHER: 'Other leave' }
 const routes = {
   overview: ['◈', 'Overview'],
-  holidays: ['▦', 'Holidays'],
+  holidays: ['▦', 'Calendar'],
+  'leave-types': ['◫', 'Leave types'],
   leave: ['◷', 'My leave'],
   reviews: ['✓', 'Approvals'],
   people: ['◎', 'People'],
+  audit: ['≡', 'Audit log'],
   companies: ['▤', 'Companies'],
   account: ['⚙', 'Account'],
 }
 const sections = {
   OWNER: ['companies'],
-  COMPANY_ADMIN: ['holidays', 'reviews', 'people'],
+  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'audit'],
   MANAGER: ['holidays', 'leave', 'reviews'],
   EMPLOYEE: ['holidays', 'leave'],
 }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const auditActions = {
+  COMPANY_REGISTERED: 'Company registered',
+  ACCOUNT_CREATED: 'Account created',
+  MANAGER_CHANGED: 'Reporting manager changed',
+  HOLIDAY_ADDED: 'Holiday published',
+  HOLIDAY_UPDATED: 'Holiday edited',
+  HOLIDAY_REMOVED: 'Holiday removed',
+  LEAVE_TYPE_ADDED: 'Leave type added',
+}
 const formatDate = (value) => dateFormat.format(new Date(`${value}T00:00:00Z`))
 const statusLabel = (value) => value[0] + value.slice(1).toLowerCase()
 const formValues = (event) => Object.fromEntries(new FormData(event.currentTarget))
@@ -134,7 +146,7 @@ function LeaveTable({ list, reviewing = false }) {
   return <Table headings={[reviewing ? 'Employee' : 'Reviewer', 'Leave type', 'Dates', 'Status', 'Decision note']}
     empty={reviewing ? 'No completed decisions.' : 'You haven’t submitted a leave request yet.'}
     rows={list.map((item) => ({ id: item.id, cells: [
-      reviewing ? item.employeeName : item.reviewerName, leaveTypes[item.type], dateRange(item),
+      reviewing ? item.employeeName : item.reviewerName, <>{item.typeName}<small className="cell-detail">{item.paid ? 'Paid' : 'Unpaid'}</small></>, dateRange(item),
       <span className={`badge ${item.status.toLowerCase()}`}>{statusLabel(item.status)}</span>,
       item.reviewNote || '—',
     ] }))} />
@@ -146,9 +158,11 @@ function dateRange(item) {
 
 const pagePaths = {
   holidays: '/holidays', leave: '/leave', reviews: '/reviews', people: '/people', companies: '/companies',
+  audit: '/audit', profile: '/me',
+  'leave-types': '/leave-types',
 }
 
-function Overview({ user, data, navigate }) {
+function Overview({ user, data, navigate, onRequest }) {
   const today = localToday()
   const options = {
     companies: ['Registered companies', data.companies?.length],
@@ -156,8 +170,8 @@ function Overview({ user, data, navigate }) {
     leave: ['My pending requests', data.leave?.filter((item) => item.status === 'PENDING').length],
     reviews: ['Awaiting my decision', data.reviews?.filter((item) => item.status === 'PENDING').length],
     people: ['Company members', data.people?.length],
+    audit: ['Recent audit events', data.audit?.length],
   }
-  const upcoming = data.holidays?.filter((day) => day.date >= today).slice(0, 4)
   return <>
     <div className="overview-banner">
       <span className="eyebrow">{user.companyName || 'PAYLUME PLATFORM'}</span>
@@ -168,18 +182,17 @@ function Overview({ user, data, navigate }) {
       <span className="metric-icon" aria-hidden="true">{routes[section][0]}</span>
       <span className="metric-value">{options[section][1]}</span><span>{options[section][0]}</span>
     </button>)}</div>
-    {upcoming && <Panel title="Next company holidays">
-      <Table headings={['Holiday', 'Date']} empty="No upcoming holidays have been published."
-        rows={upcoming.map((day) => ({ id: day.id, cells: [day.name, formatDate(day.date)] }))} />
-    </Panel>}
+    {data.holidays && <Calendar holidays={data.holidays} leave={data.leave} today={today}
+      canRequest={Boolean(data.leave)} onRequest={onRequest} />}
   </>
 }
 
-function Holidays({ list, editable, refresh }) {
+function Holidays({ list, leave, editable, refresh, onRequest }) {
   const currentYear = localToday().slice(0, 4)
   const [year, setYear] = useState(currentYear)
   const [error, setError] = useState('')
   const [changing, setChanging] = useState(false)
+  const [editing, setEditing] = useState(null)
   const years = [...new Set([currentYear, ...list.map((day) => day.date.slice(0, 4))])].sort()
   const selected = years.includes(year) ? year : currentYear
 
@@ -198,10 +211,19 @@ function Holidays({ list, editable, refresh }) {
   }
 
   return <>
-    {editable && <Panel title="Publish a holiday">
-      <ActionForm className="panel-form" button="Add holiday" onSave={(body) => api('/holidays', { method: 'POST', body })}
-        onSuccess={refresh}>
-        <div className="form-grid"><Field label="Holiday name" name="name" maxLength={120} /><Field label="Date" name="date" type="date" /></div>
+    <Calendar holidays={list} leave={leave} today={localToday()} canRequest={!editable} onRequest={onRequest} />
+    {editable && <Panel title={editing ? 'Edit holiday' : 'Publish a holiday'}>
+      <ActionForm key={editing?.id || 'new'} className="panel-form" button={editing ? 'Save changes' : 'Add holiday'}
+        onSave={async (body) => {
+          await api(editing ? `/holidays/${editing.id}` : '/holidays', { method: editing ? 'PATCH' : 'POST', body })
+          setYear(body.date.slice(0, 4))
+        }}
+        onSuccess={() => { setEditing(null); refresh() }}>
+        <div className="form-grid">
+          <Field label="Holiday name" name="name" maxLength={120} defaultValue={editing?.name} autoFocus={Boolean(editing)} />
+          <Field label="Date" name="date" type="date" defaultValue={editing?.date} />
+        </div>
+        {editing && <button type="button" className="text-button" onClick={() => setEditing(null)}>Cancel edit</button>}
       </ActionForm>
     </Panel>}
     <Panel title="Company holiday calendar">
@@ -211,7 +233,10 @@ function Holidays({ list, editable, refresh }) {
       {error && <p className="feedback error panel-inset" role="alert">{error}</p>}
       <Table headings={editable ? ['Holiday', 'Date', 'Action'] : ['Holiday', 'Date']} empty={`No holidays published for ${selected}.`}
         rows={list.filter((day) => day.date.startsWith(selected)).map((day) => ({ id: day.id, cells: editable
-          ? [day.name, formatDate(day.date), <button className="text-button danger" disabled={changing} onClick={() => remove(day)}>Remove</button>]
+          ? [day.name, formatDate(day.date), <div className="row-actions">
+            <button className="text-button" aria-label={`Edit ${day.name}`} onClick={() => setEditing(day)}>Edit</button>
+            <button className="text-button danger" aria-label={`Remove ${day.name}`} disabled={changing} onClick={() => remove(day)}>Remove</button>
+          </div>]
           : [day.name, formatDate(day.date)] }))} />
     </Panel>
   </>
@@ -219,7 +244,9 @@ function Holidays({ list, editable, refresh }) {
 
 function People({ list, refresh }) {
   const [role, setRole] = useState('MANAGER')
+  const [employeeId, setEmployeeId] = useState(null)
   const managers = list.filter((person) => person.role === 'MANAGER')
+  const employee = list.find((person) => person.id === employeeId)
   const selectedRole = managers.length ? role : 'MANAGER'
   return <>
     <Panel title="Add a team member" description="Share the initial password privately. Team members can change it from Account.">
@@ -238,21 +265,54 @@ function People({ list, refresh }) {
         {!managers.length && <p className="muted">Create a manager first so employees have an approver.</p>}
       </ActionForm>
     </Panel>
+    {employee && <Panel title={`Change manager for ${employee.name}`} description="New requests go to the selected manager. Existing requests stay with their original reviewer.">
+      <ActionForm key={employee.id} className="panel-form" button="Save manager"
+        onSuccess={() => { setEmployeeId(null); refresh() }}
+        onSave={(body) => api(`/people/${employee.id}/manager`, { method: 'PATCH', body })}>
+        <Field label="New reporting manager"><select name="managerId" defaultValue={employee.managerId} autoFocus required>
+          {managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
+        </select></Field>
+        <button type="button" className="text-button" onClick={() => setEmployeeId(null)}>Cancel</button>
+      </ActionForm>
+    </Panel>}
     <Panel title="Team directory">
-      <Table headings={['Name', 'Email', 'Role', 'Reports to']} empty="No team members."
-        rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, roleNames[person.role], person.managerName || '—'] }))} />
+      <Table headings={['Name', 'Email', 'Role', 'Reports to', 'Action']} empty="No team members."
+        rows={list.map((person) => ({ id: person.id, cells: [
+          person.name, person.email, roleNames[person.role], person.managerName || '—',
+          person.role === 'EMPLOYEE' && <button className="text-button" aria-label={`Change manager for ${person.name}`}
+            onClick={() => setEmployeeId(person.id)}>Change manager</button>,
+        ] }))} />
     </Panel>
   </>
 }
 
-function MyLeave({ user, list, refresh }) {
+function LeaveTypes({ list, refresh }) {
+  return <>
+    <Panel title="Add a leave type" description="Company members can select this type when requesting leave. The pay classification is recorded on each request.">
+      <ActionForm className="panel-form" button="Add leave type" onSuccess={refresh}
+        onSave={({ name, paid }) => api('/leave-types', { method: 'POST', body: { name, paid: paid === 'true' } })}>
+        <div className="form-grid">
+          <Field label="Leave type name" name="name" maxLength={80} placeholder="e.g. Study leave" />
+          <Field label="Pay classification"><select name="paid" defaultValue="true"><option value="true">Paid</option><option value="false">Unpaid</option></select></Field>
+        </div>
+      </ActionForm>
+    </Panel>
+    <Panel title="Available leave types">
+      <Table headings={['Leave type', 'Pay classification', 'Source']} empty="No leave types."
+        rows={list.map((type) => ({ id: type.id, cells: [type.name, type.paid ? 'Paid' : 'Unpaid', type.builtIn ? 'Built in' : 'Company'] }))} />
+    </Panel>
+  </>
+}
+
+function MyLeave({ user, list, types, refresh, requestedDate }) {
   return <>
     <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}.`}>
       <ActionForm className="panel-form" button="Submit request" onSuccess={refresh}
         onSave={(body) => api('/leave', { method: 'POST', body })}>
         <div className="form-grid three">
-          <Field label="Leave type"><select name="type">{Object.entries(leaveTypes).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></Field>
-          <Field label="Start date" name="start" type="date" /><Field label="End date" name="end" type="date" />
+          <Field label="Leave type"><select name="type">{types.map((type) => <option key={type.id} value={type.id}>{type.name} · {type.paid ? 'Paid' : 'Unpaid'}</option>)}</select></Field>
+          <Field label="Start date" name="start" type="date" defaultValue={requestedDate} />
+          <Field label="End date" name="end" type="date" defaultValue={requestedDate} />
         </div>
       </ActionForm>
     </Panel>
@@ -266,7 +326,7 @@ function Reviews({ list, refresh }) {
     <Panel title="Pending requests">
       {!pending.length && <p className="empty">You’re up to date. No requests need your decision.</p>}
       {pending.map((item) => <div className="review" key={item.id}>
-        <div><h3>{item.employeeName}</h3><p>{leaveTypes[item.type]} · {dateRange(item)}</p></div>
+        <div><h3>{item.employeeName}</h3><p>{item.typeName} · {item.paid ? 'Paid' : 'Unpaid'} · {dateRange(item)}</p></div>
         <ActionForm button="Save decision" onSuccess={refresh}
           onSave={(body) => api(`/reviews/${item.id}`, { method: 'PATCH', body })}>
           <div className="form-grid">
@@ -282,7 +342,7 @@ function Reviews({ list, refresh }) {
   </>
 }
 
-function Page({ page, user, navigate, onSignOut }) {
+function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -290,7 +350,9 @@ function Page({ page, user, navigate, onSignOut }) {
 
   useEffect(() => {
     let active = true
-    const keys = page === 'overview' ? sections[user.role] : page === 'account' ? [] : [page]
+    const keys = page === 'overview' ? sections[user.role] : page === 'account' ? []
+      : page === 'leave' ? ['leave', 'profile', 'leave-types']
+      : page === 'holidays' && sections[user.role].includes('leave') ? ['holidays', 'leave'] : [page]
     Promise.all(keys.map(async (key) => [key, await api(pagePaths[key])]))
       .then((values) => { if (active) { setData(Object.fromEntries(values)); setError('') } })
       .catch((failure) => {
@@ -305,10 +367,17 @@ function Page({ page, user, navigate, onSignOut }) {
   if (!data) return <p role="status" className="muted">Loading…</p>
 
   switch (page) {
-    case 'overview': return <Overview user={user} data={data} navigate={navigate} />
-    case 'holidays': return <Holidays list={data.holidays} editable={user.role === 'COMPANY_ADMIN'} refresh={refresh} />
+    case 'overview': return <Overview user={user} data={data} navigate={navigate} onRequest={onRequest} />
+    case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={user.role === 'COMPANY_ADMIN'} refresh={refresh} onRequest={onRequest} />
+    case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} refresh={refresh} />
-    case 'leave': return <MyLeave user={user} list={data.leave} refresh={refresh} />
+    case 'leave': return <MyLeave user={data.profile} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
+    case 'audit': return <Panel title="Company audit log" description="Showing the latest 100 administrative events.">
+      <Table headings={['When', 'Performed by', 'Action', 'Record']} empty="No events have been recorded yet."
+        rows={data.audit.map((event) => ({ id: event.id, cells: [
+          auditTime.format(new Date(event.createdAt)), event.actorName, auditActions[event.action] || event.action, event.targetLabel,
+        ] }))} />
+    </Panel>
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
@@ -326,9 +395,18 @@ function Page({ page, user, navigate, onSignOut }) {
 
 function Workspace({ user, onSignOut }) {
   const [page, setPage] = useState('overview')
+  const [requestedDate, setRequestedDate] = useState('')
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
-  const available = ['overview', ...sections[user.role], 'account']
+  const available = ['overview', ...sections[user.role], ...(user.role === 'COMPANY_ADMIN' ? ['leave-types'] : []), 'account']
+  function navigate(destination) {
+    setRequestedDate('')
+    setPage(destination)
+  }
+  function requestOn(date) {
+    setRequestedDate(date)
+    setPage('leave')
+  }
   async function signOut() {
     setError('')
     setSigningOut(true)
@@ -345,7 +423,7 @@ function Workspace({ user, onSignOut }) {
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar">
       <Brand />
-      <nav aria-label="Workspace">{available.map((item) => <button key={item} onClick={() => setPage(item)} aria-current={page === item ? 'page' : undefined}>
+      <nav aria-label="Workspace">{available.map((item) => <button key={item} onClick={() => navigate(item)} aria-current={page === item ? 'page' : undefined}>
         <span aria-hidden="true">{routes[item][0]}</span>{routes[item][1]}
       </button>)}</nav>
       <div className="sidebar-footer">
@@ -357,7 +435,7 @@ function Workspace({ user, onSignOut }) {
       <header className="page-header"><div><p className="eyebrow">{user.companyName || 'PLATFORM ADMINISTRATION'}</p>
         <h1>{routes[page][1]}</h1></div><button className="secondary" disabled={signingOut} onClick={signOut}>Sign out</button></header>
       {error && <p className="feedback error" role="alert">{error}</p>}
-      <Page key={page} page={page} user={user} navigate={setPage} onSignOut={onSignOut} />
+      <Page key={page} page={page} user={user} navigate={navigate} onSignOut={onSignOut} requestedDate={requestedDate} onRequest={requestOn} />
     </main>
   </div>
 }

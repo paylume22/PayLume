@@ -2,6 +2,7 @@
 
 - [High-level design](HLD.md) covers the system, deployment topology, and trust boundaries.
 - [Low-level design](LLD.md) covers components, persistence, authorization, and request transitions.
+- [Security and access management](SECURITY.md) explains authentication, company isolation, audit events, and production controls.
 - [OpenAPI 3.0 contract](openapi.yaml) documents the public API.
 - [Swagger UI](http://localhost:8080/swagger.html) runs locally once the packaged application is started. With Vite and Spring Boot running separately, use [port 5173](http://localhost:5173/swagger.html).
 

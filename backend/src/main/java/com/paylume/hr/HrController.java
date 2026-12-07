@@ -31,7 +31,9 @@ class HrController {
                      @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
                      @Size(max = 36) String managerId) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
-    record NewLeave(@NotNull HrService.LeaveType type, @NotNull LocalDate start, @NotNull LocalDate end) {}
+    record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
+    record NewLeave(@NotBlank @Size(max = 36) String type, @NotNull LocalDate start, @NotNull LocalDate end) {}
+    record NewLeaveType(@NotBlank @Size(max = 80) String name, @NotNull Boolean paid) {}
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
     record PasswordChange(@NotBlank @Size(max = 72) String current,
                           @NotBlank @Size(min = 12, max = 72) String replacement) {}
@@ -88,6 +90,17 @@ class HrController {
         hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId());
     }
 
+    @PatchMapping("/people/{id}/manager")
+    @ResponseStatus(NO_CONTENT)
+    void reassignManager(Principal principal, @PathVariable String id, @Valid @RequestBody ManagerChange input) {
+        hr.reassignManager(me(principal), id, input.managerId());
+    }
+
+    @GetMapping("/audit")
+    List<HrService.AuditEvent> audit(Principal principal) {
+        return hr.auditEvents(me(principal));
+    }
+
     @GetMapping("/holidays")
     List<HrService.Holiday> holidays(Principal principal) {
         return hr.holidays(me(principal));
@@ -99,6 +112,12 @@ class HrController {
         hr.addHoliday(me(principal), input.name(), input.date());
     }
 
+    @PatchMapping("/holidays/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void editHoliday(Principal principal, @PathVariable String id, @Valid @RequestBody NewHoliday input) {
+        hr.editHoliday(me(principal), id, input.name(), input.date());
+    }
+
     @DeleteMapping("/holidays/{id}")
     @ResponseStatus(NO_CONTENT)
     void deleteHoliday(Principal principal, @PathVariable String id) {
@@ -108,6 +127,17 @@ class HrController {
     @GetMapping("/leave")
     List<HrService.Leave> leave(Principal principal) {
         return hr.leave(me(principal));
+    }
+
+    @GetMapping("/leave-types")
+    List<HrService.LeaveType> leaveTypes(Principal principal) {
+        return hr.leaveTypes(me(principal));
+    }
+
+    @PostMapping("/leave-types")
+    @ResponseStatus(CREATED)
+    void addLeaveType(Principal principal, @Valid @RequestBody NewLeaveType input) {
+        hr.addLeaveType(me(principal), input.name(), input.paid());
     }
 
     @PostMapping("/leave")

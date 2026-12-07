@@ -48,3 +48,29 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 
 CREATE INDEX IF NOT EXISTS leave_by_employee ON leave_requests(company_id, employee_id, created_at);
 CREATE INDEX IF NOT EXISTS leave_by_reviewer ON leave_requests(company_id, reviewer_id, created_at);
+
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_code VARCHAR(36);
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_name VARCHAR(80);
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_paid BOOLEAN;
+
+CREATE TABLE IF NOT EXISTS company_leave_types (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    name VARCHAR(80) NOT NULL,
+    name_key VARCHAR(160) NOT NULL,
+    paid BOOLEAN NOT NULL,
+    UNIQUE (company_id, name_key)
+);
+
+CREATE TABLE IF NOT EXISTS company_audit_events (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    actor_id VARCHAR(36) NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    target_id VARCHAR(36) NOT NULL,
+    target_label VARCHAR(120) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, actor_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS audit_by_company ON company_audit_events(company_id, created_at, id);
