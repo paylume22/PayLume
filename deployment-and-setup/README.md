@@ -1,5 +1,8 @@
 # Local setup and free hosting
 
+- [Free and free-allowance hosting](FREE-HOSTING.md) lists step-by-step pilot deployments and their limits.
+- [Paid enterprise hosting](ENTERPRISE-HOSTING.md) compares managed production routes and lists launch criteria.
+
 ## Local development
 
 Install Java 21, Maven 3.6.3 or later, and Node.js 22.12+ (22 LTS is the Docker default). The commands below run from the repository root in PowerShell.
