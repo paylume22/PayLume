@@ -41,6 +41,7 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
                         .requestMatchers("/api/companies").hasRole("OWNER")
                         .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/manager").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/audit").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/holidays").hasRole("COMPANY_ADMIN")

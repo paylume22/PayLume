@@ -184,6 +184,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+    /api/people/{id}:
+      patch:
+        tags: [People]
+        operationId: updateEmployee
+        summary: Edit an employee profile and reporting manager
+        description: Company admin only. Manager must belong to the same company. Existing leave requests retain their assigned reviewer.
+        parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, email, managerId]
+                properties:
+                  name: { type: string, maxLength: 120 }
+                  email: { type: string, format: email, maxLength: 254 }
+                  managerId: { type: string, format: uuid }
+        responses:
+          '204': { description: Employee profile saved }
+          '400': { $ref: '#/components/responses/BadRequest' }
+          '401': { $ref: '#/components/responses/Unauthorized' }
+          '403': { $ref: '#/components/responses/Forbidden' }
+          '404': { $ref: '#/components/responses/NotFound' }
+          '409': { $ref: '#/components/responses/Conflict' }
   /api/people/{id}/manager:
     patch:
       tags: [People]

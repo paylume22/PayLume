@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 class HrService {
     enum Role { OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE }
     enum Decision { APPROVED, REJECTED }
-    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
+    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_UPDATED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
@@ -143,6 +143,32 @@ class HrService {
         if (changed > 0) {
             audit(admin.companyId(), admin.id(), AuditAction.MANAGER_CHANGED, accountId, employee.name());
         }
+    }
+
+    @Transactional
+    public void updateEmployee(Person admin, String accountId, String name, String email, String managerId) {
+        Person employee = jdbc.sql(PERSON_QUERY + """
+                WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
+                """).param("id", accountId).param("company", admin.companyId())
+                .query(Person.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
+        String manager = companyManager(admin.companyId(), managerId);
+        String cleanName = name.strip();
+        String cleanEmail = email.strip().toLowerCase(Locale.ROOT);
+        if (employee.name().equals(cleanName) && employee.email().equals(cleanEmail)
+                && java.util.Objects.equals(employee.managerId(), manager)) {
+            return;
+        }
+        try {
+            jdbc.sql("""
+                    UPDATE accounts SET name = :name, email = :email, manager_id = :manager
+                    WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE'
+                    """).param("name", cleanName).param("email", cleanEmail).param("manager", manager)
+                    .param("id", accountId).param("company", admin.companyId()).update();
+        } catch (DuplicateKeyException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An account already uses that email address.");
+        }
+        audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_UPDATED, accountId, cleanName);
     }
 
     private String companyManager(String company, String managerId) {

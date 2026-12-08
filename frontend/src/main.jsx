@@ -27,6 +27,7 @@ const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', time
 const auditActions = {
   COMPANY_REGISTERED: 'Company registered',
   ACCOUNT_CREATED: 'Account created',
+  EMPLOYEE_UPDATED: 'Employee updated',
   MANAGER_CHANGED: 'Reporting manager changed',
   HOLIDAY_ADDED: 'Holiday published',
   HOLIDAY_UPDATED: 'Holiday edited',
@@ -265,11 +266,15 @@ function People({ list, refresh }) {
         {!managers.length && <p className="muted">Create a manager first so employees have an approver.</p>}
       </ActionForm>
     </Panel>
-    {employee && <Panel title={`Change manager for ${employee.name}`} description="New requests go to the selected manager. Existing requests stay with their original reviewer.">
-      <ActionForm key={employee.id} className="panel-form" button="Save manager"
+    {employee && <Panel title={`Edit ${employee.name}`} description="Changes apply to the employee’s profile and future leave requests. Existing requests keep their assigned reviewer.">
+      <ActionForm key={employee.id} className="panel-form" button="Save employee"
         onSuccess={() => { setEmployeeId(null); refresh() }}
-        onSave={(body) => api(`/people/${employee.id}/manager`, { method: 'PATCH', body })}>
-        <Field label="New reporting manager"><select name="managerId" defaultValue={employee.managerId} autoFocus required>
+        onSave={(body) => api(`/people/${employee.id}`, { method: 'PATCH', body })}>
+        <div className="form-grid">
+          <Field label="Full name" name="name" maxLength={120} defaultValue={employee.name} autoFocus />
+          <Field label="Work email" name="email" type="email" maxLength={254} defaultValue={employee.email} />
+        </div>
+        <Field label="Reporting manager"><select name="managerId" defaultValue={employee.managerId} required>
           {managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
         </select></Field>
         <button type="button" className="text-button" onClick={() => setEmployeeId(null)}>Cancel</button>
@@ -279,8 +284,8 @@ function People({ list, refresh }) {
       <Table headings={['Name', 'Email', 'Role', 'Reports to', 'Action']} empty="No team members."
         rows={list.map((person) => ({ id: person.id, cells: [
           person.name, person.email, roleNames[person.role], person.managerName || '—',
-          person.role === 'EMPLOYEE' && <button className="text-button" aria-label={`Change manager for ${person.name}`}
-            onClick={() => setEmployeeId(person.id)}>Change manager</button>,
+          person.role === 'EMPLOYEE' && <button className="text-button" aria-label={`Edit ${person.name}`}
+            onClick={() => setEmployeeId(person.id)}>Edit</button>,
         ] }))} />
     </Panel>
   </>

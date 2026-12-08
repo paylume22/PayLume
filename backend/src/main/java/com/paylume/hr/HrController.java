@@ -32,6 +32,9 @@ class HrController {
                      @Size(max = 36) String managerId) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
     record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
+    record EmployeeUpdate(@NotBlank @Size(max = 120) String name,
+                          @NotBlank @Email @Size(max = 254) String email,
+                          @NotBlank @Size(max = 36) String managerId) {}
     record NewLeave(@NotBlank @Size(max = 36) String type, @NotNull LocalDate start, @NotNull LocalDate end) {}
     record NewLeaveType(@NotBlank @Size(max = 80) String name, @NotNull Boolean paid) {}
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
@@ -94,6 +97,12 @@ class HrController {
     @ResponseStatus(NO_CONTENT)
     void reassignManager(Principal principal, @PathVariable String id, @Valid @RequestBody ManagerChange input) {
         hr.reassignManager(me(principal), id, input.managerId());
+    }
+
+    @PatchMapping("/people/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void updateEmployee(Principal principal, @PathVariable String id, @Valid @RequestBody EmployeeUpdate input) {
+        hr.updateEmployee(me(principal), id, input.name(), input.email(), input.managerId());
     }
 
     @GetMapping("/audit")
