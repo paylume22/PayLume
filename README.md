@@ -14,4 +14,4 @@ PayLume HR is a multi-company leave application. Company admins manage staff, re
 
 Start with the [local and hosting guide](deployment-and-setup/README.md). With the application running, open [Swagger UI](http://localhost:8080/swagger.html) or read the [OpenAPI contract](architecture/openapi.yaml).
 
-See the [PayLume feature tree](diagrams/paylume-feature-tree.md) for a map of the capabilities developed so far and the current payroll scope.
+See the [PayLume role diagrams and feature tree](diagrams/paylume-feature-tree.md) for the registration flow, separate role-permission diagrams, and current product scope.

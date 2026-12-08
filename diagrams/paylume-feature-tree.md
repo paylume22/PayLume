@@ -1,73 +1,76 @@
 # PayLume HR & Payroll — Feature Development Map
 
-This map describes the capabilities implemented in the repository today. It is a product feature tree, not a release timeline.
+This page separates **who gets access** from **what each role can do**. Each diagram is intentionally small so it stays readable in GitHub’s preview.
+
+## 1. Company registration and user setup
+
+Registering a company creates the company workspace and its first company admin. The platform owner is a separate platform-level account. The company admin then adds managers and employees.
 
 ```mermaid
-mindmap
-  root((PayLume HR & Payroll))
-    Platform and access
-      Multi-company workspaces
-      Company registration and administrator account
-      Roles: platform owner, company admin, manager, employee
-      Sign in, sign out, change password
-      Email password reset
-        One-time hashed token
-        30-minute expiry
-        SMTP delivery configuration
-      Session and CSRF protection
-      Tenant-scoped access control
-      Company audit history
-    Employee lifecycle
-      Employee directory and records
-      Personal and emergency contacts
-      Job title, department, manager, start date
-      Employment type, location, probation, compensation fields
-      Onboarding
-        Planned start date
-        Onboarding tasks
-        Document collection
-        Activation
-      Employment changes
-        Role and salary history
-        Department transfers
-        Leave of absence and return
-        Offboarding with reason and last day
-        Rehire into onboarding
-      Organization structure
-        Departments
-        Teams
-        Locations
-        Reporting lines
-    Leave and time away
-      Company holiday calendar
-      Built-in and custom leave types
-      Leave policies
-        Annual allowance
-        Monthly accrual
-        Carryover limit
-        Effective date
-      Balance adjustments with reason
-      Employee leave requests
-      Manager and admin approvals
-      Leave balances and history
-      Current balance uses calendar-day calculations
-    Employee services
-      Self-service profile updates
-      Personal document access
-      Goals
-      Performance review history
-      Training, certifications, and skills
-      Payslip and tax-form document categories
-    Dashboards
-      Company administrator workforce overview
-      Employee and manager personal overview
-      Platform owner company overview
-    Payroll scope
-      Compensation and pay-frequency fields
-      Payslip file storage and access
-      Payroll calculation and pay runs not implemented
-      Tax calculation and filing not implemented
+flowchart TD
+    P["PayLume platform"] --> PO["Platform Owner<br/>Platform-level account"]
+    P --> R["Company Registration"]
+    R --> CA["Company Admin<br/>First account in the company"]
+    CA --> M["Manager<br/>Added by company admin"]
+    CA --> E["Employee<br/>Added by company admin"]
+    classDef platform fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef company fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class PO platform
+    class R,CA,M,E company
 ```
+
+## 2. Platform Owner
+
+```mermaid
+flowchart TD
+    PO["Platform Owner"] --> P1["View registered companies"]
+    PO --> P2["View company account counts"]
+    PO --> P3["View platform overview"]
+    PO --> P4["Manage own account and password"]
+    classDef platform fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    class PO,P1,P2,P3,P4 platform
+```
+
+## 3. Company Admin
+
+```mermaid
+flowchart TD
+    CA["Company Admin"] --> A1["Company setup<br/>Employees, managers, departments,<br/>teams, locations, reporting lines"]
+    CA --> A2["Employee records and lifecycle<br/>Contacts, job details, compensation,<br/>onboarding, leave of absence, offboarding, rehire"]
+    CA --> A3["Leave, documents and development<br/>Policies, balances, files, reviews,<br/>goals, training, certifications, skills"]
+    CA --> A4["Company operations and account<br/>Holidays, audit log, dashboard,<br/>password and email reset"]
+    classDef admin fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class CA,A1,A2,A3,A4 admin
+```
+
+**Admin subcategories:** employee contact and emergency details; employment type, department, team, location, probation and compensation; planned start dates, onboarding tasks and documents; role or salary changes and transfers; leave of absence and return; offboarding and rehire history; leave types, policies, accrual, carryover and balance adjustments; contracts, tax forms, policy acknowledgements and payslips; performance reviews, goals, training, certifications and skills.
+
+## 4. Manager
+
+```mermaid
+flowchart TD
+    M["Manager"] --> M1["Company calendar and own leave<br/>View holidays; submit and track requests"]
+    M --> M2["Team approvals<br/>Review requests assigned to this manager"]
+    M --> M3["Own employee services<br/>Profile, documents, balances, goals,<br/>reviews, development and history"]
+    M --> M4["Manager dashboard<br/>See team requests awaiting review"]
+    classDef manager fill:#fef3c7,stroke:#d97706,color:#78350f
+    class M,M1,M2,M3,M4 manager
+```
+
+## 5. Employee
+
+```mermaid
+flowchart TD
+    E["Employee"] --> E1["Leave and calendar<br/>View holidays; request and track leave"]
+    E --> E2["My profile and records<br/>Update contact details; view balances<br/>and employment history"]
+    E --> E3["My documents and development<br/>Documents, goals, reviews, training,<br/>certifications and skills"]
+    E --> E4["Employee dashboard"]
+    E --> E5["Account access<br/>Change password or request email reset"]
+    classDef employee fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    class E,E1,E2,E3,E4,E5 employee
+```
+
+**Note:** Company Admin is the role assigned to the person who registers the company. It is not the separate Platform Owner role.
 
 ## Current implementation tree
 
