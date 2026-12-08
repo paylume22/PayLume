@@ -24,10 +24,11 @@ class SecurityConfig {
 
     @Bean
     UserDetailsService users(JdbcClient jdbc) {
-        return email -> jdbc.sql("SELECT email, password_hash, role FROM accounts WHERE email = :email")
+        return email -> jdbc.sql("SELECT email, password_hash, role, employment_status FROM accounts WHERE email = :email")
                 .param("email", email.strip().toLowerCase(Locale.ROOT))
                 .query((row, index) -> User.withUsername(row.getString("email"))
                         .password(row.getString("password_hash"))
+                        .disabled("OFFBOARDED".equals(row.getString("employment_status")))
                         .roles(row.getString("role")).build())
                 .optional().orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
@@ -43,6 +44,7 @@ class SecurityConfig {
                         .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/manager").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/people/*/lifecycle").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/audit").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/holidays").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/holidays/*").hasRole("COMPANY_ADMIN")

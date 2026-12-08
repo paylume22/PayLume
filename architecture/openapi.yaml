@@ -163,7 +163,7 @@ paths:
       tags: [People]
       operationId: addPerson
       summary: Create a manager or employee account
-      description: Company admin only. An employee needs a manager from the same company.
+      description: Company admin only. New employees enter onboarding and need a manager, planned start date, job title, and department.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -178,37 +178,68 @@ paths:
                     name: { type: string, maxLength: 120 }
                     role: { type: string, enum: [MANAGER, EMPLOYEE] }
                     managerId: { type: string, format: uuid, description: Required for employees }
+                    startDate: { type: string, format: date, description: Required for employees }
+                    jobTitle: { type: string, maxLength: 120, description: Required for employees }
+                    department: { type: string, maxLength: 120, description: Required for employees }
       responses:
         '201': { description: Account created }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-    /api/people/{id}:
-      patch:
-        tags: [People]
-        operationId: updateEmployee
-        summary: Edit an employee profile and reporting manager
-        description: Company admin only. Manager must belong to the same company. Existing leave requests retain their assigned reviewer.
-        parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
-        requestBody:
-          required: true
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [name, email, managerId]
-                properties:
-                  name: { type: string, maxLength: 120 }
-                  email: { type: string, format: email, maxLength: 254 }
-                  managerId: { type: string, format: uuid }
-        responses:
-          '204': { description: Employee profile saved }
-          '400': { $ref: '#/components/responses/BadRequest' }
-          '401': { $ref: '#/components/responses/Unauthorized' }
-          '403': { $ref: '#/components/responses/Forbidden' }
-          '404': { $ref: '#/components/responses/NotFound' }
-          '409': { $ref: '#/components/responses/Conflict' }
+  /api/people/{id}:
+    patch:
+      tags: [People]
+      operationId: updateEmployee
+      summary: Edit an employee profile and reporting manager
+      description: Company admin only. Manager must belong to the same company. Existing leave requests retain their assigned reviewer.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, managerId]
+              properties:
+                name: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 254 }
+                managerId: { type: string, format: uuid }
+                startDate: { type: string, format: date, nullable: true }
+                jobTitle: { type: string, maxLength: 120 }
+                department: { type: string, maxLength: 120 }
+      responses:
+        '204': { description: Employee profile saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/people/{id}/lifecycle:
+    patch:
+      tags: [People]
+      operationId: changeEmployeeLifecycle
+      summary: Activate or offboard an employee
+      description: Company admin only. Activation moves an onboarding employee to active. Offboarding disables sign-in while retaining historical records.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, effectiveDate]
+              properties:
+                status: { type: string, enum: [ACTIVE, OFFBOARDED] }
+                effectiveDate: { type: string, format: date }
+                reason: { type: string, maxLength: 500, description: Required when offboarding }
+      responses:
+        '204': { description: Employee lifecycle updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/people/{id}/manager:
     patch:
       tags: [People]
@@ -450,7 +481,7 @@ components:
         actorName: { type: string }
         action:
           type: string
-          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
+          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
         targetId: { type: string, format: uuid }
         targetLabel: { type: string }
         createdAt: { type: string, format: date-time }
@@ -475,6 +506,12 @@ components:
         companyName: { type: string, nullable: true }
         managerId: { type: string, format: uuid, nullable: true }
         managerName: { type: string, nullable: true }
+        employmentStatus: { type: string, enum: [ONBOARDING, ACTIVE, OFFBOARDED] }
+        startDate: { type: string, format: date, nullable: true }
+        jobTitle: { type: string, nullable: true }
+        department: { type: string, nullable: true }
+        endDate: { type: string, format: date, nullable: true }
+        offboardingReason: { type: string, nullable: true }
     Holiday:
       type: object
       properties:

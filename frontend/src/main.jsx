@@ -27,7 +27,10 @@ const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', time
 const auditActions = {
   COMPANY_REGISTERED: 'Company registered',
   ACCOUNT_CREATED: 'Account created',
+  EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
   EMPLOYEE_UPDATED: 'Employee updated',
+  EMPLOYEE_ACTIVATED: 'Employee activated',
+  EMPLOYEE_OFFBOARDED: 'Employee offboarded',
   MANAGER_CHANGED: 'Reporting manager changed',
   HOLIDAY_ADDED: 'Holiday published',
   HOLIDAY_UPDATED: 'Holiday edited',
@@ -184,11 +187,11 @@ function Overview({ user, data, navigate, onRequest }) {
       <span className="metric-value">{options[section][1]}</span><span>{options[section][0]}</span>
     </button>)}</div>
     {data.holidays && <Calendar holidays={data.holidays} leave={data.leave} today={today}
-      canRequest={Boolean(data.leave)} onRequest={onRequest} />}
+      canRequest={Boolean(data.leave) && (user.role !== 'EMPLOYEE' || user.employmentStatus === 'ACTIVE')} onRequest={onRequest} />}
   </>
 }
 
-function Holidays({ list, leave, editable, refresh, onRequest }) {
+function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
   const currentYear = localToday().slice(0, 4)
   const [year, setYear] = useState(currentYear)
   const [error, setError] = useState('')
@@ -212,7 +215,7 @@ function Holidays({ list, leave, editable, refresh, onRequest }) {
   }
 
   return <>
-    <Calendar holidays={list} leave={leave} today={localToday()} canRequest={!editable} onRequest={onRequest} />
+    <Calendar holidays={list} leave={leave} today={localToday()} canRequest={canRequest} onRequest={onRequest} />
     {editable && <Panel title={editing ? 'Edit holiday' : 'Publish a holiday'}>
       <ActionForm key={editing?.id || 'new'} className="panel-form" button={editing ? 'Save changes' : 'Add holiday'}
         onSave={async (body) => {
@@ -246,11 +249,27 @@ function Holidays({ list, leave, editable, refresh, onRequest }) {
 function People({ list, refresh }) {
   const [role, setRole] = useState('MANAGER')
   const [employeeId, setEmployeeId] = useState(null)
+  const [offboardingId, setOffboardingId] = useState(null)
+  const [workingId, setWorkingId] = useState(null)
+  const [actionError, setActionError] = useState('')
   const managers = list.filter((person) => person.role === 'MANAGER')
   const employee = list.find((person) => person.id === employeeId)
+  const offboardingEmployee = list.find((person) => person.id === offboardingId)
   const selectedRole = managers.length ? role : 'MANAGER'
+  async function activate(person) {
+    setWorkingId(person.id)
+    setActionError('')
+    try {
+      await api(`/people/${person.id}/lifecycle`, { method: 'PATCH', body: { status: 'ACTIVE', effectiveDate: localToday() } })
+      refresh()
+    } catch (failure) {
+      setActionError(failure.message)
+    } finally {
+      setWorkingId(null)
+    }
+  }
   return <>
-    <Panel title="Add a team member" description="Share the initial password privately. Team members can change it from Account.">
+    <Panel title="Add a team member" description="New employees enter onboarding. Share the initial password privately; employees can change it from Account.">
       <ActionForm className="panel-form" button="Create account" onSuccess={() => { setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body })}>
         <div className="form-grid">
@@ -261,18 +280,26 @@ function People({ list, refresh }) {
           {selectedRole === 'EMPLOYEE' && <Field label="Reporting manager"><select name="managerId" defaultValue="" required>
             <option value="" disabled>Choose a manager</option>{managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
           </select></Field>}
+          {selectedRole === 'EMPLOYEE' && <>
+            <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
+            <Field label="Job title" name="jobTitle" maxLength={120} placeholder="e.g. Payroll specialist" />
+            <Field label="Department" name="department" maxLength={120} placeholder="e.g. Finance" />
+          </>}
           <PasswordField label="Initial password" />
         </div>
         {!managers.length && <p className="muted">Create a manager first so employees have an approver.</p>}
       </ActionForm>
     </Panel>
-    {employee && <Panel title={`Edit ${employee.name}`} description="Changes apply to the employee’s profile and future leave requests. Existing requests keep their assigned reviewer.">
+    {employee && <Panel title={`Edit ${employee.name}`} description="Profile and reporting changes apply to future work. Existing leave requests keep their assigned reviewer.">
       <ActionForm key={employee.id} className="panel-form" button="Save employee"
         onSuccess={() => { setEmployeeId(null); refresh() }}
-        onSave={(body) => api(`/people/${employee.id}`, { method: 'PATCH', body })}>
+        onSave={(body) => api(`/people/${employee.id}`, { method: 'PATCH', body: { ...body, startDate: body.startDate || null } })}>
         <div className="form-grid">
           <Field label="Full name" name="name" maxLength={120} defaultValue={employee.name} autoFocus />
           <Field label="Work email" name="email" type="email" maxLength={254} defaultValue={employee.email} />
+          <Field label="Job title" name="jobTitle" maxLength={120} defaultValue={employee.jobTitle || ''} required={employee.employmentStatus === 'ONBOARDING'} />
+          <Field label="Department" name="department" maxLength={120} defaultValue={employee.department || ''} required={employee.employmentStatus === 'ONBOARDING'} />
+          <Field label="Start date" name="startDate" type="date" defaultValue={employee.startDate || ''} required={employee.employmentStatus === 'ONBOARDING'} />
         </div>
         <Field label="Reporting manager"><select name="managerId" defaultValue={employee.managerId} required>
           {managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
@@ -280,12 +307,33 @@ function People({ list, refresh }) {
         <button type="button" className="text-button" onClick={() => setEmployeeId(null)}>Cancel</button>
       </ActionForm>
     </Panel>}
+    {offboardingEmployee && <Panel title={`Offboard ${offboardingEmployee.name}`} description="This disables sign-in and preserves the employee’s leave and audit history.">
+      <ActionForm key={offboardingEmployee.id} className="panel-form" button="Confirm offboarding"
+        onSuccess={() => { setOffboardingId(null); refresh() }}
+        onSave={(body) => api(`/people/${offboardingEmployee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'OFFBOARDED' } })}>
+        <div className="form-grid">
+          <Field label="Last working day" name="effectiveDate" type="date" defaultValue={localToday()} min={offboardingEmployee.startDate || undefined} max={localToday()} />
+          <Field label="Reason"><textarea name="reason" maxLength={500} required rows={3} placeholder="Record the reason for offboarding" /></Field>
+        </div>
+        <button type="button" className="text-button" onClick={() => setOffboardingId(null)}>Cancel</button>
+      </ActionForm>
+    </Panel>}
     <Panel title="Team directory">
-      <Table headings={['Name', 'Email', 'Role', 'Reports to', 'Action']} empty="No team members."
+      {actionError && <p className="feedback error panel-inset" role="alert">{actionError}</p>}
+      <Table headings={['Name', 'Email', 'Role', 'Position', 'Reports to', 'Status', 'Start date', 'Offboarded', 'Action']} empty="No team members."
         rows={list.map((person) => ({ id: person.id, cells: [
-          person.name, person.email, roleNames[person.role], person.managerName || '—',
-          person.role === 'EMPLOYEE' && <button className="text-button" aria-label={`Edit ${person.name}`}
-            onClick={() => setEmployeeId(person.id)}>Edit</button>,
+          person.name, person.email, roleNames[person.role], person.role === 'EMPLOYEE'
+            ? <>{person.jobTitle || '—'}<small className="cell-detail">{person.department || 'No department'}</small></> : '—',
+          person.managerName || '—', <span className={`badge employee-${person.employmentStatus.toLowerCase()}`}>{person.employmentStatus.replace('_', ' ')}</span>,
+          person.startDate ? formatDate(person.startDate) : '—', person.endDate
+            ? <>{formatDate(person.endDate)}<small className="cell-detail">{person.offboardingReason}</small></> : '—',
+          person.role !== 'EMPLOYEE' ? '—' : <div className="row-actions">
+            <button className="text-button" aria-label={`Edit ${person.name}`} onClick={() => setEmployeeId(person.id)}>Edit</button>
+            {person.employmentStatus === 'ONBOARDING' && <button className="text-button" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
+              aria-label={`Activate ${person.name}`} onClick={() => activate(person)}>{workingId === person.id ? 'Saving…' : 'Activate'}</button>}
+            {person.employmentStatus === 'ACTIVE' && <button className="text-button danger" aria-label={`Offboard ${person.name}`}
+              onClick={() => setOffboardingId(person.id)}>Offboard</button>}
+          </div>,
         ] }))} />
     </Panel>
   </>
@@ -311,7 +359,7 @@ function LeaveTypes({ list, refresh }) {
 
 function MyLeave({ user, list, types, refresh, requestedDate }) {
   return <>
-    <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}.`}>
+    {user.employmentStatus === 'ACTIVE' ? <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}.`}>
       <ActionForm className="panel-form" button="Submit request" onSuccess={refresh}
         onSave={(body) => api('/leave', { method: 'POST', body })}>
         <div className="form-grid three">
@@ -320,7 +368,7 @@ function MyLeave({ user, list, types, refresh, requestedDate }) {
           <Field label="End date" name="end" type="date" defaultValue={requestedDate} />
         </div>
       </ActionForm>
-    </Panel>
+    </Panel> : <Panel title="Leave requests unavailable" description="You can submit leave requests after your onboarding is complete and your employment is active." />}
     <Panel title="Request history"><LeaveTable list={list} /></Panel>
   </>
 }
@@ -373,7 +421,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
 
   switch (page) {
     case 'overview': return <Overview user={user} data={data} navigate={navigate} onRequest={onRequest} />
-    case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={user.role === 'COMPANY_ADMIN'} refresh={refresh} onRequest={onRequest} />
+    case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={user.role === 'COMPANY_ADMIN'}
+      canRequest={user.role !== 'COMPANY_ADMIN' && (user.role !== 'EMPLOYEE' || user.employmentStatus === 'ACTIVE')}
+      refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} refresh={refresh} />
     case 'leave': return <MyLeave user={data.profile} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />

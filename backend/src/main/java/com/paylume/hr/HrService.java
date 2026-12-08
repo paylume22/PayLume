@@ -21,11 +21,13 @@ import org.springframework.web.server.ResponseStatusException;
 class HrService {
     enum Role { OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE }
     enum Decision { APPROVED, REJECTED }
-    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_UPDATED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
+    enum EmploymentStatus { ONBOARDING, ACTIVE, OFFBOARDED }
+    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
-                  String managerId, String managerName) {}
+                  String managerId, String managerName, EmploymentStatus employmentStatus, LocalDate startDate,
+                  String jobTitle, String department, LocalDate endDate, String offboardingReason) {}
     record Holiday(String id, String name, LocalDate date) {}
     record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, OffsetDateTime createdAt) {}
     record LeaveType(String id, String name, boolean paid, boolean builtIn) {}
@@ -43,7 +45,8 @@ class HrService {
     private static final String OWNER_ID = "00000000-0000-0000-0000-000000000001";
     private static final String PERSON_QUERY = """
             SELECT a.id, a.name, a.email, a.role, a.company_id, c.name AS company_name,
-                   a.manager_id, m.name AS manager_name
+                   a.manager_id, m.name AS manager_name, a.employment_status, a.start_date,
+                   a.job_title, a.department, a.end_date, a.offboarding_reason
             FROM accounts a
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN accounts m ON m.id = a.manager_id
@@ -106,9 +109,13 @@ class HrService {
     }
 
     Person person(String email) {
-        return jdbc.sql(PERSON_QUERY + "WHERE a.email = :email")
+        Person person = jdbc.sql(PERSON_QUERY + "WHERE a.email = :email")
                 .param("email", email).query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (person.employmentStatus() == EmploymentStatus.OFFBOARDED) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        return person;
     }
 
     List<Person> people(Person admin) {
@@ -117,7 +124,12 @@ class HrService {
     }
 
     @Transactional
-    public void addPerson(Person admin, String name, String email, String password, Role role, String managerId) {
+    public void addPerson(Person admin, String name, String email, String password, Role role, String managerId,
+                          LocalDate startDate, String jobTitle, String department) {
+        if (role == Role.EMPLOYEE && (startDate == null || jobTitle == null || jobTitle.isBlank()
+                || department == null || department.isBlank())) {
+            throw badRequest("Employees need a start date, job title, and department.");
+        }
         String reviewer = switch (role) {
             case MANAGER -> admin.id();
             case EMPLOYEE -> companyManager(admin.companyId(), managerId);
@@ -125,7 +137,18 @@ class HrService {
         };
         String accountId = id();
         createAccount(accountId, admin.companyId(), reviewer, name, email, password, role);
-        audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_CREATED, accountId, name.strip());
+        if (role == Role.EMPLOYEE) {
+            jdbc.sql("""
+                    UPDATE accounts SET employment_status = 'ONBOARDING', start_date = :startDate,
+                        job_title = :jobTitle, department = :department
+                    WHERE id = :id AND company_id = :company
+                    """).param("startDate", startDate).param("jobTitle", jobTitle.strip())
+                    .param("department", department.strip()).param("id", accountId)
+                    .param("company", admin.companyId()).update();
+            audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_ONBOARDING_STARTED, accountId, name.strip());
+        } else {
+            audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_CREATED, accountId, name.strip());
+        }
     }
 
     @Transactional
@@ -135,6 +158,9 @@ class HrService {
                 """).param("id", accountId).param("company", admin.companyId())
                 .query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
+        if (employee.employmentStatus() == EmploymentStatus.OFFBOARDED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An offboarded employee cannot be reassigned.");
+        }
         String manager = companyManager(admin.companyId(), managerId);
         int changed = jdbc.sql("""
                 UPDATE accounts SET manager_id = :manager
@@ -146,7 +172,8 @@ class HrService {
     }
 
     @Transactional
-    public void updateEmployee(Person admin, String accountId, String name, String email, String managerId) {
+    public void updateEmployee(Person admin, String accountId, String name, String email, String managerId,
+                               LocalDate startDate, String jobTitle, String department) {
         Person employee = jdbc.sql(PERSON_QUERY + """
                 WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
                 """).param("id", accountId).param("company", admin.companyId())
@@ -155,20 +182,73 @@ class HrService {
         String manager = companyManager(admin.companyId(), managerId);
         String cleanName = name.strip();
         String cleanEmail = email.strip().toLowerCase(Locale.ROOT);
+        String cleanJobTitle = jobTitle == null || jobTitle.isBlank() ? null : jobTitle.strip();
+        String cleanDepartment = department == null || department.isBlank() ? null : department.strip();
         if (employee.name().equals(cleanName) && employee.email().equals(cleanEmail)
-                && java.util.Objects.equals(employee.managerId(), manager)) {
+                && java.util.Objects.equals(employee.managerId(), manager)
+                && java.util.Objects.equals(employee.startDate(), startDate)
+                && java.util.Objects.equals(employee.jobTitle(), cleanJobTitle)
+                && java.util.Objects.equals(employee.department(), cleanDepartment)) {
             return;
         }
         try {
             jdbc.sql("""
-                    UPDATE accounts SET name = :name, email = :email, manager_id = :manager
+                    UPDATE accounts SET name = :name, email = :email, manager_id = :manager,
+                        start_date = :startDate, job_title = :jobTitle, department = :department
                     WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE'
                     """).param("name", cleanName).param("email", cleanEmail).param("manager", manager)
+                    .param("startDate", startDate).param("jobTitle", cleanJobTitle).param("department", cleanDepartment)
                     .param("id", accountId).param("company", admin.companyId()).update();
         } catch (DuplicateKeyException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account already uses that email address.");
         }
         audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_UPDATED, accountId, cleanName);
+    }
+
+    @Transactional
+    public void changeEmployeeLifecycle(Person admin, String accountId, EmploymentStatus status,
+                                       LocalDate effectiveDate, String reason) {
+        jdbc.sql("""
+                SELECT id FROM accounts WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE' FOR UPDATE
+                """).param("id", accountId).param("company", admin.companyId()).query(String.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
+        Person employee = jdbc.sql(PERSON_QUERY + """
+                WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
+                """).param("id", accountId).param("company", admin.companyId())
+                .query(Person.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
+        if (status == EmploymentStatus.ACTIVE && employee.employmentStatus() == EmploymentStatus.ONBOARDING) {
+            if (effectiveDate.isAfter(LocalDate.now())) {
+                throw badRequest("An employee cannot be activated before their start date.");
+            }
+            if (employee.startDate() != null && effectiveDate.isBefore(employee.startDate())) {
+                throw badRequest("The activation date cannot be before the planned start date.");
+            }
+            jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', start_date = :date WHERE id = :id AND company_id = :company")
+                    .param("date", effectiveDate).param("id", accountId).param("company", admin.companyId()).update();
+            audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_ACTIVATED, accountId, employee.name());
+            return;
+        }
+        if (status == EmploymentStatus.OFFBOARDED && employee.employmentStatus() == EmploymentStatus.ACTIVE) {
+            String cleanReason = reason == null ? "" : reason.strip();
+            if (cleanReason.isBlank()) {
+                throw badRequest("Provide an offboarding reason.");
+            }
+            if (effectiveDate.isAfter(LocalDate.now())) {
+                throw badRequest("Offboarding takes effect on or before today.");
+            }
+            if (employee.startDate() != null && effectiveDate.isBefore(employee.startDate())) {
+                throw badRequest("The offboarding date cannot be before the employee’s start date.");
+            }
+            jdbc.sql("""
+                    UPDATE accounts SET employment_status = 'OFFBOARDED', end_date = :date, offboarding_reason = :reason
+                    WHERE id = :id AND company_id = :company
+                    """).param("date", effectiveDate).param("reason", cleanReason)
+                    .param("id", accountId).param("company", admin.companyId()).update();
+            audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_OFFBOARDED, accountId, employee.name());
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "This employee lifecycle transition is not allowed.");
     }
 
     private String companyManager(String company, String managerId) {
@@ -300,6 +380,9 @@ class HrService {
 
     @Transactional
     public void requestLeave(Person person, String typeId, LocalDate start, LocalDate end) {
+        if (person.role() == Role.EMPLOYEE && person.employmentStatus() != EmploymentStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only active employees can request leave.");
+        }
         if (end.isBefore(start)) {
             throw badRequest("The end date must be on or after the start date.");
         }

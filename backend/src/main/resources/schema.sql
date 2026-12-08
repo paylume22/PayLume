@@ -12,6 +12,13 @@ CREATE TABLE IF NOT EXISTS accounts (
     name VARCHAR(120) NOT NULL,
     password_hash VARCHAR(100) NOT NULL,
     role VARCHAR(20) NOT NULL CHECK (role IN ('OWNER', 'COMPANY_ADMIN', 'MANAGER', 'EMPLOYEE')),
+    employment_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (employment_status IN ('ONBOARDING', 'ACTIVE', 'OFFBOARDED')),
+    start_date DATE,
+    job_title VARCHAR(120),
+    department VARCHAR(120),
+    end_date DATE,
+    offboarding_reason VARCHAR(500),
     UNIQUE (company_id, id),
     FOREIGN KEY (company_id, manager_id) REFERENCES accounts(company_id, id),
     CHECK (
@@ -20,6 +27,13 @@ CREATE TABLE IF NOT EXISTS accounts (
         OR (role IN ('MANAGER', 'EMPLOYEE') AND company_id IS NOT NULL AND manager_id IS NOT NULL)
     )
 );
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS employment_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE';
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS job_title VARCHAR(120);
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS department VARCHAR(120);
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS offboarding_reason VARCHAR(500);
 
 CREATE TABLE IF NOT EXISTS holidays (
     id VARCHAR(36) PRIMARY KEY,

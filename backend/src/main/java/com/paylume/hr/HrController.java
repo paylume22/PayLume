@@ -29,12 +29,17 @@ class HrController {
                         @NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(min = 12, max = 72) String password) {}
     record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
                      @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
-                     @Size(max = 36) String managerId) {}
+                     @Size(max = 36) String managerId, LocalDate startDate,
+                     @Size(max = 120) String jobTitle, @Size(max = 120) String department) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
     record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
     record EmployeeUpdate(@NotBlank @Size(max = 120) String name,
                           @NotBlank @Email @Size(max = 254) String email,
-                          @NotBlank @Size(max = 36) String managerId) {}
+                          @NotBlank @Size(max = 36) String managerId, LocalDate startDate,
+                          @Size(max = 120) String jobTitle,
+                          @Size(max = 120) String department) {}
+    record EmployeeLifecycle(@NotNull HrService.EmploymentStatus status, @NotNull LocalDate effectiveDate,
+                             @Size(max = 500) String reason) {}
     record NewLeave(@NotBlank @Size(max = 36) String type, @NotNull LocalDate start, @NotNull LocalDate end) {}
     record NewLeaveType(@NotBlank @Size(max = 80) String name, @NotNull Boolean paid) {}
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
@@ -90,7 +95,8 @@ class HrController {
     @PostMapping("/people")
     @ResponseStatus(CREATED)
     void addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
-        hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId());
+        hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId(),
+                input.startDate(), input.jobTitle(), input.department());
     }
 
     @PatchMapping("/people/{id}/manager")
@@ -102,7 +108,15 @@ class HrController {
     @PatchMapping("/people/{id}")
     @ResponseStatus(NO_CONTENT)
     void updateEmployee(Principal principal, @PathVariable String id, @Valid @RequestBody EmployeeUpdate input) {
-        hr.updateEmployee(me(principal), id, input.name(), input.email(), input.managerId());
+        hr.updateEmployee(me(principal), id, input.name(), input.email(), input.managerId(), input.startDate(),
+                input.jobTitle(), input.department());
+    }
+
+    @PatchMapping("/people/{id}/lifecycle")
+    @ResponseStatus(NO_CONTENT)
+    void changeEmployeeLifecycle(Principal principal, @PathVariable String id,
+                                 @Valid @RequestBody EmployeeLifecycle input) {
+        hr.changeEmployeeLifecycle(me(principal), id, input.status(), input.effectiveDate(), input.reason());
     }
 
     @GetMapping("/audit")
