@@ -13,12 +13,13 @@ CREATE TABLE IF NOT EXISTS accounts (
     password_hash VARCHAR(100) NOT NULL,
     role VARCHAR(20) NOT NULL CHECK (role IN ('OWNER', 'COMPANY_ADMIN', 'MANAGER', 'EMPLOYEE')),
     employment_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
-        CHECK (employment_status IN ('ONBOARDING', 'ACTIVE', 'OFFBOARDED')),
+        CHECK (employment_status IN ('ONBOARDING', 'ACTIVE', 'ON_LEAVE', 'OFFBOARDED')),
     start_date DATE,
     job_title VARCHAR(120),
     department VARCHAR(120),
     end_date DATE,
     offboarding_reason VARCHAR(500),
+    leave_until DATE,
     UNIQUE (company_id, id),
     FOREIGN KEY (company_id, manager_id) REFERENCES accounts(company_id, id),
     CHECK (
@@ -34,6 +35,7 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS job_title VARCHAR(120);
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS department VARCHAR(120);
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS end_date DATE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS offboarding_reason VARCHAR(500);
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS leave_until DATE;
 
 CREATE TABLE IF NOT EXISTS holidays (
     id VARCHAR(36) PRIMARY KEY,
@@ -88,3 +90,169 @@ CREATE TABLE IF NOT EXISTS company_audit_events (
 );
 
 CREATE INDEX IF NOT EXISTS audit_by_company ON company_audit_events(company_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS org_departments (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    name VARCHAR(120) NOT NULL,
+    manager_id VARCHAR(36),
+    UNIQUE (company_id, id),
+    UNIQUE (company_id, name),
+    FOREIGN KEY (company_id, manager_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS org_locations (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    name VARCHAR(120) NOT NULL,
+    address VARCHAR(300),
+    timezone VARCHAR(80),
+    UNIQUE (company_id, id),
+    UNIQUE (company_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS org_teams (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    department_id VARCHAR(36),
+    name VARCHAR(120) NOT NULL,
+    UNIQUE (company_id, id),
+    UNIQUE (company_id, name),
+    FOREIGN KEY (company_id, department_id) REFERENCES org_departments(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_profiles (
+    employee_id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    personal_email VARCHAR(254),
+    phone VARCHAR(40),
+    address VARCHAR(500),
+    emergency_contact_name VARCHAR(120),
+    emergency_contact_phone VARCHAR(40),
+    employment_type VARCHAR(20) NOT NULL DEFAULT 'FULL_TIME'
+        CHECK (employment_type IN ('FULL_TIME', 'PART_TIME', 'CONTRACTOR', 'INTERN', 'TEMPORARY')),
+    department_id VARCHAR(36),
+    team_id VARCHAR(36),
+    location_id VARCHAR(36),
+    probation_end_date DATE,
+    salary_amount DECIMAL(14,2),
+    salary_currency VARCHAR(3),
+    pay_frequency VARCHAR(20),
+    UNIQUE (company_id, employee_id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, department_id) REFERENCES org_departments(company_id, id),
+    FOREIGN KEY (company_id, team_id) REFERENCES org_teams(company_id, id),
+    FOREIGN KEY (company_id, location_id) REFERENCES org_locations(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_history (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    event_type VARCHAR(32) NOT NULL,
+    effective_on DATE NOT NULL,
+    previous_value VARCHAR(500),
+    new_value VARCHAR(500),
+    notes VARCHAR(1000),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_absences (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    start_on DATE NOT NULL,
+    planned_end_on DATE NOT NULL,
+    actual_end_on DATE,
+    reason VARCHAR(500) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    CHECK (start_on <= planned_end_on)
+);
+
+CREATE TABLE IF NOT EXISTS onboarding_tasks (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description VARCHAR(500),
+    due_date DATE,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_documents (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    category VARCHAR(32) NOT NULL,
+    content_type VARCHAR(120) NOT NULL,
+    content_base64 TEXT NOT NULL,
+    retention_until DATE,
+    uploaded_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS leave_policies (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    leave_type_id VARCHAR(36) NOT NULL,
+    annual_allowance DECIMAL(7,2) NOT NULL,
+    monthly_accrual DECIMAL(7,3) NOT NULL,
+    carryover_limit DECIMAL(7,2) NOT NULL DEFAULT 0,
+    effective_on DATE NOT NULL,
+    UNIQUE (company_id, leave_type_id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_leave_adjustments (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    leave_type_id VARCHAR(36) NOT NULL,
+    adjustment_days DECIMAL(7,2) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_goals (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description VARCHAR(1000),
+    due_date DATE,
+    status VARCHAR(20) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'IN_PROGRESS', 'COMPLETE')),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS performance_reviews (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    reviewer_id VARCHAR(36) NOT NULL,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    rating DECIMAL(3,1),
+    summary VARCHAR(2000) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, reviewer_id) REFERENCES accounts(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_development (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    item_type VARCHAR(20) NOT NULL CHECK (item_type IN ('TRAINING', 'CERTIFICATION', 'SKILL')),
+    title VARCHAR(160) NOT NULL,
+    provider VARCHAR(160),
+    completed_on DATE,
+    expires_on DATE,
+    notes VARCHAR(1000),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);

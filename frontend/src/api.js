@@ -8,6 +8,8 @@ export async function api(path, { method = 'GET', body } = {}) {
   }
   if (body instanceof URLSearchParams) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded'
+  } else if (body instanceof FormData) {
+    // Let the browser set the multipart boundary.
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(body)

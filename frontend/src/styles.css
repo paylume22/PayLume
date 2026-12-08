@@ -95,6 +95,8 @@ td { font-size: .92rem; }
 .rejected { background: #f9e6e4; color: #862b26; }
 .employee-onboarding { background: #eaf0fb; color: #355482; text-transform: capitalize; }
 .employee-active { background: #e3f3e6; color: #26583a; text-transform: capitalize; }
+.employee-on_leave { background: #fff0d8; color: #80571b; text-transform: capitalize; }
+.employee-on_leave { background: #fcf0d9; color: #735014; text-transform: capitalize; }
 .employee-offboarded { background: #f1e9e8; color: #704844; text-transform: capitalize; }
 .cell-detail { display: block; margin-top: .2rem; color: var(--muted); }
 .calendar-toolbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; padding: 1.05rem 1.2rem; }

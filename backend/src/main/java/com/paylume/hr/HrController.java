@@ -39,7 +39,9 @@ class HrController {
                           @Size(max = 120) String jobTitle,
                           @Size(max = 120) String department) {}
     record EmployeeLifecycle(@NotNull HrService.EmploymentStatus status, @NotNull LocalDate effectiveDate,
-                             @Size(max = 500) String reason) {}
+                             @Size(max = 500) String reason, LocalDate returnDate) {}
+    record Rehire(@NotBlank @Size(max = 36) String managerId, @NotNull LocalDate startDate,
+                  @NotBlank @Size(max = 120) String jobTitle, @NotBlank @Size(max = 120) String department) {}
     record NewLeave(@NotBlank @Size(max = 36) String type, @NotNull LocalDate start, @NotNull LocalDate end) {}
     record NewLeaveType(@NotBlank @Size(max = 80) String name, @NotNull Boolean paid) {}
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
@@ -116,7 +118,13 @@ class HrController {
     @ResponseStatus(NO_CONTENT)
     void changeEmployeeLifecycle(Principal principal, @PathVariable String id,
                                  @Valid @RequestBody EmployeeLifecycle input) {
-        hr.changeEmployeeLifecycle(me(principal), id, input.status(), input.effectiveDate(), input.reason());
+        hr.changeEmployeeLifecycle(me(principal), id, input.status(), input.effectiveDate(), input.reason(), input.returnDate());
+    }
+
+    @PostMapping("/people/{id}/rehire")
+    @ResponseStatus(CREATED)
+    void rehireEmployee(Principal principal, @PathVariable String id, @Valid @RequestBody Rehire input) {
+        hr.rehireEmployee(me(principal), id, input.managerId(), input.startDate(), input.jobTitle(), input.department());
     }
 
     @GetMapping("/audit")

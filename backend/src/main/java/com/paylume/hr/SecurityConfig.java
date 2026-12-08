@@ -45,6 +45,18 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/manager").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/lifecycle").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/people/*/rehire").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/organization/**", "/api/leave-policies").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/people/*/profile", "/api/people/*/tasks", "/api/people/*/tasks/*",
+                                "/api/people/*/documents", "/api/people/*/balances", "/api/people/*/balance-adjustments",
+                                "/api/people/*/goals", "/api/people/*/reviews", "/api/people/*/development", "/api/people/*/history", "/api/people/*/absences")
+                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/people/*/goals/*", "/api/employee-goals/*")
+                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/employee-profile", "/api/employee-documents", "/api/employee-balances",
+                                "/api/employee-goals", "/api/employee-reviews", "/api/employee-development", "/api/employment-history", "/api/employee-absences",
+                                "/api/documents/*")
+                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers(HttpMethod.GET, "/api/audit").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/holidays").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/holidays/*").hasRole("COMPANY_ADMIN")

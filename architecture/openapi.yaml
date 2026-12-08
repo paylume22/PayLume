@@ -450,6 +450,160 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/employee-profile:
+    get:
+      tags: [Employee self-service]
+      summary: Read your employee profile
+      responses:
+        '200': { description: Profile details, employment information, and compensation }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Employee self-service]
+      summary: Update your contact and emergency contact details
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: string }
+                personalEmail: { type: string, format: email }
+                address: { type: string }
+                emergencyContactName: { type: string }
+                emergencyContactPhone: { type: string }
+      responses:
+        '204': { description: Profile updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/people/{employeeId}/profile:
+    get:
+      tags: [Employees]
+      summary: Read an employee record
+      parameters: [{ in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Employee profile }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Employees]
+      summary: Update an employee record
+      parameters: [{ in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Employment type, department/team/location IDs, probation date, salary, pay frequency, and contact details }
+      responses:
+        '204': { description: Employee record updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/organization:
+    get:
+      tags: [Organization]
+      summary: List departments, teams, and locations
+      responses:
+        '200': { description: Organization structure }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/organization/{kind}:
+    post:
+      tags: [Organization]
+      summary: Add a department, team, or location
+      parameters:
+        - { in: path, name: kind, required: true, schema: { type: string, enum: [departments, teams, locations] } }
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string }, detail: { type: string }, managerId: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Organization item created }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/leave-policies:
+    get:
+      tags: [Leave]
+      summary: List leave policies
+      responses:
+        '200': { description: Leave allowances, accrual rates, and carryover limits }
+    post:
+      tags: [Leave]
+      summary: Configure an employee leave policy
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [leaveTypeId, annualAllowance, monthlyAccrual, carryoverLimit, effectiveOn]
+              properties:
+                leaveTypeId: { type: string }
+                annualAllowance: { type: number }
+                monthlyAccrual: { type: number }
+                carryoverLimit: { type: number }
+                effectiveOn: { type: string, format: date }
+      responses:
+        '204': { description: Policy saved }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/employee-balances:
+    get:
+      tags: [Employee self-service]
+      summary: View your leave balances
+      responses:
+        '200': { description: Accrued, used, adjusted, and available leave days }
+  /api/employee-documents:
+    get:
+      tags: [Employee self-service]
+      summary: List your employee documents
+      responses:
+        '200': { description: Document metadata; file content is downloaded separately }
+    post:
+      tags: [Employee self-service]
+      summary: Upload a document to your employee file
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [category, file]
+              properties:
+                category: { type: string, enum: [CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER] }
+                retentionUntil: { type: string, format: date }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Document uploaded }
+        '413': { description: Upload exceeds the configured file size limit }
+  /api/employee-goals:
+    get:
+      tags: [Employee self-service]
+      summary: List your goals
+      responses:
+        '200': { description: Employee goals }
+  /api/employee-reviews:
+    get:
+      tags: [Employee self-service]
+      summary: List your performance reviews
+      responses:
+        '200': { description: Performance review history }
+  /api/employee-development:
+    get:
+      tags: [Employee self-service]
+      summary: List your training, certifications, and skills
+      responses:
+        '200': { description: Employee development records }
+  /api/employment-history:
+    get:
+      tags: [Employee self-service]
+      summary: View your employment history
+      responses:
+        '200': { description: Lifecycle, transfer, role, and salary history }
+  /api/employee-absences:
+    get:
+      tags: [Employee self-service]
+      summary: View your leave of absence history
+      responses:
+        '200': { description: Leave of absence records }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: JSESSIONID }
@@ -481,7 +635,7 @@ components:
         actorName: { type: string }
         action:
           type: string
-          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
+          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
         targetId: { type: string, format: uuid }
         targetLabel: { type: string }
         createdAt: { type: string, format: date-time }
@@ -506,12 +660,13 @@ components:
         companyName: { type: string, nullable: true }
         managerId: { type: string, format: uuid, nullable: true }
         managerName: { type: string, nullable: true }
-        employmentStatus: { type: string, enum: [ONBOARDING, ACTIVE, OFFBOARDED] }
+        employmentStatus: { type: string, enum: [ONBOARDING, ACTIVE, ON_LEAVE, OFFBOARDED] }
         startDate: { type: string, format: date, nullable: true }
         jobTitle: { type: string, nullable: true }
         department: { type: string, nullable: true }
         endDate: { type: string, format: date, nullable: true }
         offboardingReason: { type: string, nullable: true }
+        leaveUntil: { type: string, format: date, nullable: true }
     Holiday:
       type: object
       properties:

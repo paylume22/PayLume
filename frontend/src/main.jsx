@@ -12,6 +12,12 @@ const routes = {
   leave: ['◷', 'My leave'],
   reviews: ['✓', 'Approvals'],
   people: ['◎', 'People'],
+  organization: ['▥', 'Organization'],
+  'leave-policies': ['◧', 'Leave policies'],
+  profile: ['◉', 'My profile'],
+  documents: ['▧', 'My documents'],
+  balances: ['◫', 'Leave balances'],
+  growth: ['✦', 'Growth & reviews'],
   audit: ['≡', 'Audit log'],
   companies: ['▤', 'Companies'],
   account: ['⚙', 'Account'],
@@ -162,8 +168,14 @@ function dateRange(item) {
 
 const pagePaths = {
   holidays: '/holidays', leave: '/leave', reviews: '/reviews', people: '/people', companies: '/companies',
-  audit: '/audit', profile: '/me',
+  audit: '/audit', me: '/me',
   'leave-types': '/leave-types',
+  organization: '/organization', 'leave-policies': '/leave-policies',
+  profile: '/employee-profile', 'employee-documents': '/employee-documents',
+  'employee-balances': '/employee-balances', 'employee-goals': '/employee-goals',
+  'employee-reviews': '/employee-reviews', 'employee-development': '/employee-development',
+  'employment-history': '/employment-history',
+  documents: '/employee-documents', balances: '/employee-balances',
 }
 
 function Overview({ user, data, navigate, onRequest }) {
@@ -187,7 +199,7 @@ function Overview({ user, data, navigate, onRequest }) {
       <span className="metric-value">{options[section][1]}</span><span>{options[section][0]}</span>
     </button>)}</div>
     {data.holidays && <Calendar holidays={data.holidays} leave={data.leave} today={today}
-      canRequest={Boolean(data.leave) && (user.role !== 'EMPLOYEE' || user.employmentStatus === 'ACTIVE')} onRequest={onRequest} />}
+      canRequest={Boolean(data.leave) && user.employmentStatus === 'ACTIVE'} onRequest={onRequest} />}
   </>
 }
 
@@ -246,15 +258,125 @@ function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
   </>
 }
 
+function EmployeeRecord({ employee, managers, close, refreshPeople }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision((value) => value + 1)
+  useEffect(() => {
+    let active = true
+    const id = employee.id
+    Promise.all([
+      api(`/people/${id}/profile`), api(`/people/${id}/tasks`), api(`/people/${id}/documents`),
+      api(`/people/${id}/balances`), api(`/people/${id}/goals`), api(`/people/${id}/reviews`),
+      api(`/people/${id}/development`), api(`/people/${id}/history`), api(`/people/${id}/absences`), api('/organization'), api('/leave-types'),
+    ]).then(([profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types]) => {
+      if (active) { setData({ profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types }); setError('') }
+    }).catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [employee.id, revision])
+  if (error) return <Panel title={`HR record · ${employee.name}`}><p className="feedback error" role="alert">{error}</p><button className="secondary" onClick={close}>Back to directory</button></Panel>
+  if (!data) return <p role="status" className="muted">Loading employee record…</p>
+  const { profile, organization, types } = data
+  return <>
+    <div className="record-toolbar"><button className="secondary" onClick={close}>← Team directory</button><span className={`badge employee-${employee.employmentStatus.toLowerCase()}`}>{employee.employmentStatus.replace('_', ' ')}</span></div>
+    <Panel title={`Employee record · ${employee.name}`} description={`${employee.jobTitle || 'Employee'} · ${employee.email}`}>
+      <dl className="profile-details"><div><dt>Reports to</dt><dd>{employee.managerName || '—'}</dd></div><div><dt>Start date</dt><dd>{employee.startDate ? formatDate(employee.startDate) : '—'}</dd></div>
+        <div><dt>Offboarded</dt><dd>{employee.endDate ? formatDate(employee.endDate) : '—'}</dd></div><div><dt>Reason</dt><dd>{employee.offboardingReason || '—'}</dd></div></dl>
+      <ActionForm className="panel-form" button="Save employee record" onSuccess={refresh}
+        onSave={(body) => api(`/people/${employee.id}/profile`, { method: 'PATCH', body: { ...body,
+          departmentId: body.departmentId || null, teamId: body.teamId || null, locationId: body.locationId || null,
+          probationEndDate: body.probationEndDate || null, salaryAmount: body.salaryAmount ? Number(body.salaryAmount) : null } })}>
+        <div className="form-grid">
+          <Field label="Employment type"><select name="employmentType" defaultValue={profile.employmentType || 'FULL_TIME'}>{['FULL_TIME','PART_TIME','CONTRACTOR','INTERN','TEMPORARY'].map((type) => <option key={type} value={type}>{type.replace('_',' ')}</option>)}</select></Field>
+          <Field label="Department"><select name="departmentId" defaultValue={profile.departmentId || ''}><option value="">None</option>{organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
+          <Field label="Team"><select name="teamId" defaultValue={profile.teamId || ''}><option value="">None</option>{organization.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
+          <Field label="Location"><select name="locationId" defaultValue={profile.locationId || ''}><option value="">None</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
+          <Field label="Probation ends" name="probationEndDate" type="date" defaultValue={profile.probationEndDate || ''} required={false} />
+          <Field label="Salary" name="salaryAmount" type="number" min="0" step="0.01" defaultValue={profile.salaryAmount ?? ''} required={false} />
+          <Field label="Currency" name="salaryCurrency" maxLength={3} defaultValue={profile.salaryCurrency || ''} required={false} />
+          <Field label="Pay frequency" name="payFrequency" maxLength={20} defaultValue={profile.payFrequency || ''} placeholder="Monthly / hourly" required={false} />
+          <Field label="Personal email" name="personalEmail" type="email" maxLength={254} defaultValue={profile.personalEmail || ''} required={false} />
+          <Field label="Phone" name="phone" type="tel" maxLength={40} defaultValue={profile.phone || ''} required={false} />
+          <Field label="Emergency contact" name="emergencyContactName" maxLength={120} defaultValue={profile.emergencyContactName || ''} required={false} />
+          <Field label="Emergency phone" name="emergencyContactPhone" type="tel" maxLength={40} defaultValue={profile.emergencyContactPhone || ''} required={false} />
+        </div>
+        <Field label="Address" name="address" maxLength={500} defaultValue={profile.address || ''} required={false} />
+      </ActionForm>
+    </Panel>
+    {employee.employmentStatus === 'ACTIVE' && <Panel title="Leave of absence" description="Record an extended absence separately from day-to-day leave requests.">
+      <ActionForm className="panel-form" button="Start leave of absence" onSuccess={refresh}
+        onSave={(body) => api(`/people/${employee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'ON_LEAVE' } })}>
+        <div className="form-grid"><Field label="Absence starts" name="effectiveDate" type="date" defaultValue={localToday()} max={localToday()} />
+          <Field label="Planned return" name="returnDate" type="date" min={localToday()} /><Field label="Reason" name="reason" maxLength={500} /></div>
+      </ActionForm>
+    </Panel>}
+    {employee.employmentStatus === 'ON_LEAVE' && <Panel title="Return from leave of absence">
+      <ActionForm className="panel-form" button="Mark returned" onSuccess={refresh}
+        onSave={(body) => api(`/people/${employee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'ACTIVE' } })}>
+        <Field label="Return date" name="effectiveDate" type="date" defaultValue={localToday()} />
+      </ActionForm>
+    </Panel>}
+    {employee.employmentStatus === 'OFFBOARDED' && <Panel title="Rehire employee" description="Rehiring preserves previous employment history and returns the account to onboarding.">
+      <ActionForm className="panel-form" button="Start rehire" onSuccess={() => { refreshPeople(); close() }}
+        onSave={(body) => api(`/people/${employee.id}/rehire`, { method: 'POST', body })}>
+        <div className="form-grid"><Field label="New start date" name="startDate" type="date" defaultValue={localToday()} />
+          <Field label="Job title" name="jobTitle" maxLength={120} /><Field label="Department" name="department" maxLength={120} />
+          <Field label="Reporting manager"><select name="managerId" defaultValue="" required><option value="" disabled>Choose a manager</option>{managers.map((person) => <option value={person.id} key={person.id}>{person.name}</option>)}</select></Field>
+        </div>
+      </ActionForm>
+    </Panel>}
+    <Panel title="Onboarding checklist"><ActionForm className="panel-form" button="Add onboarding task" onSuccess={refresh}
+      onSave={(body) => api(`/people/${employee.id}/tasks`, { method: 'POST', body: { ...body, dueDate: body.dueDate || null } })}>
+      <div className="form-grid"><Field label="Task" name="title" maxLength={160} /><Field label="Due date" name="dueDate" type="date" required={false} /></div>
+      <Field label="Instructions" name="description" maxLength={500} required={false} />
+    </ActionForm><Table headings={['Task','Due','Completed','Action']} empty="No onboarding tasks."
+      rows={data.tasks.map((task) => ({ id: task.id, cells: [<>{task.title}<small className="cell-detail">{task.description}</small></>, task.dueDate ? formatDate(task.dueDate) : '—', task.completedAt ? auditTime.format(new Date(task.completedAt)) : 'No',
+        <button className="text-button" onClick={async () => { await api(`/people/${employee.id}/tasks/${task.id}`, { method: 'PATCH', body: { completed: !task.completedAt } }); refresh() }}>{task.completedAt ? 'Reopen' : 'Mark complete'}</button>] }))} />
+    </Panel>
+    <Panel title="Secure documents"><DocumentUpload employeeId={employee.id} refresh={refresh} />
+      <Table headings={['File','Type','Retention','Download']} empty="No employee documents."
+        rows={data.documents.map((doc) => ({ id: doc.id, cells: [doc.fileName, doc.category.replace('_',' '), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <a href={`/api/documents/${doc.id}`}>Download</a>] }))} />
+    </Panel>
+    <Panel title="Leave balance"><ActionForm className="panel-form" button="Add balance adjustment" onSuccess={refresh}
+      onSave={(body) => api(`/people/${employee.id}/balance-adjustments`, { method: 'POST', body: { ...body, days: Number(body.days) } })}>
+      <div className="form-grid"><Field label="Leave type"><select name="leaveTypeId">{types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></Field>
+        <Field label="Adjustment (days)" name="days" type="number" step="0.5" /><Field label="Reason" name="reason" maxLength={500} /></div>
+    </ActionForm><Table headings={['Leave type','Accrued','Used','Adjustments','Available']} empty="No policies configured."
+      rows={data.balances.map((item) => ({ id: item.leaveTypeId, cells: [item.name,item.accrued,item.used,item.adjustment,item.available] }))} /></Panel>
+    <Panel title="Goals"><ActionForm className="panel-form" button="Add goal" onSuccess={refresh} onSave={(body) => api(`/people/${employee.id}/goals`, { method: 'POST', body: { ...body, dueDate: body.dueDate || null } })}>
+      <div className="form-grid"><Field label="Goal" name="title" maxLength={160} /><Field label="Due date" name="dueDate" type="date" required={false} /></div><Field label="Description" name="description" maxLength={1000} required={false} />
+    </ActionForm><Table headings={['Goal','Due','Status']} empty="No goals set." rows={data.goals.map((goal) => ({ id: goal.id, cells: [goal.title, goal.dueDate ? formatDate(goal.dueDate) : '—',
+      <select aria-label={`Status for ${goal.title}`} value={goal.status} onChange={async (event) => { await api(`/people/${employee.id}/goals/${goal.id}`, { method: 'PATCH', body: { status: event.target.value } }); refresh() }}>
+        <option value="OPEN">Open</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETE">Complete</option>
+      </select>] }))} /></Panel>
+    <Panel title="Performance reviews"><ActionForm className="panel-form" button="Record review" onSuccess={refresh} onSave={(body) => api(`/people/${employee.id}/reviews`, { method: 'POST', body: { ...body, rating: body.rating ? Number(body.rating) : null } })}>
+      <div className="form-grid"><Field label="Period start" name="periodStart" type="date" /><Field label="Period end" name="periodEnd" type="date" /><Field label="Rating (0–5)" name="rating" type="number" min="0" max="5" step="0.1" required={false} /></div>
+      <Field label="Summary" name="summary" maxLength={2000} />
+    </ActionForm><Table headings={['Period','Reviewer','Rating','Summary']} empty="No reviews." rows={data.reviews.map((review) => ({ id: review.id, cells: [`${formatDate(review.periodStart)} – ${formatDate(review.periodEnd)}`, review.reviewerName, review.rating ?? '—', review.summary] }))} /></Panel>
+    <Panel title="Training, certifications, and skills"><ActionForm className="panel-form" button="Add development item" onSuccess={refresh}
+      onSave={(body) => api(`/people/${employee.id}/development`, { method: 'POST', body: { ...body, completedOn: body.completedOn || null, expiresOn: body.expiresOn || null } })}>
+      <div className="form-grid"><Field label="Type"><select name="itemType"><option value="TRAINING">Training</option><option value="CERTIFICATION">Certification</option><option value="SKILL">Skill</option></select></Field>
+        <Field label="Title" name="title" maxLength={160} /><Field label="Provider" name="provider" maxLength={160} required={false} /><Field label="Completed" name="completedOn" type="date" required={false} /><Field label="Expires" name="expiresOn" type="date" required={false} /></div>
+      <Field label="Notes" name="notes" maxLength={1000} required={false} />
+    </ActionForm><Table headings={['Type','Item','Provider','Completed','Expires']} empty="No development items." rows={data.development.map((item) => ({ id: item.id, cells: [item.itemType.toLowerCase(),item.title,item.provider || '—',item.completedOn ? formatDate(item.completedOn) : '—',item.expiresOn ? formatDate(item.expiresOn) : '—'] }))} /></Panel>
+    <Panel title="Employment history"><Table headings={['Date','Change','Previous','New','Notes']} empty="No employment history." rows={data.history.map((item) => ({ id: item.id, cells: [formatDate(item.effectiveOn),item.eventType.replace('_',' '),item.previousValue || '—',item.newValue || '—',item.notes || '—'] }))} /></Panel>
+    <Panel title="Leaves of absence"><Table headings={['Start','Planned return','Actual return','Reason']} empty="No leaves of absence recorded."
+      rows={data.absences.map((item) => ({ id: item.id, cells: [formatDate(item.startOn),formatDate(item.plannedEndOn),item.actualEndOn ? formatDate(item.actualEndOn) : 'In progress',item.reason] }))} /></Panel>
+  </>
+}
+
 function People({ list, refresh }) {
   const [role, setRole] = useState('MANAGER')
   const [employeeId, setEmployeeId] = useState(null)
   const [offboardingId, setOffboardingId] = useState(null)
   const [workingId, setWorkingId] = useState(null)
   const [actionError, setActionError] = useState('')
-  const managers = list.filter((person) => person.role === 'MANAGER')
+  const [recordId, setRecordId] = useState(null)
+  const managers = list.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
   const employee = list.find((person) => person.id === employeeId)
   const offboardingEmployee = list.find((person) => person.id === offboardingId)
+  const selectedRecord = list.find((person) => person.id === recordId)
   const selectedRole = managers.length ? role : 'MANAGER'
   async function activate(person) {
     setWorkingId(person.id)
@@ -268,6 +390,7 @@ function People({ list, refresh }) {
       setWorkingId(null)
     }
   }
+  if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} close={() => setRecordId(null)} refreshPeople={refresh} />
   return <>
     <Panel title="Add a team member" description="New employees enter onboarding. Share the initial password privately; employees can change it from Account.">
       <ActionForm className="panel-form" button="Create account" onSuccess={() => { setRole('MANAGER'); refresh() }}
@@ -329,9 +452,10 @@ function People({ list, refresh }) {
             ? <>{formatDate(person.endDate)}<small className="cell-detail">{person.offboardingReason}</small></> : '—',
           person.role !== 'EMPLOYEE' ? '—' : <div className="row-actions">
             <button className="text-button" aria-label={`Edit ${person.name}`} onClick={() => setEmployeeId(person.id)}>Edit</button>
+            <button className="text-button" aria-label={`Open HR record for ${person.name}`} onClick={() => setRecordId(person.id)}>HR record</button>
             {person.employmentStatus === 'ONBOARDING' && <button className="text-button" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
               aria-label={`Activate ${person.name}`} onClick={() => activate(person)}>{workingId === person.id ? 'Saving…' : 'Activate'}</button>}
-            {person.employmentStatus === 'ACTIVE' && <button className="text-button danger" aria-label={`Offboard ${person.name}`}
+            {['ACTIVE','ON_LEAVE'].includes(person.employmentStatus) && <button className="text-button danger" aria-label={`Offboard ${person.name}`}
               onClick={() => setOffboardingId(person.id)}>Offboard</button>}
           </div>,
         ] }))} />
@@ -357,6 +481,149 @@ function LeaveTypes({ list, refresh }) {
   </>
 }
 
+function EmployeeProfilePage({ profile, refresh }) {
+  return <>
+    <Panel title="Work details">
+      <dl className="profile-details"><div><dt>Work email</dt><dd>{profile.workEmail}</dd></div>
+        <div><dt>Job title</dt><dd>{profile.jobTitle || '—'}</dd></div>
+        <div><dt>Department</dt><dd>{profile.department || '—'}</dd></div>
+        <div><dt>Team</dt><dd>{profile.team || '—'}</dd></div>
+        <div><dt>Location</dt><dd>{profile.location || '—'}</dd></div>
+        <div><dt>Employment type</dt><dd>{profile.employmentType?.replace('_', ' ') || '—'}</dd></div>
+        <div><dt>Probation ends</dt><dd>{profile.probationEndDate ? formatDate(profile.probationEndDate) : '—'}</dd></div>
+        <div><dt>Salary</dt><dd>{profile.salaryAmount == null ? '—' : `${profile.salaryCurrency || ''} ${profile.salaryAmount} · ${profile.payFrequency || ''}`}</dd></div>
+      </dl>
+    </Panel>
+    <Panel title="Personal and emergency contact details">
+      <ActionForm className="panel-form" button="Save contact details" onSuccess={refresh} onSave={(body) => api('/employee-profile', { method: 'PATCH', body })}>
+        <div className="form-grid">
+          <Field label="Personal email" name="personalEmail" type="email" maxLength={254} defaultValue={profile.personalEmail || ''} required={false} />
+          <Field label="Phone" name="phone" type="tel" maxLength={40} defaultValue={profile.phone || ''} required={false} />
+          <Field label="Address" name="address" maxLength={500} defaultValue={profile.address || ''} required={false} />
+          <Field label="Emergency contact" name="emergencyContactName" maxLength={120} defaultValue={profile.emergencyContactName || ''} required={false} />
+          <Field label="Emergency contact phone" name="emergencyContactPhone" type="tel" maxLength={40} defaultValue={profile.emergencyContactPhone || ''} required={false} />
+        </div>
+      </ActionForm>
+    </Panel>
+  </>
+}
+
+function DocumentUpload({ employeeId, refresh }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const body = new FormData(event.currentTarget)
+      if (!body.get('retentionUntil')) body.delete('retentionUntil')
+      await api(employeeId ? `/people/${employeeId}/documents` : '/employee-documents', { method: 'POST', body })
+      event.currentTarget.reset()
+      refresh()
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <form className="panel-form" onSubmit={submit}>
+    <fieldset disabled={busy}><div className="form-grid">
+      <Field label="Document type"><select name="category" defaultValue="CONTRACT">
+        <option value="CONTRACT">Contract</option><option value="TAX_FORM">Tax form</option><option value="POLICY_ACK">Policy acknowledgement</option><option value="PAYSLIP">Payslip</option><option value="OTHER">Other</option>
+      </select></Field>
+      <Field label="Keep until (optional)" name="retentionUntil" type="date" required={false} />
+      <Field label="File"><input name="file" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.txt" required /></Field>
+    </div><div className="form-actions"><button className="primary">{busy ? 'Uploading…' : 'Upload document'}</button></div></fieldset>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+  </form>
+}
+
+function DocumentsPage({ list, refresh }) {
+  return <>
+    <Panel title="Add a document" description="Files are limited to 10 MB. Retention dates prevent early deletion."><DocumentUpload refresh={refresh} /></Panel>
+    <Panel title="My documents">
+      <Table headings={['File', 'Type', 'Uploaded', 'Keep until', 'Download']} empty="No documents have been added."
+        rows={list.map((doc) => ({ id: doc.id, cells: [doc.fileName, doc.category.replace('_', ' '), auditTime.format(new Date(doc.uploadedAt)), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <a href={`/api/documents/${doc.id}`}>Download</a>] }))} />
+    </Panel>
+  </>
+}
+
+function BalancesPage({ list }) {
+  return <Panel title="Leave balances" description="Accrual is calculated from company policy and approved calendar-day requests.">
+    <Table headings={['Leave type', 'Accrued', 'Used', 'Adjustments', 'Available']} empty="Your company has not set up leave policies yet."
+      rows={list.map((item) => ({ id: item.leaveTypeId, cells: [item.name, Number(item.accrued).toFixed(2), Number(item.used).toFixed(2), Number(item.adjustment).toFixed(2), Number(item.available).toFixed(2)] }))} />
+  </Panel>
+}
+
+function GrowthPage({ goals, reviews, development, history, refresh }) {
+  return <>
+    <Panel title="My goals">
+      <ActionForm className="panel-form" button="Add goal" onSuccess={refresh} onSave={(body) => api('/employee-goals', { method: 'POST', body })}>
+        <div className="form-grid"><Field label="Goal" name="title" maxLength={160} /><Field label="Due date" name="dueDate" type="date" required={false} /></div>
+        <Field label="Description" name="description" maxLength={1000} required={false} />
+      </ActionForm>
+      <Table headings={['Goal', 'Due date', 'Status']} empty="No goals have been recorded."
+        rows={goals.map((goal) => ({ id: goal.id, cells: [<>{goal.title}<small className="cell-detail">{goal.description}</small></>, goal.dueDate ? formatDate(goal.dueDate) : '—',
+          <select aria-label={`Status for ${goal.title}`} value={goal.status} onChange={async (event) => { await api(`/employee-goals/${goal.id}`, { method: 'PATCH', body: { status: event.target.value } }); refresh() }}>
+            <option value="OPEN">Open</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETE">Complete</option>
+          </select>] }))} />
+    </Panel>
+    <Panel title="Training, certifications, and skills">
+      <ActionForm className="panel-form" button="Add development item" onSuccess={refresh}
+        onSave={(body) => api('/employee-development', { method: 'POST', body })}>
+        <div className="form-grid"><Field label="Type"><select name="itemType"><option value="TRAINING">Training</option><option value="CERTIFICATION">Certification</option><option value="SKILL">Skill</option></select></Field>
+          <Field label="Title" name="title" maxLength={160} /><Field label="Provider" name="provider" maxLength={160} required={false} />
+          <Field label="Completed" name="completedOn" type="date" required={false} /><Field label="Expires" name="expiresOn" type="date" required={false} /></div>
+        <Field label="Notes" name="notes" maxLength={1000} required={false} />
+      </ActionForm>
+      <Table headings={['Type', 'Item', 'Provider', 'Completed', 'Expires']} empty="No development items have been recorded."
+        rows={development.map((item) => ({ id: item.id, cells: [item.itemType.toLowerCase(), item.title, item.provider || '—', item.completedOn ? formatDate(item.completedOn) : '—', item.expiresOn ? formatDate(item.expiresOn) : '—'] }))} />
+    </Panel>
+    <Panel title="Performance reviews"><Table headings={['Period', 'Reviewer', 'Rating', 'Summary']} empty="No performance reviews are available."
+      rows={reviews.map((review) => ({ id: review.id, cells: [`${formatDate(review.periodStart)} – ${formatDate(review.periodEnd)}`, review.reviewerName, review.rating ?? '—', review.summary] }))} /></Panel>
+    <Panel title="Employment history"><Table headings={['Date', 'Change', 'Previous', 'New', 'Notes']} empty="No employment changes have been recorded."
+      rows={history.map((item) => ({ id: item.id, cells: [formatDate(item.effectiveOn), item.eventType.replace('_', ' '), item.previousValue || '—', item.newValue || '—', item.notes || '—'] }))} /></Panel>
+  </>
+}
+
+function OrganizationPage({ data, refresh }) {
+  const items = [
+    ['departments', 'Department', 'Department name'], ['locations', 'Location', 'Location name'], ['teams', 'Team', 'Team name'],
+  ]
+  return <>
+    {items.map(([kind, label, title]) => <Panel key={kind} title={`Add ${label.toLowerCase()}`}>
+      <ActionForm className="panel-form" button={`Add ${label.toLowerCase()}`} onSuccess={refresh}
+        onSave={(body) => api(`/organization/${kind}`, { method: 'POST', body })}>
+        <div className="form-grid"><Field label={title} name="name" maxLength={120} />
+          {kind === 'departments' && <Field label="Department manager"><select name="managerId" defaultValue=""><option value="">None</option>{data.people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE').map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>}
+          {kind === 'locations' && <Field label="Address" name="detail" maxLength={300} required={false} />}
+          {kind === 'teams' && <Field label="Department"><select name="detail" defaultValue=""><option value="">None</option>{data.organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>}
+        </div>
+      </ActionForm>
+      <Table headings={kind === 'locations' ? [label, 'Address'] : kind === 'teams' ? [label, 'Department'] : [label, 'Manager']} empty={`No ${kind} added.`}
+        rows={data.organization[kind].map((item) => ({ id: item.id, cells: kind === 'locations' ? [item.name, item.detail || '—'] : kind === 'teams' ? [item.name, data.organization.departments.find((d) => d.id === item.detail)?.name || '—'] : [item.name, data.people.find((person) => person.id === item.managerId)?.name || '—'] }))} />
+    </Panel>)}
+  </>
+}
+
+function LeavePoliciesPage({ policies, types, refresh }) {
+  return <>
+    <Panel title="Set a leave policy" description="Accrual and balance figures use calendar days and the current policy year.">
+      <ActionForm className="panel-form" button="Save policy" onSuccess={refresh}
+        onSave={(body) => api('/leave-policies', { method: 'POST', body: { ...body, annualAllowance: Number(body.annualAllowance), monthlyAccrual: Number(body.monthlyAccrual), carryoverLimit: Number(body.carryoverLimit || 0) } })}>
+        <div className="form-grid"><Field label="Leave type"><select name="leaveTypeId">{types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select></Field>
+          <Field label="Annual allowance (days)" name="annualAllowance" type="number" min="0" step="0.5" />
+          <Field label="Monthly accrual (days)" name="monthlyAccrual" type="number" min="0" step="0.01" />
+          <Field label="Carryover limit (days)" name="carryoverLimit" type="number" min="0" step="0.5" defaultValue="0" />
+          <Field label="Effective date" name="effectiveOn" type="date" defaultValue={localToday()} /></div>
+      </ActionForm>
+    </Panel>
+    <Panel title="Company leave policies"><Table headings={['Leave type', 'Paid', 'Annual allowance', 'Monthly accrual', 'Carryover', 'Effective']} empty="No leave policies configured."
+      rows={policies.map((policy) => ({ id: policy.id, cells: [policy.name, policy.paid ? 'Yes' : 'No', policy.annualAllowance, policy.monthlyAccrual, policy.carryoverLimit, formatDate(policy.effectiveOn)] }))} /></Panel>
+  </>
+}
+
 function MyLeave({ user, list, types, refresh, requestedDate }) {
   return <>
     {user.employmentStatus === 'ACTIVE' ? <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}.`}>
@@ -368,7 +635,7 @@ function MyLeave({ user, list, types, refresh, requestedDate }) {
           <Field label="End date" name="end" type="date" defaultValue={requestedDate} />
         </div>
       </ActionForm>
-    </Panel> : <Panel title="Leave requests unavailable" description="You can submit leave requests after your onboarding is complete and your employment is active." />}
+    </Panel> : <Panel title="Leave requests unavailable" description="Leave requests are available while your employment status is active." />}
     <Panel title="Request history"><LeaveTable list={list} /></Panel>
   </>
 }
@@ -403,10 +670,16 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
 
   useEffect(() => {
     let active = true
-    const keys = page === 'overview' ? sections[user.role] : page === 'account' ? []
-      : page === 'leave' ? ['leave', 'profile', 'leave-types']
-      : page === 'holidays' && sections[user.role].includes('leave') ? ['holidays', 'leave'] : [page]
-    Promise.all(keys.map(async (key) => [key, await api(pagePaths[key])]))
+    const requests = page === 'overview' ? sections[user.role].map((key) => [key, pagePaths[key]])
+      : page === 'account' ? []
+      : page === 'leave' ? [['leave', pagePaths.leave], ['me', pagePaths.me], ['leave-types', pagePaths['leave-types']]]
+      : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
+      : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people]]
+      : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']]]
+      : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
+        ['development', pagePaths['employee-development']], ['history', pagePaths['employment-history']]]
+      : [[page, pagePaths[page]]]
+    Promise.all(requests.map(async ([key, path]) => [key, await api(path)]))
       .then((values) => { if (active) { setData(Object.fromEntries(values)); setError('') } })
       .catch((failure) => {
         if (!active) return
@@ -422,11 +695,17 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
   switch (page) {
     case 'overview': return <Overview user={user} data={data} navigate={navigate} onRequest={onRequest} />
     case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={user.role === 'COMPANY_ADMIN'}
-      canRequest={user.role !== 'COMPANY_ADMIN' && (user.role !== 'EMPLOYEE' || user.employmentStatus === 'ACTIVE')}
+      canRequest={user.role !== 'COMPANY_ADMIN' && user.employmentStatus === 'ACTIVE'}
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} refresh={refresh} />
-    case 'leave': return <MyLeave user={data.profile} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
+    case 'profile': return <EmployeeProfilePage profile={data.profile} refresh={refresh} />
+    case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
+    case 'balances': return <BalancesPage list={data.balances} />
+    case 'growth': return <GrowthPage goals={data.goals} reviews={data.reviews} development={data.development} history={data.history} refresh={refresh} />
+    case 'organization': return <OrganizationPage data={data} refresh={refresh} />
+    case 'leave-policies': return <LeavePoliciesPage policies={data.policies} types={data['leave-types']} refresh={refresh} />
+    case 'leave': return <MyLeave user={data.me} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
     case 'audit': return <Panel title="Company audit log" description="Showing the latest 100 administrative events.">
       <Table headings={['When', 'Performed by', 'Action', 'Record']} empty="No events have been recorded yet."
         rows={data.audit.map((event) => ({ id: event.id, cells: [
@@ -453,7 +732,9 @@ function Workspace({ user, onSignOut }) {
   const [requestedDate, setRequestedDate] = useState('')
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
-  const available = ['overview', ...sections[user.role], ...(user.role === 'COMPANY_ADMIN' ? ['leave-types'] : []), 'account']
+  const employeePortal = ['EMPLOYEE', 'MANAGER'].includes(user.role) ? ['profile', 'documents', 'balances', 'growth'] : []
+  const adminTools = user.role === 'COMPANY_ADMIN' ? ['leave-types', 'organization', 'leave-policies'] : []
+  const available = ['overview', ...sections[user.role], ...adminTools, ...employeePortal, 'account']
   function navigate(destination) {
     setRequestedDate('')
     setPage(destination)
