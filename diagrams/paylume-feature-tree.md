@@ -12,12 +12,23 @@ flowchart TD
     P --> R["Company Registration<br/>Company name, Owner details,<br/>password confirmation, policy consent"]
     R --> CA["Company Owner<br/>First account in the company"]
     CA --> S["Guided setup<br/>Country, time zone, company profile,<br/>logo, departments, teams, locations"]
-    S --> M["Manager<br/>Added by Company Owner"]
-    S --> E["Employee<br/>Added by Company Owner"]
+    S --> TM["Team management<br/>One shared Add team member workflow"]
+    S --> SP["Setup progress<br/>Profile, organization, team,<br/>leave settings, final review"]
+    SP --> SK["Skip optional steps<br/>and finish later"]
+    TM --> RA["Assign a role<br/>Company Owner chooses Manager or Employee"]
+    RA --> M["Manager account<br/>Manager permissions"]
+    RA --> E["Employee account<br/>Employee permissions and assigned approver"]
+    M --> MA["Manager adds employee<br/>Automatically assigned to that Manager"]
+    MA --> E
+    E --> T["Approver assignment<br/>Active Manager when available;<br/>otherwise Company Owner temporarily"]
     classDef platform fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef company fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef manager fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef employee fill:#f3e8ff,stroke:#9333ea,color:#581c87
     class PO platform
-    class R,CA,S,M,E company
+    class R,CA,S,TM,RA,T,SP,SK company
+    class M,MA manager
+    class E employee
 ```
 
 ## 2. Platform Owner
@@ -40,11 +51,14 @@ flowchart TD
     CA --> A2["Employee records and lifecycle<br/>Contacts, job details, compensation,<br/>onboarding, leave of absence, offboarding, rehire"]
     CA --> A3["Leave, documents and development<br/>Policies, balances, files, reviews,<br/>goals, training, certifications, skills"]
     CA --> A4["Company operations and account<br/>Holidays, audit log, dashboard,<br/>password and email reset"]
+    CA --> A5["Role authorization<br/>Review permissions and change Manager or Employee roles"]
     classDef admin fill:#dcfce7,stroke:#16a34a,color:#14532d
-    class CA,A1,A2,A3,A4 admin
+    class CA,A1,A2,A3,A4,A5 admin
 ```
 
 **Company Owner subcategories:** company name, country, time zone, industry, company size, business address, website, and logo; employee contact and emergency details; employment type, department, team, location, probation and compensation; planned start dates, onboarding tasks and documents; role or salary changes and transfers; leave of absence and return; offboarding and rehire history; leave types, policies, accrual, carryover and balance adjustments; contracts, tax forms, policy acknowledgements and payslips; performance reviews, goals, training, certifications and skills.
+
+**Role assignment:** The Company Owner creates Managers or Employees through the same team-member form and can change either role later. If the company does not have an active Manager yet, the Owner can temporarily receive an Employee’s approvals and reassign that person later. Managers can create Employees assigned to themselves. The backend applies each role’s permissions; users cannot grant themselves more access. Demoting a Manager also requires choosing who receives their direct reports and pending approvals.
 
 ## 4. Manager
 
@@ -54,8 +68,10 @@ flowchart TD
     M --> M2["Team approvals<br/>Review requests assigned to this manager"]
     M --> M3["Own employee services<br/>Profile, documents, balances, goals,<br/>reviews, development and history"]
     M --> M4["Manager dashboard<br/>See team requests awaiting review"]
+    M --> M5["Add employees to own team<br/>New accounts enter onboarding and are assigned to this Manager"]
+    M --> M6["View own direct reports"]
     classDef manager fill:#fef3c7,stroke:#d97706,color:#78350f
-    class M,M1,M2,M3,M4 manager
+    class M,M1,M2,M3,M4,M5,M6 manager
 ```
 
 ## 5. Employee
@@ -83,12 +99,17 @@ PayLume
 │   ├── Multi-company accounts and role-based access
 │   ├── Session authentication, CSRF protection, password change
 │   ├── Email-based forgot-password and one-time reset links
+│   ├── Company Owner session review and account-wide session revocation
 │   └── Company audit events and tenant isolation
 ├── HR management
 │   ├── Employee records and self-service profile
-│   ├── Onboarding tasks, employee documents, and activation
+│   ├── Company Owner and Managers can add employees; Managers are limited to their own team
+│   ├── Role-based authorization for Company Owner, Manager, and Employee features
+│   ├── Onboarding templates by role/department, assigned tasks, due dates, and reminders
+│   ├── CSV team import with preview, validation, confirmation, and password setup links
+│   ├── Onboarding documents and employee activation
 │   ├── Lifecycle history: leave of absence, return, offboarding, rehire
-│   ├── Organization: departments, teams, locations, reporting lines
+│   ├── Organization: departments, teams, locations, job titles, reporting preview
 │   ├── Leave: policies, accrual, carryover, adjustments, requests, approvals
 │   └── Growth: goals, reviews, training, certifications, skills
 ├── Employee experience
@@ -99,6 +120,7 @@ PayLume
 └── Payroll foundation
     ├── Compensation and pay frequency fields
     ├── Payslip and tax-form document categories
+    ├── Payroll setup handoff: legal name, country, currency, tax IDs, pay schedule (future)
     └── Payroll runs, calculations, and tax filing remain future scope
 ```
 
@@ -117,5 +139,6 @@ PayLume
 
 - Password reset email delivery requires SMTP settings in the deployment.
 - Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
+- Stronger authentication such as MFA for Company Owners and Managers remains future scope. Session review and revocation are implemented.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.
 - Pay amounts and pay frequency can be recorded, and payslip or tax-form files can be stored. Pay runs, deductions, tax computation, statutory reporting, benefits, and bank disbursement are not implemented yet.

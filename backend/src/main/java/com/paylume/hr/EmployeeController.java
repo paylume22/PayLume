@@ -41,7 +41,7 @@ class EmployeeController {
     record OrgItemInput(@NotBlank @Size(max = 120) String name, @Size(max = 300) String detail,
                         @Size(max = 36) String managerId) {}
     record TaskInput(@NotBlank @Size(max = 160) String title, @Size(max = 500) String description,
-                     LocalDate dueDate) {}
+                     LocalDate dueDate, String taskType, @Size(max = 36) String assigneeId) {}
     record TaskCompletion(@NotNull Boolean completed) {}
     record GoalInput(@NotBlank @Size(max = 160) String title, @Size(max = 1000) String description,
                      LocalDate dueDate) {}
@@ -113,10 +113,16 @@ class EmployeeController {
         return employees.tasks(me(principal), employeeId);
     }
 
+    @GetMapping("/onboarding/my-tasks")
+    List<EmployeeService.OnboardingTask> myOnboardingTasks(Principal principal) {
+        return employees.myOnboardingTasks(me(principal));
+    }
+
     @PostMapping("/people/{employeeId}/tasks")
     @ResponseStatus(CREATED)
     void addTask(Principal principal, @PathVariable String employeeId, @Valid @RequestBody TaskInput input) {
-        employees.addTask(me(principal), employeeId, input.title(), input.description(), input.dueDate());
+        employees.addTask(me(principal), employeeId, input.title(), input.description(), input.dueDate(),
+                input.taskType(), input.assigneeId());
     }
 
     @PatchMapping("/people/{employeeId}/tasks/{taskId}")

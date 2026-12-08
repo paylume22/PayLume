@@ -45,6 +45,38 @@ class PasswordResetService {
     }
 
     @Transactional
+    boolean sendAccountSetupLink(String accountId) {
+        ResetAccount account = jdbc.sql("SELECT id, email, name FROM accounts WHERE id = :id AND company_id IS NOT NULL AND employment_status <> 'OFFBOARDED'")
+                .param("id", accountId).query(ResetAccount.class).optional().orElse(null);
+        if (account == null) return false;
+        OffsetDateTime now = OffsetDateTime.now();
+        byte[] tokenBytes = new byte[32];
+        RANDOM.nextBytes(tokenBytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+        String tokenHash = hashToken(token);
+        jdbc.sql("UPDATE password_reset_tokens SET used_at = :now WHERE account_id = :account AND used_at IS NULL")
+                .param("now", now).param("account", account.id()).update();
+        jdbc.sql("INSERT INTO password_reset_tokens (id, account_id, token_hash, created_at, expires_at) VALUES (:id, :account, :hash, :created, :expires)")
+                .param("id", UUID.randomUUID().toString()).param("account", account.id()).param("hash", tokenHash)
+                .param("created", now).param("expires", now.plusMinutes(30)).update();
+        try {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(sender);
+            message.setTo(account.email());
+            message.setSubject("Set up your PayLume account");
+            message.setText("Hello " + account.name() + ",\n\nYour company added you to PayLume. Use this secure link to set your password:\n\n"
+                    + publicUrl + "/?reset=" + token + "\n\nThe link expires in 30 minutes and can only be used once.\n");
+            mail.send(message);
+            return true;
+        } catch (RuntimeException error) {
+            jdbc.sql("UPDATE password_reset_tokens SET used_at = :now WHERE token_hash = :hash")
+                    .param("now", now).param("hash", tokenHash).update();
+            log.warn("Could not deliver an account setup email. Check SMTP configuration.");
+            return false;
+        }
+    }
+
+    @Transactional
     String requestReset(String email) {
         String normalizedEmail = email.strip().toLowerCase(java.util.Locale.ROOT);
         ResetAccount account = jdbc.sql("""

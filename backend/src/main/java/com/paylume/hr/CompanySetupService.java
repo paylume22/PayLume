@@ -68,6 +68,7 @@ class CompanySetupService {
                 .param("industry", clean(input.industry())).param("size", size)
                 .param("address", clean(input.businessAddress())).param("website", website)
                 .param("company", actor.companyId()).update();
+        audit(actor, "COMPANY_PROFILE_UPDATED", companyName);
         return profile(actor);
     }
 
@@ -89,6 +90,7 @@ class CompanySetupService {
             jdbc.sql("UPDATE companies SET logo_content_type = :type, logo_data = :data WHERE id = :company")
                     .param("type", contentType).param("data", Base64.getEncoder().encodeToString(bytes))
                     .param("company", actor.companyId()).update();
+            audit(actor, "COMPANY_LOGO_UPLOADED", "Company logo");
         } catch (java.io.IOException error) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The logo file could not be read.");
         }
@@ -106,6 +108,7 @@ class CompanySetupService {
         requireOwner(actor);
         jdbc.sql("UPDATE companies SET logo_content_type = NULL, logo_data = NULL WHERE id = :company")
                 .param("company", actor.companyId()).update();
+        audit(actor, "COMPANY_LOGO_REMOVED", "Company logo");
     }
 
     @Transactional
@@ -123,6 +126,15 @@ class CompanySetupService {
         if (actor.companyId() == null || actor.role() != HrService.Role.COMPANY_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can manage company setup.");
         }
+    }
+
+    private void audit(HrService.Person actor, String action, String targetLabel) {
+        jdbc.sql("""
+                INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label)
+                VALUES (:id, :company, :actor, :action, :target, :label)
+                """).param("id", java.util.UUID.randomUUID().toString()).param("company", actor.companyId())
+                .param("actor", actor.id()).param("action", action).param("target", actor.companyId())
+                .param("label", targetLabel).update();
     }
 
     private String clean(String value) { return value == null || value.isBlank() ? null : value.strip(); }

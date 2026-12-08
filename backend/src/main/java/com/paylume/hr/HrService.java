@@ -1,10 +1,15 @@
 package com.paylume.hr;
 
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -22,9 +27,12 @@ class HrService {
     enum Role { OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE }
     enum Decision { APPROVED, REJECTED }
     enum EmploymentStatus { ONBOARDING, ACTIVE, ON_LEAVE, OFFBOARDED }
-    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
+    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
+    record BulkPerson(String name, String email, Role role, String managerEmail, LocalDate startDate,
+                      String jobTitle, String department) {}
+    record ImportedAccount(String id, String email) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
                   String managerId, String managerName, EmploymentStatus employmentStatus, LocalDate startDate,
                   String jobTitle, String department, LocalDate endDate, String offboardingReason,
@@ -44,6 +52,7 @@ class HrService {
             new LeaveType("OTHER", "Other leave", true, true));
 
     private static final String OWNER_ID = "00000000-0000-0000-0000-000000000001";
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String PERSON_QUERY = """
             SELECT a.id, a.name, a.email, a.role, a.company_id, c.name AS company_name,
                    a.manager_id, m.name AS manager_name, a.employment_status, a.start_date,
@@ -135,20 +144,37 @@ class HrService {
                 .param("company", admin.companyId()).update();
         jdbc.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE company_id = :company AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
                 .param("company", admin.companyId()).update();
-        return jdbc.sql(PERSON_QUERY + "WHERE a.company_id = :company ORDER BY a.name, a.id")
-                .param("company", admin.companyId()).query(Person.class).list();
+        String scope = admin.role() == Role.MANAGER ? "AND a.manager_id = :manager" : "";
+        var query = jdbc.sql(PERSON_QUERY + "WHERE a.company_id = :company " + scope + " ORDER BY a.name, a.id")
+                .param("company", admin.companyId());
+        if (admin.role() == Role.MANAGER) query = query.param("manager", admin.id());
+        return query.query(Person.class).list();
+    }
+
+    Person personById(Person actor, String personId) {
+        if (actor.role() != Role.COMPANY_ADMIN) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        return jdbc.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
+                .param("id", personId).param("company", actor.companyId()).query(Person.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team member not found."));
     }
 
     @Transactional
     public void addPerson(Person admin, String name, String email, String password, Role role, String managerId,
-                          LocalDate startDate, String jobTitle, String department) {
+                          LocalDate startDate, String jobTitle, String department,
+                          String departmentId, String teamId, String locationId) {
+        if (admin.role() != Role.COMPANY_ADMIN && !(admin.role() == Role.MANAGER && role == Role.EMPLOYEE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Managers can add employees to their own team only.");
+        }
         if (role == Role.EMPLOYEE && (startDate == null || jobTitle == null || jobTitle.isBlank()
                 || department == null || department.isBlank())) {
             throw badRequest("Employees need a start date, job title, and department.");
         }
+        if (role == Role.EMPLOYEE) validateOrganizationAssignment(admin.companyId(), departmentId, teamId, locationId);
         String reviewer = switch (role) {
             case MANAGER -> admin.id();
-            case EMPLOYEE -> companyManager(admin.companyId(), managerId);
+            case EMPLOYEE -> admin.role() == Role.MANAGER ? admin.id()
+                    : managerId == null || managerId.isBlank() || admin.id().equals(managerId)
+                            ? admin.id() : companyManager(admin.companyId(), managerId);
             default -> throw badRequest("Choose Employee or Manager.");
         };
         String accountId = id();
@@ -161,12 +187,138 @@ class HrService {
                     """).param("startDate", startDate).param("jobTitle", jobTitle.strip())
                     .param("department", department.strip()).param("id", accountId)
                     .param("company", admin.companyId()).update();
+            if (departmentId != null || teamId != null || locationId != null) {
+                jdbc.sql("""
+                        INSERT INTO employee_profiles (employee_id, company_id, department_id, team_id, location_id)
+                        VALUES (:employee, :company, :department, :team, :location)
+                        """).param("employee", accountId).param("company", admin.companyId())
+                        .param("department", departmentId).param("team", teamId).param("location", locationId).update();
+            }
             audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_ONBOARDING_STARTED, accountId, name.strip());
             employmentHistory(admin.companyId(), accountId, "ONBOARDING", startDate, null,
                     jobTitle.strip() + " · " + department.strip(), "Employee added to onboarding.");
         } else {
             audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_CREATED, accountId, name.strip());
         }
+        applyOnboardingTemplates(admin.companyId(), role, departmentId, accountId, reviewer,
+                startDate == null ? LocalDate.now() : startDate);
+    }
+
+    @Transactional
+    List<ImportedAccount> importPeople(Person admin, List<BulkPerson> input) {
+        if (admin.role() != Role.COMPANY_ADMIN) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        if (input == null || input.isEmpty() || input.size() > 100) throw badRequest("Import between 1 and 100 people at a time.");
+        Set<String> emails = new HashSet<>();
+        for (BulkPerson row : input) {
+            if (row.role() != Role.MANAGER && row.role() != Role.EMPLOYEE) throw badRequest("CSV roles must be Manager or Employee.");
+            String email = normalizedEmail(row.email());
+            if (!emails.add(email)) throw badRequest("The CSV contains duplicate email addresses.");
+            Long exists = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE email = :email")
+                    .param("email", email).query(Long.class).single();
+            if (exists > 0) throw badRequest("The email " + email + " is already in use.");
+            if (row.role() == Role.EMPLOYEE && (row.startDate() == null || row.jobTitle() == null || row.jobTitle().isBlank()
+                    || row.department() == null || row.department().isBlank())) {
+                throw badRequest("Each Employee row needs a start date, job title, and department.");
+            }
+        }
+        Set<String> importedManagers = input.stream().filter(row -> row.role() == Role.MANAGER)
+                .map(row -> normalizedEmail(row.email())).collect(java.util.stream.Collectors.toSet());
+        for (BulkPerson row : input) {
+            if (row.role() != Role.EMPLOYEE || row.managerEmail() == null || row.managerEmail().isBlank()) continue;
+            String managerEmail = normalizedEmail(row.managerEmail());
+            if (importedManagers.contains(managerEmail)) continue;
+            Long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
+                    .param("company", admin.companyId()).param("email", managerEmail).query(Long.class).single();
+            if (validManager == 0) throw badRequest("The reporting manager " + managerEmail + " is not an active Manager in this company or in this import.");
+        }
+
+        Map<String, String> managerIds = new HashMap<>();
+        for (BulkPerson row : input) {
+            if (row.role() != Role.MANAGER) continue;
+            String email = normalizedEmail(row.email());
+            addPerson(admin, row.name(), email, randomPassword(), Role.MANAGER, null, null, null, null, null, null, null);
+            managerIds.put(email, jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
+                    .param("company", admin.companyId()).param("email", email).query(String.class).single());
+        }
+        List<ImportedAccount> created = new java.util.ArrayList<>();
+        for (BulkPerson row : input) {
+            String email = normalizedEmail(row.email());
+            if (row.role() == Role.EMPLOYEE) {
+                String managerEmail = row.managerEmail() == null || row.managerEmail().isBlank()
+                        ? null : normalizedEmail(row.managerEmail());
+                String managerId = managerEmail == null ? admin.id() : managerIds.get(managerEmail);
+                if (managerId == null && managerEmail != null) {
+                    managerId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
+                            .param("company", admin.companyId()).param("email", managerEmail).query(String.class).optional().orElse(null);
+                }
+                if (managerId == null) throw badRequest("Could not resolve a reporting Manager for " + email + ".");
+                addPerson(admin, row.name(), email, randomPassword(), Role.EMPLOYEE, managerId, row.startDate(),
+                        row.jobTitle(), row.department(), null, null, null);
+            }
+            String accountId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
+                    .param("company", admin.companyId()).param("email", email).query(String.class).single();
+            created.add(new ImportedAccount(accountId, email));
+        }
+        return created;
+    }
+
+    private String randomPassword() {
+        byte[] random = new byte[32];
+        RANDOM.nextBytes(random);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+    }
+
+    private String normalizedEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
+    }
+
+    private void applyOnboardingTemplates(String companyId, Role role, String departmentId,
+            String employeeId, String managerId, LocalDate startDate) {
+        List<TemplateTask> tasks = jdbc.sql("""
+                SELECT i.item_type, i.title, i.description, i.due_after_days, i.assignee_role
+                FROM onboarding_templates t JOIN onboarding_template_items i
+                  ON i.company_id = t.company_id AND i.template_id = t.id
+                WHERE t.company_id = :company AND t.target_role = :role
+                  AND (t.department_id IS NULL OR t.department_id = :department)
+                ORDER BY t.created_at, i.created_at, i.id
+                """).param("company", companyId).param("role", role.name()).param("department", departmentId)
+                .query(TemplateTask.class).list();
+        if (tasks.isEmpty()) return;
+        String ownerId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND role = 'COMPANY_ADMIN'")
+                .param("company", companyId).query(String.class).single();
+        for (TemplateTask task : tasks) {
+            String assignedTo = switch (task.assigneeRole()) {
+                case "OWNER" -> ownerId;
+                case "MANAGER" -> managerId;
+                default -> employeeId;
+            };
+            jdbc.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
+                    .param("id", id()).param("company", companyId).param("employee", employeeId)
+                    .param("title", task.title()).param("description", task.description()).param("type", task.itemType())
+                    .param("assignee", assignedTo).param("due", startDate.plusDays(task.dueAfterDays())).update();
+        }
+    }
+
+    private record TemplateTask(String itemType, String title, String description, int dueAfterDays, String assigneeRole) {}
+
+    private void validateOrganizationAssignment(String companyId, String departmentId, String teamId, String locationId) {
+        validateOrgLink(companyId, departmentId, "org_departments", "Department");
+        validateOrgLink(companyId, teamId, "org_teams", "Team");
+        validateOrgLink(companyId, locationId, "org_locations", "Location");
+        if (teamId != null && !teamId.isBlank() && departmentId != null && !departmentId.isBlank()) {
+            String teamDepartment = jdbc.sql("SELECT department_id FROM org_teams WHERE company_id = :company AND id = :team")
+                    .param("company", companyId).param("team", teamId).query(String.class).single();
+            if (teamDepartment != null && !teamDepartment.equals(departmentId)) {
+                throw badRequest("Choose a team within the selected department.");
+            }
+        }
+    }
+
+    private void validateOrgLink(String companyId, String id, String table, String label) {
+        if (id == null || id.isBlank()) return;
+        Long count = jdbc.sql("SELECT COUNT(*) FROM " + table + " WHERE id = :id AND company_id = :company")
+                .param("id", id).param("company", companyId).query(Long.class).single();
+        if (count == 0) throw badRequest("Choose a " + label.toLowerCase(Locale.ROOT) + " from your company.");
     }
 
     @Transactional
@@ -191,6 +343,73 @@ class HrService {
                             .param("id", manager).param("company", admin.companyId()).query(String.class).single(),
                     "Reporting manager changed.");
         }
+    }
+
+    @Transactional
+    public boolean changeAccountRole(Person admin, String accountId, Role newRole, String replacementManagerId,
+                                     LocalDate startDate, String jobTitle, String department) {
+        if (admin.role() != Role.COMPANY_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can change account roles.");
+        }
+        if (newRole != Role.MANAGER && newRole != Role.EMPLOYEE) {
+            throw badRequest("Choose the Manager or Employee role.");
+        }
+        String currentRole = jdbc.sql("SELECT role FROM accounts WHERE id = :id AND company_id = :company FOR UPDATE")
+                .param("id", accountId).param("company", admin.companyId()).query(String.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team member not found."));
+        Role oldRole = Role.valueOf(currentRole);
+        if (oldRole != Role.MANAGER && oldRole != Role.EMPLOYEE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The Company Owner and Platform Owner roles cannot be reassigned here.");
+        }
+        if (oldRole == newRole) return false;
+        Person target = jdbc.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
+                .param("id", accountId).param("company", admin.companyId()).query(Person.class).single();
+        if (target.employmentStatus() == EmploymentStatus.OFFBOARDED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Restore this account before changing its role.");
+        }
+        if (oldRole == Role.MANAGER && newRole == Role.EMPLOYEE
+                && (startDate == null || jobTitle == null || jobTitle.isBlank() || department == null || department.isBlank())) {
+            throw badRequest("Enter the employee's start date, job title, and department when changing a Manager to an Employee.");
+        }
+
+        String managerId = admin.id();
+        if (newRole == Role.EMPLOYEE) {
+            managerId = resolveApprover(admin.companyId(), accountId, replacementManagerId, admin.id());
+        }
+        jdbc.sql("""
+                UPDATE accounts SET role = :role, manager_id = :manager,
+                    start_date = CASE WHEN :demotion THEN :startDate ELSE start_date END,
+                    job_title = CASE WHEN :demotion THEN :jobTitle ELSE job_title END,
+                    department = CASE WHEN :demotion THEN :department ELSE department END
+                WHERE id = :id AND company_id = :company
+                """)
+                .param("role", newRole.name()).param("manager", managerId)
+                .param("demotion", oldRole == Role.MANAGER && newRole == Role.EMPLOYEE)
+                .param("startDate", startDate).param("jobTitle", jobTitle == null ? null : jobTitle.strip())
+                .param("department", department == null ? null : department.strip()).param("id", accountId)
+                .param("company", admin.companyId()).update();
+
+        if (oldRole == Role.MANAGER) {
+            // Keep current employees attached and preserve any approvals already waiting on this Manager.
+            jdbc.sql("UPDATE accounts SET manager_id = :manager WHERE company_id = :company AND manager_id = :old AND role = 'EMPLOYEE' AND employment_status <> 'OFFBOARDED'")
+                    .param("manager", managerId).param("company", admin.companyId()).param("old", accountId).update();
+            jdbc.sql("UPDATE leave_requests SET reviewer_id = :manager WHERE company_id = :company AND reviewer_id = :old AND status = 'PENDING'")
+                    .param("manager", managerId).param("company", admin.companyId()).param("old", accountId).update();
+        }
+        audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_ROLE_CHANGED, accountId, target.name());
+        String newValue = newRole.name();
+        if (oldRole == Role.MANAGER && newRole == Role.EMPLOYEE) {
+            newValue += " · " + jobTitle.strip() + " · " + department.strip();
+        }
+        employmentHistory(admin.companyId(), accountId, "ROLE_CHANGE", LocalDate.now(), oldRole.name(), newValue,
+                "Account access role changed by the Company Owner.");
+        return true;
+    }
+
+    private String resolveApprover(String companyId, String subjectId, String approverId, String companyOwnerId) {
+        if (approverId == null || approverId.isBlank() || companyOwnerId.equals(approverId)) return companyOwnerId;
+        if (subjectId.equals(approverId)) throw badRequest("A team member cannot report to themself.");
+        return companyManager(companyId, approverId);
     }
 
     @Transactional

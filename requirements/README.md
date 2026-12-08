@@ -6,6 +6,13 @@
 | --- | --- | --- | --- | --- |
 | See registered companies and account counts | Yes | | | |
 | Create managers and employees in own company | | Yes | | |
+| Temporarily receive employee approvals until a Manager is available | | Yes | | |
+| Change Manager/Employee roles and permissions | | Yes | | |
+| Add employees assigned to self and view own direct reports | | | Yes | |
+| View employee records | All company employees | Assigned direct reports | Own record |
+| View employee documents | All company employee files | Own files | Own files |
+| Manage company settings and leave policies | Yes | | |
+| Approve leave requests | Requests assigned to Owner | Requests assigned to Manager | |
 | Activate onboarding employees and offboard employees | | Yes | | |
 | Manage employee contact, emergency, employment, compensation, and organization details | | Yes | | Own contact details |
 | Maintain departments, teams, and locations | | Yes | | |
@@ -31,7 +38,10 @@ Company registration collects the company name, Company Owner’s name, work ema
 
 1. A company representative registers a workspace, accepts the Terms of Service and Privacy Policy, and becomes its Company Owner.
 2. Guided setup collects country and time zone, and can collect industry, company size, business address, website, and company logo. The logo is saved for future payslip branding. Legal name, tax or registration IDs, and payroll currency are deferred until payroll setup.
-3. The Company Owner can create departments, locations, teams, managers, and employees during setup or later. Each employee is assigned a reporting manager. A manager’s own reviewer is the Company Owner.
+2a. Guided setup tracks progress across the company profile, organization, first team members, leave settings, and a review step. The Owner can skip optional setup steps and return later, then explicitly confirm the setup summary.
+3. The Company Owner can create departments, locations, teams, managers, and employees during setup or later using one team-member form with role assignment. Employees report to an active Manager when available; otherwise the Owner can temporarily receive their approvals and reassign them later. A manager’s own reviewer is the Company Owner. Managers can also add employees, who are automatically assigned to that Manager; the Manager can see only their own direct reports in the People page.
+3a. Team-member records can include a job title, department, team, location, and reporting manager. The organization view previews reporting lines. Company Owners can define reusable onboarding task and document templates by role and optional department; generated items include an assignee and due date. Assigned users see their tasks, and overdue items trigger email reminders.
+3b. Company Owners can import up to 100 team members from a CSV. The interface previews rows and validation before explicit confirmation; imported accounts receive a password setup link rather than credentials in the CSV.
 4. The Company Owner publishes holidays and company members view them by year.
 5. The employee submits a leave type and an inclusive date range. The request appears in the assigned manager’s approval queue with a Pending status.
 6. The assigned reviewer approves or rejects it, optionally adding a note. The requester sees the updated decision in My Leave.
@@ -42,6 +52,7 @@ Company registration collects the company name, Company Owner’s name, work ema
 11. The Company Owner can place an active employee on a leave of absence with a planned return date, record their return, offboard them, and later rehire them into onboarding. Employment events and absence history remain available.
 12. Employees can access their own documents and download their payslips and tax forms when those files are uploaded by an authorized user.
 12. A company account holder who cannot sign in can request a one-time reset link by email. The link expires after 30 minutes and can be used once. The response does not reveal whether the email is registered.
+13. Company Owners can review account session activity and revoke all active sessions for another account. Changes to company profile/logo, onboarding templates, role assignments, and reporting relationships are recorded in company audit history.
 
 ## Acceptance criteria
 
@@ -51,11 +62,22 @@ Company registration collects the company name, Company Owner’s name, work ema
 - Payroll legal name, tax or registration identifiers, and payroll currency are not required during company registration; collect them when payroll configuration is implemented.
 - Platform owners see registration summaries. Employee, holiday, and leave records stay within their company and the actor’s permission scope.
 - The server rejects a manager assignment from another company.
+- Managers can create employee accounts only, and the server assigns each created employee to that Manager regardless of a submitted manager ID. Managers can list only their own direct reports; they cannot create managers or perform Company Owner lifecycle actions.
+- The Company Owner can assign Manager or Employee roles from the shared team-member form. If there is no active Manager, the Owner can be assigned temporarily as an employee’s approver, then reassign the employee later.
+- The Company Owner can change a Manager or Employee role from the team directory. The Company Owner and Platform Owner roles cannot be reassigned. Demoting a Manager requires choosing an active replacement Manager or the Company Owner; the Manager’s active direct reports and pending leave approvals are reassigned in the same transaction. Offboarded accounts cannot be changed.
+- A role change is audited, recorded in employment history, and invalidates the affected account’s existing sessions so old permissions do not remain active.
+- Role permissions are enforced by the backend as well as reflected in the interface: Company Owners manage company-wide records and settings; Managers can add Employees to their own teams and review requests assigned to them; Employees use their own self-service features. Document access remains limited to the Company Owner or the individual account holder.
 - Changing an employee’s manager routes future leave requests to the new manager. Existing requests remain with the reviewer assigned at submission.
 - Employees move through Onboarding, Active, and Offboarded states. Offboarded employees cannot sign in or submit future leave, and remain visible in the directory with their employment dates and reason.
 - Employees can move between Active and On Leave, return to Active, and later be Offboarded or Rehired into Onboarding. Leave of absence dates and lifecycle changes are recorded in employment history.
 - Only the Company Owner can activate onboarding employees or offboard active employees. Offboarding requires a reason and a date no earlier than the start date.
 - The Company Owner can see the latest 100 administrative events for their company, including holiday and reporting changes.
+- Company Owners can view account session counts and latest activity and revoke a selected account's sessions; self-revocation is blocked to prevent accidental lockout.
+- Guided setup shows progress and a confirmation summary; optional organization, team-member, and leave-policy steps may be skipped and completed later.
+- Reporting previews show each person's assigned manager. Team-member creation supports job title, department, team, and location assignments.
+- Onboarding templates can be scoped by role and department and contain task or document checklist items, an assignee role, and a due-day offset. Generated items appear in the assigned user's dashboard, and overdue items receive at most one reminder attempt per company-local day.
+- CSV import validates a preview of up to 100 rows, requires explicit confirmation, and sends password setup links instead of including passwords in the file.
+- Audit history records company profile/logo changes, role changes, reporting assignments, and onboarding template changes.
 - Each company can publish one holiday per date.
 - Annual, casual, sick, personal, unpaid, and other leave are built in. The Company Owner can add a custom name, pay classification, annual allowance, monthly accrual, carryover limit, and effective date. The owner can adjust individual balances with a reason. Approved requests reduce the current-year balance by inclusive calendar days.
 - The month calendar shows company holidays and the signed-in user's own pending and approved requests. Leave forms can start with the calendar's selected date.
@@ -68,4 +90,4 @@ Company registration collects the company name, Company Owner’s name, work ema
 
 ## Release scope and limitations
 
-This release includes company registration and guided setup, employee records, lifecycle history, onboarding tasks, organization records, document access, performance and development records, self-service, leave policies, and balances. Company-logo storage is available for future payslip branding. Leave accrual and usage use calendar days and current-year calculations. Payroll calculations, tax filing, benefits administration, notifications, employee invitation emails, document encryption at rest, cancellation, multi-stage approvals, and jurisdiction-specific holiday rules are future scope. Uploaded documents are access-controlled and stored in the application database; administrators must apply their deployment’s database backup, encryption, and retention controls.
+This release includes company registration and guided setup, employee records, lifecycle history, templated onboarding tasks and reminders, organization records, document access, performance and development records, self-service, leave policies and balances, CSV team import, company audit history, and Owner session review/revocation. Company-logo storage is available for future payslip branding. Leave accrual and usage use calendar days and current-year calculations. Payroll calculations, tax filing, benefits administration, multi-factor authentication, document encryption at rest, cancellation, multi-stage approvals, and jurisdiction-specific holiday rules are future scope. Uploaded documents are access-controlled and stored in the application database; administrators must apply their deployment’s database backup, encryption, and retention controls.

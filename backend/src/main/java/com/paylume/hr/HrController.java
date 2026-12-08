@@ -8,16 +8,20 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
@@ -34,9 +38,18 @@ class HrController {
     record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
                      @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
                      @Size(max = 36) String managerId, LocalDate startDate,
-                     @Size(max = 120) String jobTitle, @Size(max = 120) String department) {}
+                     @Size(max = 120) String jobTitle, @Size(max = 120) String department,
+                     @Size(max = 36) String departmentId, @Size(max = 36) String teamId,
+                     @Size(max = 36) String locationId) {}
+    record ImportPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
+                        @NotNull HrService.Role role, @Size(max = 254) String managerEmail, LocalDate startDate,
+                        @Size(max = 120) String jobTitle, @Size(max = 120) String department) {}
+    record ImportPeople(@NotEmpty @Size(max = 100) List<@Valid ImportPerson> people) {}
+    record ImportResult(int created, List<String> inviteEmailFailures) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
     record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
+    record RoleChange(@NotNull HrService.Role role, @Size(max = 36) String replacementManagerId,
+                      LocalDate startDate, @Size(max = 120) String jobTitle, @Size(max = 120) String department) {}
     record EmployeeUpdate(@NotBlank @Size(max = 120) String name,
                           @NotBlank @Email @Size(max = 254) String email,
                           @NotBlank @Size(max = 36) String managerId, LocalDate startDate,
@@ -57,10 +70,12 @@ class HrController {
 
     private final HrService hr;
     private final PasswordResetService passwordResets;
+    private final SessionRegistry sessions;
 
-    HrController(HrService hr, PasswordResetService passwordResets) {
+    HrController(HrService hr, PasswordResetService passwordResets, SessionRegistry sessions) {
         this.hr = hr;
         this.passwordResets = passwordResets;
+        this.sessions = sessions;
     }
 
     @GetMapping("/health")
@@ -118,7 +133,34 @@ class HrController {
     @ResponseStatus(CREATED)
     void addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
         hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId(),
-                input.startDate(), input.jobTitle(), input.department());
+                input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId());
+    }
+
+    @PostMapping("/people/import")
+    @ResponseStatus(CREATED)
+    ImportResult importPeople(Principal principal, @Valid @RequestBody ImportPeople input) {
+        HrService.Person actor = me(principal);
+        List<HrService.BulkPerson> rows = input.people().stream().map(row -> new HrService.BulkPerson(row.name(), row.email(),
+                row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department())).toList();
+        List<HrService.ImportedAccount> accounts = hr.importPeople(actor, rows);
+        List<String> failures = new ArrayList<>();
+        for (HrService.ImportedAccount account : accounts) {
+            if (!passwordResets.sendAccountSetupLink(account.id())) failures.add(account.email());
+        }
+        return new ImportResult(accounts.size(), List.copyOf(failures));
+    }
+
+    @PatchMapping("/people/{id}/role")
+    @ResponseStatus(NO_CONTENT)
+    void changeAccountRole(Principal principal, @PathVariable String id, @Valid @RequestBody RoleChange input) {
+        HrService.Person target = hr.personById(me(principal), id);
+        if (hr.changeAccountRole(me(principal), id, input.role(), input.replacementManagerId(), input.startDate(),
+                input.jobTitle(), input.department())) {
+            sessions.getAllPrincipals().stream()
+                    .filter(user -> user instanceof UserDetails details && details.getUsername().equalsIgnoreCase(target.email()))
+                    .flatMap(user -> sessions.getAllSessions(user, false).stream())
+                    .forEach(org.springframework.security.core.session.SessionInformation::expireNow);
+        }
     }
 
     @PatchMapping("/people/{id}/manager")

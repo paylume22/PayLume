@@ -37,8 +37,12 @@ class EmployeeService {
                               String teamId, String locationId, LocalDate probationEndDate,
                               BigDecimal salaryAmount, String salaryCurrency, String payFrequency) {}
     record OrgItem(String id, String name, String detail, String managerId) {}
-    record OnboardingTask(String id, String title, String description, LocalDate dueDate,
-                          OffsetDateTime completedAt) {}
+    record OnboardingTask(String id, String employeeId, String title, String description, String taskType,
+                          String assignedToId, String assignedToName, LocalDate dueDate, OffsetDateTime completedAt) {}
+    record OnboardingTemplateItem(String id, String itemType, String title, String description,
+                                  int dueAfterDays, String assigneeRole) {}
+    record OnboardingTemplate(String id, String name, String targetRole, String departmentId,
+                              List<OnboardingTemplateItem> items) {}
     record EmployeeDocument(String id, String employeeId, String fileName, DocumentCategory category,
                             String contentType, LocalDate retentionUntil, OffsetDateTime uploadedAt) {}
     record StoredDocument(EmployeeDocument metadata, String contentBase64) {}
@@ -225,31 +229,120 @@ class EmployeeService {
     }
 
     List<OnboardingTask> tasks(HrService.Person actor, String employeeId) {
-        requireSelfOrAdmin(actor, employeeId);
+        requireSelfManagerOrAdmin(actor, employeeId);
         return jdbc.sql("""
-                SELECT id, title, description, due_date, completed_at FROM onboarding_tasks
-                WHERE company_id = :company AND employee_id = :employee ORDER BY due_date, title, id
+                SELECT t.id, t.employee_id, t.title, t.description, t.task_type,
+                       t.assigned_to AS assigned_to_id, a.name AS assigned_to_name, t.due_date, t.completed_at
+                FROM onboarding_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to AND a.company_id = t.company_id
+                WHERE t.company_id = :company AND t.employee_id = :employee ORDER BY t.due_date, t.title, t.id
                 """).param("company", actor.companyId()).param("employee", employeeId).query(OnboardingTask.class).list();
     }
 
     @Transactional
-    void addTask(HrService.Person actor, String employeeId, String title, String description, LocalDate dueDate) {
-        requireAdmin(actor);
+    void addTask(HrService.Person actor, String employeeId, String title, String description, LocalDate dueDate,
+                 String taskType, String assigneeId) {
+        requireAdminOrManager(actor, employeeId);
         ensureEmployeeRecord(actor.companyId(), employeeId);
-        jdbc.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, due_date) VALUES (:id, :company, :employee, :title, :description, :due)")
+        String assignee = assigneeId == null || assigneeId.isBlank() ? employeeId : assigneeId;
+        if (!List.of("TASK", "DOCUMENT").contains(taskType)) throw badRequest("Choose a task or document checklist item.");
+        Long validAssignee = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role IN ('COMPANY_ADMIN','MANAGER','EMPLOYEE') AND employment_status <> 'OFFBOARDED'")
+                .param("id", assignee).param("company", actor.companyId()).query(Long.class).single();
+        if (validAssignee == 0) throw badRequest("Choose an active assignee from this company.");
+        if (actor.role() == HrService.Role.MANAGER && !actor.id().equals(assignee) && !employeeId.equals(assignee)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Managers can assign tasks to themselves or their direct reports only.");
+        }
+        jdbc.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
-                .param("title", title.strip()).param("description", trimOrNull(description)).param("due", dueDate).update();
+                .param("title", title.strip()).param("description", trimOrNull(description)).param("type", taskType)
+                .param("assignee", assignee).param("due", dueDate).update();
     }
 
     @Transactional
     void completeTask(HrService.Person actor, String employeeId, String taskId, boolean completed) {
-        requireSelfOrAdmin(actor, employeeId);
+        requireSelfManagerOrAdmin(actor, employeeId);
         int updated = jdbc.sql("""
                 UPDATE onboarding_tasks SET completed_at = :completed
                 WHERE id = :id AND employee_id = :employee AND company_id = :company
+                    AND (:admin OR assigned_to = :actor)
                 """).param("completed", completed ? OffsetDateTime.now() : null)
+                .param("admin", actor.role() == HrService.Role.COMPANY_ADMIN).param("actor", actor.id())
                 .param("id", taskId).param("employee", employeeId).param("company", actor.companyId()).update();
         if (updated == 0) throw notFound("Onboarding task not found.");
+    }
+
+    List<OnboardingTask> myOnboardingTasks(HrService.Person actor) {
+        return jdbc.sql("""
+                SELECT t.id, t.employee_id, t.title, t.description, t.task_type,
+                       t.assigned_to AS assigned_to_id, a.name AS assigned_to_name, t.due_date, t.completed_at
+                FROM onboarding_tasks t JOIN accounts a ON a.id = t.assigned_to AND a.company_id = t.company_id
+                WHERE t.company_id = :company AND t.assigned_to = :actor AND t.completed_at IS NULL
+                ORDER BY t.due_date, t.title, t.id
+                """).param("company", actor.companyId()).param("actor", actor.id()).query(OnboardingTask.class).list();
+    }
+
+    List<OnboardingTemplate> onboardingTemplates(HrService.Person actor) {
+        requireAdmin(actor);
+        List<OnboardingTemplate> templates = jdbc.sql("SELECT id, name, target_role, department_id FROM onboarding_templates WHERE company_id = :company ORDER BY name, id")
+                .param("company", actor.companyId()).query((row, index) -> new OnboardingTemplate(row.getString("id"),
+                        row.getString("name"), row.getString("target_role"), row.getString("department_id"), List.of())).list();
+        return templates.stream().map(template -> new OnboardingTemplate(template.id(), template.name(), template.targetRole(),
+                template.departmentId(), jdbc.sql("SELECT id, item_type, title, description, due_after_days, assignee_role FROM onboarding_template_items WHERE company_id = :company AND template_id = :template ORDER BY created_at, id")
+                        .param("company", actor.companyId()).param("template", template.id()).query(OnboardingTemplateItem.class).list())).toList();
+    }
+
+    @Transactional
+    OnboardingTemplate createOnboardingTemplate(HrService.Person actor, String name, String role, String departmentId) {
+        requireAdmin(actor);
+        if (!List.of("MANAGER", "EMPLOYEE").contains(role)) throw badRequest("Choose a Manager or Employee template role.");
+        validateOrgLink(actor.companyId(), trimOrNull(departmentId), "org_departments", "Department");
+        String id = id();
+        try {
+            jdbc.sql("INSERT INTO onboarding_templates (id, company_id, name, target_role, department_id) VALUES (:id, :company, :name, :role, :department)")
+                    .param("id", id).param("company", actor.companyId()).param("name", name.strip())
+                    .param("role", role).param("department", trimOrNull(departmentId)).update();
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A template with that name already exists.");
+        }
+        auditTemplate(actor, id, name.strip());
+        return new OnboardingTemplate(id, name.strip(), role, trimOrNull(departmentId), List.of());
+    }
+
+    @Transactional
+    OnboardingTemplateItem addOnboardingTemplateItem(HrService.Person actor, String templateId, String itemType,
+            String title, String description, int dueAfterDays, String assigneeRole) {
+        requireAdmin(actor);
+        if (!List.of("TASK", "DOCUMENT").contains(itemType)
+                || !List.of("OWNER", "MANAGER", "EMPLOYEE").contains(assigneeRole)
+                || dueAfterDays < 0 || dueAfterDays > 365) {
+            throw badRequest("Choose a valid checklist type, assignee, and due date offset (0–365 days).");
+        }
+        Long exists = jdbc.sql("SELECT COUNT(*) FROM onboarding_templates WHERE id = :id AND company_id = :company")
+                .param("id", templateId).param("company", actor.companyId()).query(Long.class).single();
+        if (exists == 0) throw notFound("Onboarding template not found.");
+        String itemId = id();
+        jdbc.sql("INSERT INTO onboarding_template_items (id, company_id, template_id, item_type, title, description, due_after_days, assignee_role) VALUES (:id, :company, :template, :type, :title, :description, :due, :assignee)")
+                .param("id", itemId).param("company", actor.companyId()).param("template", templateId)
+                .param("type", itemType).param("title", title.strip()).param("description", trimOrNull(description))
+                .param("due", dueAfterDays).param("assignee", assigneeRole).update();
+        auditTemplate(actor, templateId, title.strip());
+        return new OnboardingTemplateItem(itemId, itemType, title.strip(), trimOrNull(description), dueAfterDays, assigneeRole);
+    }
+
+    @Transactional
+    void deleteOnboardingTemplate(HrService.Person actor, String templateId) {
+        requireAdmin(actor);
+        jdbc.sql("DELETE FROM onboarding_template_items WHERE company_id = :company AND template_id = :id")
+                .param("company", actor.companyId()).param("id", templateId).update();
+        int deleted = jdbc.sql("DELETE FROM onboarding_templates WHERE company_id = :company AND id = :id")
+                .param("company", actor.companyId()).param("id", templateId).update();
+        if (deleted == 0) throw notFound("Onboarding template not found.");
+        auditTemplate(actor, templateId, "Onboarding template removed");
+    }
+
+    private void auditTemplate(HrService.Person actor, String targetId, String label) {
+        jdbc.sql("INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label) VALUES (:id, :company, :actor, 'ONBOARDING_TEMPLATE_UPDATED', :target, :label)")
+                .param("id", id()).param("company", actor.companyId()).param("actor", actor.id())
+                .param("target", targetId).param("label", label.length() > 120 ? label.substring(0, 120) : label).update();
     }
 
     List<EmployeeDocument> documents(HrService.Person actor, String employeeId) {

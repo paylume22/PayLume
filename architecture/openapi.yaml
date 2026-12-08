@@ -276,12 +276,142 @@ paths:
                     peopleCount: { type: integer, format: int64 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/security/sessions:
+    get:
+      tags: [Security]
+      operationId: listCompanySessions
+      summary: List company account sessions
+      description: Company Owner only. Lists active session counts and most recent activity for company accounts.
+      responses:
+        '200': { description: Account session summaries }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/security/sessions/{accountId}/revoke:
+    post:
+      tags: [Security]
+      operationId: revokeCompanySessions
+      summary: Revoke account sessions
+      description: Company Owner only. Expires all sessions for a company account; the account must sign in again.
+      parameters: [{ name: accountId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Sessions expired }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/onboarding/my-tasks:
+    get:
+      tags: [Onboarding]
+      operationId: myOnboardingTasks
+      summary: List my unfinished onboarding items
+      responses:
+        '200': { description: Checklist items assigned to the signed-in account }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/onboarding/templates:
+    get:
+      tags: [Onboarding]
+      operationId: listOnboardingTemplates
+      summary: List reusable onboarding templates
+      description: Company Owner only.
+      responses:
+        '200': { description: Templates and their task/document checklist items }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Onboarding]
+      operationId: createOnboardingTemplate
+      summary: Create an onboarding template
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, targetRole]
+              properties:
+                name: { type: string, maxLength: 120 }
+                targetRole: { type: string, enum: [MANAGER, EMPLOYEE] }
+                departmentId: { type: string, format: uuid, nullable: true }
+      responses:
+        '201': { description: Template created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/onboarding/templates/{templateId}/items:
+    post:
+      tags: [Onboarding]
+      operationId: addOnboardingTemplateItem
+      summary: Add a task or document requirement to a template
+      parameters: [{ name: templateId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [itemType, title, dueAfterDays, assigneeRole]
+              properties:
+                itemType: { type: string, enum: [TASK, DOCUMENT] }
+                title: { type: string, maxLength: 160 }
+                description: { type: string, maxLength: 500 }
+                dueAfterDays: { type: integer, minimum: 0, maximum: 365 }
+                assigneeRole: { type: string, enum: [OWNER, MANAGER, EMPLOYEE] }
+      responses:
+        '201': { description: Checklist item created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/onboarding/templates/{templateId}:
+    delete:
+      tags: [Onboarding]
+      operationId: deleteOnboardingTemplate
+      summary: Delete an onboarding template
+      parameters: [{ name: templateId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Template deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/people/import:
+    post:
+      tags: [People]
+      operationId: importPeople
+      summary: Previewed bulk import confirmation
+      description: Company Owner only. The client previews and validates rows before this confirmation request. Accounts are created with generated passwords, and password setup links are emailed after creation.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [people]
+              properties:
+                people:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [name, email, role]
+                    properties:
+                      name: { type: string, maxLength: 120 }
+                      email: { type: string, format: email }
+                      role: { type: string, enum: [MANAGER, EMPLOYEE] }
+                      managerEmail: { type: string, format: email, nullable: true }
+                      startDate: { type: string, format: date, nullable: true }
+                      jobTitle: { type: string, maxLength: 120, nullable: true }
+                      department: { type: string, maxLength: 120, nullable: true }
+      responses:
+        '201': { description: Accounts created and password setup invitations attempted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/people:
     get:
       tags: [People]
       operationId: listPeople
       summary: List your company’s team members
-      description: Company Owner only (internal permission role COMPANY_ADMIN).
+      description: Company Owner sees the company directory; a Manager sees only their own direct reports.
       responses:
         '200':
           description: Company team directory
@@ -294,7 +424,7 @@ paths:
       tags: [People]
       operationId: addPerson
       summary: Create a manager or employee account
-      description: Company Owner only (internal permission role COMPANY_ADMIN). New employees enter onboarding and need a manager, planned start date, job title, and department.
+      description: Company Owner can assign Manager or Employee roles. If no active Manager exists, the Company Owner may be temporarily assigned as an employee's approver. A Manager can create employees assigned to themself. New employees enter onboarding and need an approver, planned start date, job title, and department.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -308,15 +438,45 @@ paths:
                   properties:
                     name: { type: string, maxLength: 120 }
                     role: { type: string, enum: [MANAGER, EMPLOYEE] }
-                    managerId: { type: string, format: uuid, description: Required for employees }
+                    managerId: { type: string, format: uuid, description: Employee approver; Manager accounts are assigned automatically; Company Owner may be selected when no Manager exists }
                     startDate: { type: string, format: date, description: Required for employees }
                     jobTitle: { type: string, maxLength: 120, description: Required for employees }
                     department: { type: string, maxLength: 120, description: Required for employees }
+                    departmentId: { type: string, format: uuid, nullable: true }
+                    teamId: { type: string, format: uuid, nullable: true }
+                    locationId: { type: string, format: uuid, nullable: true }
       responses:
         '201': { description: Account created }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/people/{id}/role:
+    patch:
+      tags: [People]
+      operationId: changeAccountRole
+      summary: Change an employee or manager role
+      description: Company Owner only. Demoting a Manager also requires employee job details and moves their active direct reports and pending leave approvals to the selected active Manager or the Company Owner.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [MANAGER, EMPLOYEE] }
+                replacementManagerId: { type: string, format: uuid, description: Required when demoting a Manager; may be the Company Owner }
+                startDate: { type: string, format: date, description: Required when changing a Manager to an Employee }
+                jobTitle: { type: string, maxLength: 120, description: Required when changing a Manager to an Employee }
+                department: { type: string, maxLength: 120, description: Required when changing a Manager to an Employee }
+      responses:
+        '204': { description: Role changed and team access updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/people/{id}:
     patch:

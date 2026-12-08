@@ -215,10 +215,44 @@ CREATE TABLE IF NOT EXISTS onboarding_tasks (
     employee_id VARCHAR(36) NOT NULL,
     title VARCHAR(160) NOT NULL,
     description VARCHAR(500),
+    task_type VARCHAR(20) NOT NULL DEFAULT 'TASK' CHECK (task_type IN ('TASK', 'DOCUMENT')),
+    assigned_to VARCHAR(36),
     due_date DATE,
     completed_at TIMESTAMP WITH TIME ZONE,
+    last_reminded_on DATE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, assigned_to) REFERENCES accounts(company_id, id)
+);
+
+ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS task_type VARCHAR(20) NOT NULL DEFAULT 'TASK';
+ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS assigned_to VARCHAR(36);
+ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS last_reminded_on DATE;
+UPDATE onboarding_tasks SET assigned_to = employee_id WHERE assigned_to IS NULL;
+
+CREATE TABLE IF NOT EXISTS onboarding_templates (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    name VARCHAR(120) NOT NULL,
+    target_role VARCHAR(20) NOT NULL CHECK (target_role IN ('MANAGER', 'EMPLOYEE')),
+    department_id VARCHAR(36),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE (company_id, name),
+    UNIQUE (company_id, id),
+    FOREIGN KEY (company_id, department_id) REFERENCES org_departments(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS onboarding_template_items (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    template_id VARCHAR(36) NOT NULL,
+    item_type VARCHAR(20) NOT NULL CHECK (item_type IN ('TASK', 'DOCUMENT')),
+    title VARCHAR(160) NOT NULL,
+    description VARCHAR(500),
+    due_after_days INTEGER NOT NULL DEFAULT 0 CHECK (due_after_days BETWEEN 0 AND 365),
+    assignee_role VARCHAR(20) NOT NULL CHECK (assignee_role IN ('OWNER', 'MANAGER', 'EMPLOYEE')),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, template_id) REFERENCES onboarding_templates(company_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS employee_documents (

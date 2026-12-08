@@ -11,12 +11,25 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 @Configuration
 class SecurityConfig {
+    @Bean
+    SessionRegistry sessionRegistry() {
+        return new SessionRegistryImpl();
+    }
+
+    @Bean
+    HttpSessionEventPublisher httpSessionEventPublisher() {
+        return new HttpSessionEventPublisher();
+    }
+
     @Bean
     PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
@@ -46,12 +59,18 @@ class SecurityConfig {
                         .requestMatchers("/api/company-profile", "/api/company-profile/logo", "/api/company-setup/**")
                                 .hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/companies").hasRole("OWNER")
-                        .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/people").hasAnyRole("COMPANY_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/people/import").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/people").hasAnyRole("COMPANY_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/people/*/role").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/manager").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*/lifecycle").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/people/*/rehire").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/organization/**", "/api/leave-policies").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/security/sessions/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/onboarding/my-tasks").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/onboarding/templates/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/people/*/profile", "/api/people/*/tasks", "/api/people/*/tasks/*",
                                 "/api/people/*/documents", "/api/people/*/balances", "/api/people/*/balance-adjustments",
                                 "/api/people/*/goals", "/api/people/*/reviews", "/api/people/*/development", "/api/people/*/history", "/api/people/*/absences")
@@ -80,6 +99,9 @@ class SecurityConfig {
                         .failureHandler((request, response, error) -> response.setStatus(401)))
                 .logout(logout -> logout.logoutUrl("/api/logout")
                         .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
+                .sessionManagement(session -> session.maximumSessions(-1)
+                        .sessionRegistry(sessionRegistry())
+                        .expiredSessionStrategy(event -> event.getResponse().sendError(401)))
                 .requestCache(AbstractHttpConfigurer::disable)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, error) -> response.setStatus(401))
