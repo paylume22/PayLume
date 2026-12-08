@@ -209,29 +209,129 @@ const pagePaths = {
   documents: '/employee-documents', balances: '/employee-balances',
 }
 
+function DashboardStat({ icon, label, value, detail, onClick }) {
+  return <button className="dashboard-stat" onClick={onClick}>
+    <span className="dashboard-stat-top"><span className="dashboard-icon" aria-hidden="true">{icon}</span><span className="dashboard-stat-label">{label}</span></span>
+    <strong>{value}</strong><span className="dashboard-stat-detail">{detail}</span>
+  </button>
+}
+
 function Overview({ user, data, navigate, onRequest }) {
   const today = localToday()
-  const options = {
-    companies: ['Registered companies', data.companies?.length],
-    holidays: ['Upcoming holidays', data.holidays?.filter((day) => day.date >= today).length],
-    leave: ['My pending requests', data.leave?.filter((item) => item.status === 'PENDING').length],
-    reviews: ['Awaiting my decision', data.reviews?.filter((item) => item.status === 'PENDING').length],
-    people: ['Company members', data.people?.length],
-    audit: ['Recent audit events', data.audit?.length],
-  }
-  return <>
-    <div className="overview-banner">
-      <span className="eyebrow">{user.companyName || 'PAYLUME PLATFORM'}</span>
-      <h2>Welcome, {user.name}.</h2>
-      <p>{user.role === 'OWNER' ? 'View the companies using PayLume HR.' : 'See what needs your attention and plan your time off.'}</p>
+  const now = new Date()
+  const hour = now.getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const upcomingHolidays = (data.holidays || []).filter((day) => day.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4)
+  const pendingLeave = (data.leave || []).filter((item) => item.status === 'PENDING')
+  const pendingReviews = (data.reviews || []).filter((item) => item.status === 'PENDING')
+
+  if (user.role === 'COMPANY_ADMIN') {
+    const people = data.people || []
+    const activeCount = people.filter((person) => person.employmentStatus === 'ACTIVE').length
+    const onboardingCount = people.filter((person) => person.employmentStatus === 'ONBOARDING').length
+    const leaveCount = people.filter((person) => person.employmentStatus === 'ON_LEAVE').length
+    const workforce = [
+      ['Active', activeCount, 'active'], ['Onboarding', onboardingCount, 'onboarding'], ['On leave', leaveCount, 'on-leave'],
+      ['Offboarded', people.filter((person) => person.employmentStatus === 'OFFBOARDED').length, 'offboarded'],
+    ]
+    const maxPeople = Math.max(1, ...workforce.map(([, count]) => count))
+    return <div className="dashboard">
+      <section className="dashboard-hero company-hero">
+        <div><span className="eyebrow">{user.companyName || 'COMPANY WORKSPACE'}</span>
+          <h2>{greeting}, {user.name.split(' ')[0]}.</h2>
+          <p>Your people, approvals, and workplace activity at a glance.</p>
+          <div className="dashboard-hero-actions"><button className="primary" onClick={() => navigate('people')}>Manage team</button>
+            <button className="hero-secondary" onClick={() => navigate('reviews')}>Review requests{pendingReviews.length ? ` · ${pendingReviews.length}` : ''}</button></div>
+        </div>
+        <div className="hero-mark" aria-hidden="true"><span>✳</span><i /><i /><i /></div>
+      </section>
+
+      <section className="dashboard-stats" aria-label="Workforce overview">
+        <DashboardStat icon="◎" label="People" value={people.length} detail="Employee records" onClick={() => navigate('people')} />
+        <DashboardStat icon="↗" label="Onboarding" value={onboardingCount} detail="In progress" onClick={() => navigate('people')} />
+        <DashboardStat icon="✓" label="Approvals" value={pendingReviews.length} detail="Need your attention" onClick={() => navigate('reviews')} />
+        <DashboardStat icon="▦" label="Upcoming holidays" value={upcomingHolidays.length} detail="On the calendar" onClick={() => navigate('holidays')} />
+      </section>
+
+      <div className="dashboard-grid">
+        <Panel title="Needs attention" description="Items that may need a follow up.">
+          {pendingReviews.length ? <div className="dashboard-list">{pendingReviews.slice(0, 4).map((item) => <button className="dashboard-list-item" key={item.id} onClick={() => navigate('reviews')}>
+            <span className="list-avatar">{Array.from(item.employeeName || '?')[0]}</span><span><strong>{item.employeeName}</strong><small>{item.typeName} · {dateRange(item)}</small></span><span className="list-arrow">›</span>
+          </button>)}</div> : <p className="dashboard-empty">You’re all caught up on approvals.</p>}
+          {onboardingCount > 0 && <button className="dashboard-callout" onClick={() => navigate('people')}><span className="callout-icon">↗</span><span><strong>{onboardingCount} teammate{onboardingCount === 1 ? '' : 's'} in onboarding</strong><small>Review profiles and onboarding progress</small></span><span className="list-arrow">›</span></button>}
+        </Panel>
+        <Panel title="Workforce" description="Current employment status across your company.">
+          <div className="workforce-bars">{workforce.map(([label, count, kind]) => <div className="workforce-row" key={label}>
+            <div><span>{label}</span><strong>{count}</strong></div><span className="bar-track"><i className={`bar-fill ${kind}`} style={{ width: `${Math.max(count ? 7 : 0, count / maxPeople * 100)}%` }} /></span>
+          </div>)}</div>
+          <button className="inline-link" onClick={() => navigate('people')}>Open team directory <span>→</span></button>
+        </Panel>
+        <Panel title="Coming up" description="Next company holidays.">
+          {upcomingHolidays.length ? <div className="dashboard-list">{upcomingHolidays.map((day) => <div className="dashboard-list-item static" key={day.id}>
+            <span className="date-tile"><strong>{new Date(`${day.date}T00:00:00Z`).getUTCDate()}</strong><small>{new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }).format(new Date(`${day.date}T00:00:00Z`))}</small></span><span><strong>{day.name}</strong><small>{formatDate(day.date)}</small></span>
+          </div>)}</div> : <p className="dashboard-empty">No upcoming holidays yet. Add your company calendar.</p>}
+          <button className="inline-link" onClick={() => navigate('holidays')}>View calendar <span>→</span></button>
+        </Panel>
+        <Panel title="Quick access" description="Jump into the tools you use to run your team.">
+          <div className="dashboard-shortcuts">{[
+            ['Organization', 'organization', '▥'], ['Leave policies', 'leave-policies', '◧'], ['Company audit log', 'audit', '≡'],
+          ].map(([label, route, icon]) => <button key={route} onClick={() => navigate(route)}><span>{icon}</span>{label}<b>→</b></button>)}</div>
+        </Panel>
+      </div>
     </div>
-    <div className="metrics">{sections[user.role].map((section) => <button className="metric" key={section} onClick={() => navigate(section)}>
-      <span className="metric-icon" aria-hidden="true">{routes[section][0]}</span>
-      <span className="metric-value">{options[section][1]}</span><span>{options[section][0]}</span>
-    </button>)}</div>
+  }
+
+  if (user.role === 'OWNER') return <div className="dashboard">
+    <section className="dashboard-hero company-hero"><div><span className="eyebrow">PAYLUME PLATFORM</span><h2>{greeting}, {user.name.split(' ')[0]}.</h2><p>Monitor company workspaces across the platform.</p>
+      <div className="dashboard-hero-actions"><button className="primary" onClick={() => navigate('companies')}>View companies</button></div></div><div className="hero-mark" aria-hidden="true"><span>✳</span><i /><i /><i /></div></section>
+    <section className="dashboard-stats"><DashboardStat icon="▤" label="Companies" value={(data.companies || []).length} detail="Registered workspaces" onClick={() => navigate('companies')} /></section>
+    <Panel title="Recently registered companies"><Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered yet."
+      rows={(data.companies || []).slice(0, 5).map((company) => ({ id: company.id, cells: [company.name, formatDate(company.createdOn), company.peopleCount] }))} /></Panel>
+  </div>
+
+  const balances = data.balances || []
+  const totalAvailable = balances.reduce((sum, item) => sum + Number(item.available || 0), 0)
+  const status = user.employmentStatus === 'ON_LEAVE' ? 'Currently on leave' : user.employmentStatus === 'ONBOARDING' ? 'Onboarding' : 'Active team member'
+  const activeRequests = (data.leave || []).filter((item) => item.status === 'PENDING' || item.status === 'APPROVED').slice(0, 4)
+  return <div className="dashboard">
+    <section className="dashboard-hero employee-hero"><div><span className="eyebrow">{user.companyName || 'YOUR WORKSPACE'}</span>
+      <h2>{greeting}, {user.name.split(' ')[0]}.</h2><p>{status}. Here’s your personal workspace at a glance.</p>
+      <div className="dashboard-hero-actions"><button className="primary" disabled={user.employmentStatus !== 'ACTIVE'} onClick={() => onRequest(today)}>Request time off</button>
+        <button className="hero-secondary" onClick={() => navigate('profile')}>View my profile</button></div>
+    </div><div className="hero-mark employee-mark" aria-hidden="true"><span>✦</span><i /><i /><i /></div></section>
+
+    <section className="dashboard-stats" aria-label="Your overview">
+      <DashboardStat icon="◷" label="Pending requests" value={pendingLeave.length} detail="Waiting for a decision" onClick={() => navigate('leave')} />
+      <DashboardStat icon="◫" label="Available leave" value={Number.isInteger(totalAvailable) ? totalAvailable : totalAvailable.toFixed(1)} detail="Days across your policies" onClick={() => navigate('balances')} />
+      <DashboardStat icon="▦" label="Next holiday" value={upcomingHolidays[0] ? formatDate(upcomingHolidays[0].date) : '—'} detail={upcomingHolidays[0]?.name || 'Nothing scheduled'} onClick={() => navigate('holidays')} />
+      {user.role === 'MANAGER' && <DashboardStat icon="✓" label="To review" value={pendingReviews.length} detail="Team requests" onClick={() => navigate('reviews')} />}
+    </section>
+
+    <div className="dashboard-grid employee-grid">
+      <Panel title="My leave" description="Keep track of the requests you’ve submitted.">
+        {activeRequests.length ? <div className="dashboard-list">{activeRequests.map((item) => <div className="dashboard-list-item static" key={item.id}>
+          <span className={`request-mark ${item.status.toLowerCase()}`}>{item.status === 'APPROVED' ? '✓' : '…'}</span><span><strong>{item.typeName}</strong><small>{dateRange(item)}</small></span><span className={`badge ${item.status.toLowerCase()}`}>{statusLabel(item.status)}</span>
+        </div>)}</div> : <p className="dashboard-empty">No active leave requests. Your recent requests will appear here.</p>}
+        <button className="inline-link" onClick={() => navigate('leave')}>View all leave <span>→</span></button>
+      </Panel>
+      <Panel title="Your leave balance" description="Available days across your leave policies.">
+        {balances.length ? <div className="balance-summary">{balances.slice(0, 4).map((balance) => <div key={balance.leaveTypeId}><span>{balance.name}</span><strong>{Number(balance.available).toFixed(Number(balance.available) % 1 ? 1 : 0)} <small>days</small></strong><span className="balance-track"><i style={{ width: `${Math.min(100, Math.max(0, Number(balance.available) / Math.max(1, Number(balance.accrued)) * 100))}%` }} /></span></div>)}</div>
+          : <p className="dashboard-empty">Your leave balance will appear once your company sets up leave policies.</p>}
+        <button className="inline-link" onClick={() => navigate('balances')}>View balances <span>→</span></button>
+      </Panel>
+      {user.role === 'MANAGER' && <Panel title="Team requests" description="Requests waiting for your review.">
+        {pendingReviews.length ? <div className="dashboard-list">{pendingReviews.slice(0, 3).map((item) => <button className="dashboard-list-item" key={item.id} onClick={() => navigate('reviews')}><span className="list-avatar">{Array.from(item.employeeName || '?')[0]}</span><span><strong>{item.employeeName}</strong><small>{item.typeName} · {dateRange(item)}</small></span><span className="list-arrow">›</span></button>)}</div> : <p className="dashboard-empty">No team requests need your attention.</p>}
+        <button className="inline-link" onClick={() => navigate('reviews')}>Open approvals <span>→</span></button>
+      </Panel>}
+      <Panel title="Quick access" description="Your everyday employee tools.">
+        <div className="dashboard-shortcuts">{[
+          ['My profile', 'profile', '◉'], ['My documents', 'documents', '▧'], ['Goals & development', 'growth', '✦'],
+        ].map(([label, route, icon]) => <button key={route} onClick={() => navigate(route)}><span>{icon}</span>{label}<b>→</b></button>)}</div>
+      </Panel>
+    </div>
     {data.holidays && <Calendar holidays={data.holidays} leave={data.leave} today={today}
       canRequest={Boolean(data.leave) && user.employmentStatus === 'ACTIVE'} onRequest={onRequest} />}
-  </>
+  </div>
 }
 
 function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
@@ -701,7 +801,14 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
 
   useEffect(() => {
     let active = true
-    const requests = page === 'overview' ? sections[user.role].map((key) => [key, pagePaths[key]])
+    const overviewRequests = user.role === 'COMPANY_ADMIN'
+      ? [['people', '/people'], ['holidays', '/holidays'], ['reviews', '/reviews'], ['audit', '/audit']]
+      : user.role === 'MANAGER'
+        ? [['holidays', '/holidays'], ['leave', '/leave'], ['reviews', '/reviews'], ['balances', '/employee-balances']]
+        : user.role === 'EMPLOYEE'
+          ? [['holidays', '/holidays'], ['leave', '/leave'], ['balances', '/employee-balances']]
+          : [['companies', '/companies']]
+    const requests = page === 'overview' ? overviewRequests
       : page === 'account' ? []
       : page === 'leave' ? [['leave', pagePaths.leave], ['me', pagePaths.me], ['leave-types', pagePaths['leave-types']]]
       : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
