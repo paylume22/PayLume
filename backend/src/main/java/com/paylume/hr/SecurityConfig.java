@@ -40,6 +40,7 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/swagger.html", "/assets/**",
                                 "/api/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
                         .requestMatchers("/api/companies").hasRole("OWNER")
                         .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")

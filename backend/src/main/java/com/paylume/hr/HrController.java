@@ -47,11 +47,16 @@ class HrController {
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
     record PasswordChange(@NotBlank @Size(max = 72) String current,
                           @NotBlank @Size(min = 12, max = 72) String replacement) {}
+    record ForgotPassword(@NotBlank @Email @Size(max = 254) String email) {}
+    record ResetPassword(@NotBlank @Size(max = 128) String token,
+                         @NotBlank @Size(min = 12, max = 72) String replacement) {}
 
     private final HrService hr;
+    private final PasswordResetService passwordResets;
 
-    HrController(HrService hr) {
+    HrController(HrService hr, PasswordResetService passwordResets) {
         this.hr = hr;
+        this.passwordResets = passwordResets;
     }
 
     @GetMapping("/health")
@@ -82,6 +87,17 @@ class HrController {
         hr.changePassword(me(principal), input.current(), input.replacement());
         request.getSession(false).invalidate();
         SecurityContextHolder.clearContext();
+    }
+
+    @PostMapping("/password/forgot")
+    Map<String, String> forgotPassword(@Valid @RequestBody ForgotPassword input) {
+        return Map.of("message", passwordResets.requestReset(input.email()));
+    }
+
+    @PostMapping("/password/reset")
+    @ResponseStatus(NO_CONTENT)
+    void resetPassword(@Valid @RequestBody ResetPassword input) {
+        passwordResets.resetPassword(input.token(), input.replacement());
     }
 
     @GetMapping("/companies")

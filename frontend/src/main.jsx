@@ -68,7 +68,7 @@ function PasswordField({ label = 'Password', name = 'password', existing = false
     autoComplete={existing ? 'current-password' : 'new-password'} />
 }
 
-function ActionForm({ children, onSave, button, className = '', onSuccess }) {
+function ActionForm({ children, onSave, button, className = '', onSuccess, successMessage = 'Saved.' }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
@@ -98,12 +98,26 @@ function ActionForm({ children, onSave, button, className = '', onSuccess }) {
       <div className="form-actions"><button className="primary">{busy ? 'Working…' : button}</button></div>
     </fieldset>
     {error && <p className="feedback error" role="alert">{error}</p>}
-    {saved && <p className="feedback success" role="status">Saved.</p>}
+    {saved && <p className="feedback success" role="status">{successMessage}</p>}
   </form>
 }
 
 function Auth({ onLogin }) {
-  const [register, setRegister] = useState(false)
+  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login')
+  const [notice, setNotice] = useState('')
+  const register = mode === 'register'
+  const resetToken = new URLSearchParams(window.location.search).get('reset') || ''
+  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Sign in'
+  const description = register ? 'Create your company workspace and its first administrator.'
+    : mode === 'forgot' ? 'Enter your work email and we’ll send a reset link if an active company account matches it.'
+      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : 'Use your work email to access your workspace.'
+
+  function backToLogin() {
+    setMode('login')
+    setNotice('')
+    if (window.location.search) window.history.replaceState({}, '', window.location.pathname)
+  }
+
   return <main className="auth">
     <section className="auth-brand">
       <Brand />
@@ -115,22 +129,39 @@ function Auth({ onLogin }) {
     </section>
     <section className="auth-form">
       <div className="auth-card">
-        <h2>{register ? 'Register your company' : 'Sign in'}</h2>
-        <p className="muted">{register ? 'Create your company workspace and its first administrator.' : 'Use your work email to access your workspace.'}</p>
-        <ActionForm key={String(register)} button={register ? 'Create workspace' : 'Sign in'} onSave={async (values) => {
-          if (register) await api('/register', { method: 'POST', body: values })
-          const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
-          await api('/login', { method: 'POST', body })
-          onLogin(await api('/me'))
-        }}>
+        <h2>{title}</h2>
+        <p className="muted">{description}</p>
+        {notice && <p className="feedback success" role="status">{notice}</p>}
+        <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : 'Sign in'}
+          successMessage={mode === 'forgot' ? 'If an active company account matches that email, a password reset link will be sent.' : 'Saved.'}
+          onSuccess={mode === 'reset' ? () => { backToLogin(); setNotice('Your password was reset. Sign in with the new password.') } : undefined}
+          onSave={async (values) => {
+            if (mode === 'forgot') {
+              await api('/password/forgot', { method: 'POST', body: { email: values.email.trim() } })
+              return
+            }
+            if (mode === 'reset') {
+              await api('/password/reset', { method: 'POST', body: { token: resetToken, replacement: values.replacement } })
+              return
+            }
+            if (register) await api('/register', { method: 'POST', body: values })
+            const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
+            await api('/login', { method: 'POST', body })
+            onLogin(await api('/me'))
+          }}>
           {register && <><Field label="Company name" name="company" maxLength={120} autoComplete="organization" />
             <Field label="Your name" name="name" maxLength={120} autoComplete="name" /></>}
-          <Field label="Work email" name="email" type="email" maxLength={254} autoComplete="username" />
-          <PasswordField existing={!register} />
-          {register && <small className="muted">Use at least 12 characters.</small>}
+          {mode !== 'reset' && <Field label="Work email" name="email" type="email" maxLength={254} autoComplete="username" />}
+          {mode === 'reset' && <input type="hidden" name="token" value={resetToken} />}
+          {mode !== 'forgot' && <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />}
+          {(register || mode === 'reset') && <small className="muted">Use at least 12 characters.</small>}
         </ActionForm>
-        <button className="text-button auth-toggle" onClick={() => setRegister(!register)}>
-          {register ? 'Back to sign in' : 'Register a company'}
+        {mode === 'login' && <button className="text-button auth-toggle" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>}
+        <button className="text-button auth-toggle" onClick={() => {
+          if (mode !== 'login' && mode !== 'register') backToLogin()
+          else { setMode(register ? 'login' : 'register'); setNotice('') }
+        }}>
+          {mode === 'register' ? 'Back to sign in' : mode === 'login' ? 'Register a company' : 'Back to sign in'}
         </button>
       </div>
     </section>

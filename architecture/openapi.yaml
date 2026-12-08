@@ -123,6 +123,50 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/password/forgot:
+    post:
+      tags: [Session]
+      operationId: requestPasswordReset
+      summary: Email a one-time reset link for an active company account
+      description: Always returns the same response so callers cannot discover which emails have accounts. Requires SMTP configuration.
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200':
+          description: Generic confirmation, whether or not a matching account exists
+          content:
+            application/json:
+              schema: { type: object, properties: { message: { type: string } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/password/reset:
+    post:
+      tags: [Session]
+      operationId: resetPassword
+      summary: Set a new password with a one-time reset token
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, replacement]
+              properties:
+                token: { type: string, maxLength: 128 }
+                replacement: { type: string, format: password, minLength: 12, maxLength: 72 }
+      responses:
+        '204': { description: Password changed; token invalidated }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /api/companies:
     get:
       tags: [Owner]

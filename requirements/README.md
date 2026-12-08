@@ -23,6 +23,7 @@
 | Submit leave and view own status | | | Yes | Yes |
 | Decide requests assigned to this account | | Yes | Yes | |
 | Change own password | Yes | Yes | Yes | Yes |
+| Request an email password reset | Company accounts | Yes | Yes | Yes |
 
 Company registration creates the initial company admin account. The platform owner account is created from deployment settings. Each login email belongs to one account across the platform.
 
@@ -39,6 +40,7 @@ Company registration creates the initial company admin account. The platform own
 9. Admins record reviews and development items, and employees can view their own goals, reviews, training, certifications, and skills.
 10. The admin can place an active employee on a leave of absence with a planned return date, record their return, offboard them, and later rehire them into onboarding. Employment events and absence history remain available.
 11. Employees can access their own documents and download their payslips and tax forms when those files are uploaded by an authorized user.
+12. A company account holder who cannot sign in can request a one-time reset link by email. The link expires after 30 minutes and can be used once. The response does not reveal whether the email is registered.
 
 ## Acceptance criteria
 
@@ -56,6 +58,7 @@ Company registration creates the initial company admin account. The platform own
 - The assigned reviewer can decide a request once. Earlier rejected requests do not block a new request for the same dates.
 - Type and date range are required. Reviewers can leave a note visible to the requester.
 - The API verifies role and record access on every request. Browser writes require a CSRF token.
+- Password reset links use random one-time tokens stored as hashes, expire after 30 minutes, and are limited to three requests per account in 15 minutes. SMTP settings must be configured for delivery.
 
 ## Release scope and limitations
 

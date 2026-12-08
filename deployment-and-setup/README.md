@@ -67,6 +67,11 @@ docker run --rm -p 8080:8080 -e PAYLUME_OWNER_EMAIL -e PAYLUME_OWNER_PASSWORD -v
 | `DATABASE_PASSWORD` | Neon database password |
 | `PAYLUME_OWNER_EMAIL` | Your platform owner email for first startup |
 | `PAYLUME_OWNER_PASSWORD` | Your first owner password |
+| `SMTP_HOST` | SMTP server host used to deliver company password reset emails |
+| `SMTP_PORT` | SMTP submission port, usually `587` |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | SMTP credentials from your email provider |
+| `PAYLUME_MAIL_FROM` | Verified sender address for PayLume reset emails |
+| `PAYLUME_PUBLIC_URL` | Public app base URL used in reset links, without a trailing slash |
 | `SESSION_COOKIE_SECURE` | `true`, set by the Blueprint for HTTPS |
 | `PORT` | Supplied by Render |
 
