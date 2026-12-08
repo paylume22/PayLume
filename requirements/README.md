@@ -2,7 +2,7 @@
 
 ## Roles and access
 
-| Action | Platform owner | Company admin | Manager | Employee |
+| Action | Platform owner | Company Owner | Manager | Employee |
 | --- | --- | --- | --- | --- |
 | See registered companies and account counts | Yes | | | |
 | Create managers and employees in own company | | Yes | | |
@@ -25,41 +25,47 @@
 | Change own password | Yes | Yes | Yes | Yes |
 | Request an email password reset | Company accounts | Yes | Yes | Yes |
 
-Company registration creates the initial company admin account. The platform owner account is created from deployment settings. Each login email belongs to one account across the platform.
+Company registration collects the company name, Company Owner’s name, work email, password and confirmation, and acceptance of the Terms of Service and Privacy Policy. It creates the initial Company Owner account (internally assigned the `COMPANY_ADMIN` permission role) and starts guided setup. The platform owner account is created from deployment settings. Each login email belongs to one account across the platform.
 
 ## Core workflows
 
-1. A company representative registers a workspace and becomes its company admin.
-2. The admin creates a manager, then creates an employee and assigns that manager. A manager’s own reviewer is the company admin who created the account.
-3. The admin publishes holidays and company members view them by year.
-4. The employee submits a leave type and an inclusive date range. The request appears in the assigned manager’s approval queue with a Pending status.
-5. The assigned reviewer approves or rejects it, optionally adding a note. The requester sees the updated decision in My Leave.
-6. The admin creates an employee onboarding record with planned start date, job title, department, and reporting manager, assigns onboarding tasks, adds required documents, then activates the employee on or after the start date.
-7. Admins maintain each employee’s personal and emergency contact details, employment type, department, team, location, probation date, and compensation details. Employees can update their own contact details.
-8. Admins configure paid leave allowances, accrual, carryover, and adjustments. Employees can view their balances and request leave; approved leave reduces the balance.
-9. Admins record reviews and development items, and employees can view their own goals, reviews, training, certifications, and skills.
-10. The admin can place an active employee on a leave of absence with a planned return date, record their return, offboard them, and later rehire them into onboarding. Employment events and absence history remain available.
-11. Employees can access their own documents and download their payslips and tax forms when those files are uploaded by an authorized user.
+1. A company representative registers a workspace, accepts the Terms of Service and Privacy Policy, and becomes its Company Owner.
+2. Guided setup collects country and time zone, and can collect industry, company size, business address, website, and company logo. The logo is saved for future payslip branding. Legal name, tax or registration IDs, and payroll currency are deferred until payroll setup.
+3. The Company Owner can create departments, locations, teams, managers, and employees during setup or later. Each employee is assigned a reporting manager. A manager’s own reviewer is the Company Owner.
+4. The Company Owner publishes holidays and company members view them by year.
+5. The employee submits a leave type and an inclusive date range. The request appears in the assigned manager’s approval queue with a Pending status.
+6. The assigned reviewer approves or rejects it, optionally adding a note. The requester sees the updated decision in My Leave.
+7. The Company Owner creates an employee onboarding record with planned start date, job title, department, and reporting manager, assigns onboarding tasks, adds required documents, then activates the employee on or after the start date.
+8. Company Owners maintain each employee’s personal and emergency contact details, employment type, department, team, location, probation date, and compensation details. Employees can update their own contact details.
+9. Company Owners configure paid leave allowances, accrual, carryover, and adjustments. Employees can view their balances and request leave; approved leave reduces the balance.
+10. Company Owners record reviews and development items, and employees can view their own goals, reviews, training, certifications, and skills.
+11. The Company Owner can place an active employee on a leave of absence with a planned return date, record their return, offboard them, and later rehire them into onboarding. Employment events and absence history remain available.
+12. Employees can access their own documents and download their payslips and tax forms when those files are uploaded by an authorized user.
 12. A company account holder who cannot sign in can request a one-time reset link by email. The link expires after 30 minutes and can be used once. The response does not reveal whether the email is registered.
 
 ## Acceptance criteria
 
+- Registration requires a company name, Company Owner’s name, unique work email, password confirmation, and checked Terms of Service and Privacy Policy boxes. The password and confirmation must match, and the accepted draft policy versions and timestamps are recorded.
+- The registering user is shown as Company Owner, receives company-wide administration access, and is taken to guided setup before the dashboard. Country and time zone are required to finish setup; organization items and initial team members can be added now or later.
+- Guided setup collects the company profile (country, time zone, optional industry, size, address, and website) and supports an optional PNG/JPEG/WebP logo up to 5 MB. The Company Owner can change the profile or logo later. The saved logo is available for future payslip branding.
+- Payroll legal name, tax or registration identifiers, and payroll currency are not required during company registration; collect them when payroll configuration is implemented.
 - Platform owners see registration summaries. Employee, holiday, and leave records stay within their company and the actor’s permission scope.
 - The server rejects a manager assignment from another company.
 - Changing an employee’s manager routes future leave requests to the new manager. Existing requests remain with the reviewer assigned at submission.
 - Employees move through Onboarding, Active, and Offboarded states. Offboarded employees cannot sign in or submit future leave, and remain visible in the directory with their employment dates and reason.
 - Employees can move between Active and On Leave, return to Active, and later be Offboarded or Rehired into Onboarding. Leave of absence dates and lifecycle changes are recorded in employment history.
-- Only company admins can activate onboarding employees or offboard active employees. Offboarding requires a reason and a date no earlier than the start date.
-- Company admins can see the latest 100 admin events for their company, including holiday and reporting changes.
+- Only the Company Owner can activate onboarding employees or offboard active employees. Offboarding requires a reason and a date no earlier than the start date.
+- The Company Owner can see the latest 100 administrative events for their company, including holiday and reporting changes.
 - Each company can publish one holiday per date.
-- Annual, casual, sick, personal, unpaid, and other leave are built in. Company admins can add a custom name, pay classification, annual allowance, monthly accrual, carryover limit, and effective date. Admins can adjust individual balances with a reason. Approved requests reduce the current-year balance by inclusive calendar days.
+- Annual, casual, sick, personal, unpaid, and other leave are built in. The Company Owner can add a custom name, pay classification, annual allowance, monthly accrual, carryover limit, and effective date. The owner can adjust individual balances with a reason. Approved requests reduce the current-year balance by inclusive calendar days.
 - The month calendar shows company holidays and the signed-in user's own pending and approved requests. Leave forms can start with the calendar's selected date.
 - End dates must fall on or after start dates. A request cannot overlap the same requester’s pending or approved leave.
 - The assigned reviewer can decide a request once. Earlier rejected requests do not block a new request for the same dates.
 - Type and date range are required. Reviewers can leave a note visible to the requester.
 - The API verifies role and record access on every request. Browser writes require a CSRF token.
 - Password reset links use random one-time tokens stored as hashes, expire after 30 minutes, and are limited to three requests per account in 15 minutes. SMTP settings must be configured for delivery.
+- Company logos accept PNG, JPEG, or WebP up to 5 MB. Upload is optional during guided setup and can be changed later. Registration requires acceptance of the Terms of Service and Privacy Policy versions shown.
 
 ## Release scope and limitations
 
-This release includes employee records, lifecycle history, onboarding tasks, organization records, document access, performance and development records, self-service, leave policies, and balances. Leave accrual and usage use calendar days and current-year calculations. Payroll calculations, tax filing, benefits administration, notifications, account invitations, document encryption at rest, cancellation, multi-stage approvals, and jurisdiction-specific holiday rules are future scope. Uploaded documents are access-controlled and stored in the application database; administrators must apply their deployment’s database backup, encryption, and retention controls.
+This release includes company registration and guided setup, employee records, lifecycle history, onboarding tasks, organization records, document access, performance and development records, self-service, leave policies, and balances. Company-logo storage is available for future payslip branding. Leave accrual and usage use calendar days and current-year calculations. Payroll calculations, tax filing, benefits administration, notifications, employee invitation emails, document encryption at rest, cancellation, multi-stage approvals, and jurisdiction-specific holiday rules are future scope. Uploaded documents are access-controlled and stored in the application database; administrators must apply their deployment’s database backup, encryption, and retention controls.

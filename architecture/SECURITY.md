@@ -13,7 +13,7 @@ The API checks role permissions before business logic runs. Database queries der
 | Role | Access boundary |
 | --- | --- |
 | Platform owner | Registered company names, registration dates, and member counts |
-| Company admin | Own company directory, staff provisioning and employee manager assignment, holiday calendar, audit log, and reviews assigned to that account |
+| Company Owner (`COMPANY_ADMIN`) | Own company directory, staff provisioning and employee manager assignment, holiday calendar, audit log, and reviews assigned to that account |
 | Manager | Own company holiday calendar, own leave, and reviews assigned to that account |
 | Employee | Own company holiday calendar and own leave history |
 
@@ -21,7 +21,7 @@ The server validates that a replacement manager belongs to the employee’s comp
 
 ## Audit history
 
-Company admins can see their company’s 100 most recent administrative events. Events cover new company registration, staff account creation, manager changes, leave type creation, and holiday publishing, editing, and removal. Each event records the actor, timestamp, action, and affected record. The event and the underlying change commit together, so rejected or rolled-back changes produce no event. Existing records are preserved on upgrade and earlier administrative actions are absent from the log.
+The Company Owner can see their company’s 100 most recent administrative events. Events cover new company registration, staff account creation, manager changes, leave type creation, and holiday publishing, editing, and removal. Each event records the actor, timestamp, action, and affected record. The event and the underlying change commit together, so rejected or rolled-back changes produce no event. Existing records are preserved on upgrade and earlier administrative actions are absent from the log.
 
 The audit log stores admin and record display names. Leave reasons and review notes, credentials, hashes, and session tokens are outside the log. Leave decisions retain their own record and timestamps. The application exposes a read endpoint and provides no endpoint to modify audit entries. Database administrators retain access according to their database privileges.
 

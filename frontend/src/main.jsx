@@ -4,7 +4,7 @@ import { api } from './api.js'
 import Calendar from './Calendar.jsx'
 import './styles.css'
 
-const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company admin', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
+const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company Owner', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
 const routes = {
   overview: ['◈', 'Overview'],
   holidays: ['▦', 'Calendar'],
@@ -108,7 +108,7 @@ function Auth({ onLogin }) {
   const register = mode === 'register'
   const resetToken = new URLSearchParams(window.location.search).get('reset') || ''
   const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Sign in'
-  const description = register ? 'Create your company workspace and its first administrator.'
+  const description = register ? 'Create your company workspace and become its Company Owner.'
     : mode === 'forgot' ? 'Enter your work email and we’ll send a reset link if an active company account matches it.'
       : mode === 'reset' ? 'Choose a new password for your PayLume account.' : 'Use your work email to access your workspace.'
 
@@ -144,7 +144,11 @@ function Auth({ onLogin }) {
               await api('/password/reset', { method: 'POST', body: { token: resetToken, replacement: values.replacement } })
               return
             }
-            if (register) await api('/register', { method: 'POST', body: values })
+            if (register) await api('/register', { method: 'POST', body: {
+              ...values,
+              termsAccepted: values.termsAccepted === 'on',
+              privacyAccepted: values.privacyAccepted === 'on',
+            } })
             const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
             await api('/login', { method: 'POST', body })
             onLogin(await api('/me'))
@@ -155,6 +159,13 @@ function Auth({ onLogin }) {
           {mode === 'reset' && <input type="hidden" name="token" value={resetToken} />}
           {mode !== 'forgot' && <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />}
           {(register || mode === 'reset') && <small className="muted">Use at least 12 characters.</small>}
+          {register && <>
+            <PasswordField label="Confirm password" name="passwordConfirmation" />
+            <div className="consent-list">
+              <label><input type="checkbox" name="termsAccepted" required /><span>I agree to the <a href="/terms.html" target="_blank" rel="noreferrer">draft Terms of Service</a>.</span></label>
+              <label><input type="checkbox" name="privacyAccepted" required /><span>I have read the <a href="/privacy.html" target="_blank" rel="noreferrer">draft Privacy Policy</a>.</span></label>
+            </div>
+          </>}
         </ActionForm>
         {mode === 'login' && <button className="text-button auth-toggle" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>}
         <button className="text-button auth-toggle" onClick={() => {
@@ -718,11 +729,12 @@ function GrowthPage({ goals, reviews, development, history, refresh }) {
   </>
 }
 
-function OrganizationPage({ data, refresh }) {
+function OrganizationPage({ data, refresh, showProfile = true }) {
   const items = [
     ['departments', 'Department', 'Department name'], ['locations', 'Location', 'Location name'], ['teams', 'Team', 'Team name'],
   ]
   return <>
+    {showProfile && <CompanyProfileForm profile={data.companyProfile} refresh={refresh} />}
     {items.map(([kind, label, title]) => <Panel key={kind} title={`Add ${label.toLowerCase()}`}>
       <ActionForm className="panel-form" button={`Add ${label.toLowerCase()}`} onSuccess={refresh}
         onSave={(body) => api(`/organization/${kind}`, { method: 'POST', body })}>
@@ -736,6 +748,131 @@ function OrganizationPage({ data, refresh }) {
         rows={data.organization[kind].map((item) => ({ id: item.id, cells: kind === 'locations' ? [item.name, item.detail || '—'] : kind === 'teams' ? [item.name, data.organization.departments.find((d) => d.id === item.detail)?.name || '—'] : [item.name, data.people.find((person) => person.id === item.managerId)?.name || '—'] }))} />
     </Panel>)}
   </>
+}
+
+function CompanyProfileForm({ profile, refresh }) {
+  async function save(values) {
+    const { logo, ...company } = values
+    await api('/company-profile', { method: 'PUT', body: {
+      ...company,
+      companySize: company.companySize || null,
+      industry: company.industry || null,
+      businessAddress: company.businessAddress || null,
+      website: company.website || null,
+    } })
+    if (logo?.size) {
+      if (logo.size > 5 * 1024 * 1024) throw new Error('Choose a logo up to 5 MB.')
+      const upload = new FormData()
+      upload.set('file', logo)
+      await api('/company-profile/logo', { method: 'PUT', body: upload })
+    }
+  }
+  async function removeLogo() {
+    await api('/company-profile/logo', { method: 'DELETE' })
+    refresh()
+  }
+  return <Panel title="Company profile" description="These details are used across your workspace. Your logo will be ready for future payslips.">
+    {profile.hasLogo && <div className="company-logo-preview"><img src="/api/company-profile/logo" alt={`${profile.companyName} logo`} /><button type="button" className="text-button danger" onClick={removeLogo}>Remove logo</button></div>}
+    <ActionForm className="panel-form" button="Save company profile" onSuccess={refresh} onSave={save}>
+      <div className="form-grid">
+        <Field label="Company name" name="companyName" maxLength={120} defaultValue={profile.companyName} autoComplete="organization" />
+        <Field label="Country" name="country" maxLength={100} defaultValue={profile.country || ''} placeholder="e.g. India" autoComplete="country-name" />
+        <Field label="Time zone" name="timezone" maxLength={80} defaultValue={profile.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || ''} placeholder="e.g. Asia/Kolkata" />
+        <Field label="Industry" name="industry" maxLength={120} defaultValue={profile.industry || ''} required={false} placeholder="e.g. Financial services" />
+        <Field label="Company size"><select name="companySize" defaultValue={profile.companySize || ''}><option value="">Choose later</option>{['1-10','11-50','51-200','201-500','501-1000','1000+'].map((size) => <option key={size} value={size}>{size} employees</option>)}</select></Field>
+        <Field label="Website" name="website" type="url" maxLength={254} defaultValue={profile.website || ''} required={false} placeholder="https://example.com" autoComplete="url" />
+        <Field label="Company logo"><input type="file" name="logo" accept="image/png,image/jpeg,image/webp" /></Field>
+      </div>
+      <Field label="Business address"><textarea name="businessAddress" maxLength={500} rows={3} defaultValue={profile.businessAddress || ''} /></Field>
+      <p className="muted setup-note">PNG, JPG, or WebP · Up to 5 MB · Optional now, editable later</p>
+    </ActionForm>
+  </Panel>
+}
+
+function CompanySetup({ user, onComplete, onSignOut }) {
+  const [step, setStep] = useState(0)
+  const [profile, setProfile] = useState(null)
+  const [organization, setOrganization] = useState(null)
+  const [people, setPeople] = useState([])
+  const [role, setRole] = useState('MANAGER')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const managers = people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
+
+  async function loadSetup() {
+    const [company, org, members] = await Promise.all([
+      api('/company-profile'), api('/organization'), api('/people'),
+    ])
+    setProfile(company)
+    setOrganization(org)
+    setPeople(members)
+    setError('')
+  }
+  useEffect(() => { loadSetup().catch((failure) => setError(failure.message)) }, [])
+
+  async function finish() {
+    setSaving(true)
+    setError('')
+    try {
+      await api('/company-setup/complete', { method: 'POST', body: {} })
+      onComplete(await api('/me'))
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (error && !profile) return <main className="setup-shell"><Brand /><p className="feedback error" role="alert">{error}</p><button className="secondary" onClick={() => loadSetup().catch((failure) => setError(failure.message))}>Try again</button></main>
+  if (!profile || !organization) return <main className="setup-shell"><Brand /><p className="muted" role="status">Preparing your company setup…</p></main>
+
+  const steps = ['Company profile', 'Organization', 'First team members']
+  return <main className="setup-shell">
+    <header className="setup-header"><Brand /><button className="secondary" onClick={onSignOut}>Sign out</button></header>
+    <section className="setup-intro"><span className="eyebrow">WELCOME TO PAYLUME</span><h1>Set up {profile.companyName}</h1>
+      <p>Let’s get your company workspace ready. You can change these details later.</p></section>
+    <nav className="setup-progress" aria-label="Company setup steps">{steps.map((label, index) => <button type="button" key={label} onClick={() => index <= step && setStep(index)} aria-current={step === index ? 'step' : undefined} disabled={index > step}>
+      <span>{index < step ? '✓' : index + 1}</span>{label}
+    </button>)}</nav>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+
+    {step === 0 && <>
+      <div className="setup-step-heading"><span>01 / 03</span><h2>Tell us about your company</h2><p>Country and time zone are needed for dates and local workflows. Other details are optional.</p></div>
+      <CompanyProfileForm profile={profile} refresh={() => loadSetup().catch((failure) => setError(failure.message))} />
+      <div className="setup-actions"><span className="muted">Save your country and time zone to continue. Legal name, tax ID, and payroll currency can be added when payroll is configured.</span><button className="primary" disabled={!profile.country || !profile.timezone} onClick={() => setStep(1)}>Continue to organization →</button></div>
+    </>}
+
+    {step === 1 && <>
+      <div className="setup-step-heading"><span>02 / 03</span><h2>Set up your organization</h2><p>Add departments, locations, and teams now, or do it later from Organization.</p></div>
+      <OrganizationPage data={{ organization, people }} showProfile={false} refresh={() => loadSetup().catch((failure) => setError(failure.message))} />
+      <div className="setup-actions"><button className="secondary" onClick={() => setStep(0)}>← Back</button><button className="primary" onClick={() => setStep(2)}>Continue to team members →</button></div>
+    </>}
+
+    {step === 2 && <>
+      <div className="setup-step-heading"><span>03 / 03</span><h2>Add your first team members</h2><p>Create managers first. Employees need a reporting manager. You can add more people later from People.</p></div>
+      <Panel title="Add a manager or employee" description="Set an initial password for each account and share it privately. Invite-by-email can be added later.">
+        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
+          onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null } })}>
+          <div className="form-grid">
+            <Field label="Full name" name="name" maxLength={120} />
+            <Field label="Work email" name="email" type="email" maxLength={254} />
+            <Field label="Account type"><select name="role" value={role} onChange={(event) => setRole(event.target.value)}><option value="MANAGER">Manager</option><option value="EMPLOYEE" disabled={!managers.length}>Employee</option></select></Field>
+            {role === 'EMPLOYEE' && <>
+              <Field label="Reporting manager"><select name="managerId" defaultValue="" required><option value="" disabled>Choose a manager</option>{managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}</select></Field>
+              <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
+              <Field label="Job title" name="jobTitle" maxLength={120} placeholder="e.g. Payroll specialist" />
+              <Field label="Department" name="department" maxLength={120} placeholder="e.g. Finance" />
+            </>}
+            <PasswordField label="Initial password" />
+          </div>
+          {!managers.length && <p className="setup-note">Add a manager first. Employees need an assigned approver.</p>}
+        </ActionForm>
+        <Table headings={['Name','Email','Role','Status']} empty="No additional team members added yet. The Company Owner account is ready."
+          rows={people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).map((person) => ({ id: person.id, cells: [person.name,person.email,roleNames[person.role],person.employmentStatus.replace('_',' ')] }))} />
+      </Panel>
+      <div className="setup-actions"><button className="secondary" onClick={() => setStep(1)}>← Back</button><button className="primary" disabled={saving} onClick={finish}>{saving ? 'Finishing…' : 'Finish setup'}</button></div>
+    </>}
+  </main>
 }
 
 function LeavePoliciesPage({ policies, types, refresh }) {
@@ -812,7 +949,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'account' ? []
       : page === 'leave' ? [['leave', pagePaths.leave], ['me', pagePaths.me], ['leave-types', pagePaths['leave-types']]]
       : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
-      : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people]]
+      : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
       : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']]]
       : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
         ['development', pagePaths['employee-development']], ['history', pagePaths['employment-history']]]
@@ -841,7 +978,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
     case 'balances': return <BalancesPage list={data.balances} />
     case 'growth': return <GrowthPage goals={data.goals} reviews={data.reviews} development={data.development} history={data.history} refresh={refresh} />
-    case 'organization': return <OrganizationPage data={data} refresh={refresh} />
+    case 'organization': return <OrganizationPage data={{ ...data, companyProfile: data.companyProfile }} refresh={refresh} />
     case 'leave-policies': return <LeavePoliciesPage policies={data.policies} types={data['leave-types']} refresh={refresh} />
     case 'leave': return <MyLeave user={data.me} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
     case 'audit': return <Panel title="Company audit log" description="Showing the latest 100 administrative events.">
@@ -892,6 +1029,9 @@ function Workspace({ user, onSignOut }) {
     } finally {
       setSigningOut(false)
     }
+  }
+  if (user.role === 'COMPANY_ADMIN' && !user.companySetupComplete) {
+    return <CompanySetup user={user} onSignOut={signOut} onComplete={onSignOut} />
   }
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to content</a>

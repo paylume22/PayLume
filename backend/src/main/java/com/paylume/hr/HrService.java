@@ -27,7 +27,8 @@ class HrService {
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
                   String managerId, String managerName, EmploymentStatus employmentStatus, LocalDate startDate,
-                  String jobTitle, String department, LocalDate endDate, String offboardingReason) {}
+                  String jobTitle, String department, LocalDate endDate, String offboardingReason,
+                  boolean companySetupComplete) {}
     record Holiday(String id, String name, LocalDate date) {}
     record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, OffsetDateTime createdAt) {}
     record LeaveType(String id, String name, boolean paid, boolean builtIn) {}
@@ -46,7 +47,8 @@ class HrService {
     private static final String PERSON_QUERY = """
             SELECT a.id, a.name, a.email, a.role, a.company_id, c.name AS company_name,
                    a.manager_id, m.name AS manager_name, a.employment_status, a.start_date,
-                   a.job_title, a.department, a.end_date, a.offboarding_reason
+                   a.job_title, a.department, a.end_date, a.offboarding_reason,
+                   COALESCE(c.setup_completed, TRUE) AS company_setup_complete
             FROM accounts a
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN accounts m ON m.id = a.manager_id
@@ -99,10 +101,16 @@ class HrService {
     }
 
     @Transactional
-    public void register(String company, String name, String email, String password) {
+    public void register(String company, String name, String email, String password, String passwordConfirmation) {
+        if (!password.equals(passwordConfirmation)) {
+            throw badRequest("The password and confirmation do not match.");
+        }
         String companyId = id();
-        jdbc.sql("INSERT INTO companies (id, name, created_on) VALUES (:id, :name, CURRENT_DATE)")
-                .param("id", companyId).param("name", company.strip()).update();
+        jdbc.sql("""
+                INSERT INTO companies (id, name, created_on, setup_completed, terms_accepted_at,
+                    privacy_accepted_at, terms_version, privacy_version)
+                VALUES (:id, :name, CURRENT_DATE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft-1', 'draft-1')
+                """).param("id", companyId).param("name", company.strip()).update();
         String adminId = id();
         createAccount(adminId, companyId, null, name, email, password, Role.COMPANY_ADMIN);
         audit(companyId, adminId, AuditAction.COMPANY_REGISTERED, companyId, company.strip());

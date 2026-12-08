@@ -37,10 +37,14 @@ class SecurityConfig {
     SecurityFilterChain security(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(routes -> routes
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/swagger.html", "/assets/**",
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/terms.html", "/privacy.html", "/swagger.html", "/assets/**",
                                 "/api/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/company-profile/logo")
+                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/company-profile", "/api/company-profile/logo", "/api/company-setup/**")
+                                .hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/companies").hasRole("OWNER")
                         .requestMatchers("/api/people").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/people/*").hasRole("COMPANY_ADMIN")

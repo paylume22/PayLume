@@ -6,6 +6,7 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -26,7 +27,10 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api")
 class HrController {
     record Registration(@NotBlank @Size(max = 120) String company, @NotBlank @Size(max = 120) String name,
-                        @NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(min = 12, max = 72) String password) {}
+                        @NotBlank @Email @Size(max = 254) String email,
+                        @NotBlank @Size(min = 12, max = 72) String password,
+                        @NotBlank @Size(min = 12, max = 72) String passwordConfirmation,
+                        @AssertTrue boolean termsAccepted, @AssertTrue boolean privacyAccepted) {}
     record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
                      @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
                      @Size(max = 36) String managerId, LocalDate startDate,
@@ -73,7 +77,7 @@ class HrController {
     @PostMapping("/register")
     @ResponseStatus(CREATED)
     void register(@Valid @RequestBody Registration input) {
-        hr.register(input.company(), input.name(), input.email(), input.password());
+        hr.register(input.company(), input.name(), input.email(), input.password(), input.passwordConfirmation());
     }
 
     @GetMapping("/me")

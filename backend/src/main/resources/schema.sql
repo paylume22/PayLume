@@ -1,8 +1,35 @@
 CREATE TABLE IF NOT EXISTS companies (
     id VARCHAR(36) PRIMARY KEY,
     name VARCHAR(120) NOT NULL,
-    created_on DATE NOT NULL
+    created_on DATE NOT NULL,
+    setup_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    country VARCHAR(100),
+    timezone VARCHAR(80),
+    industry VARCHAR(120),
+    company_size VARCHAR(20),
+    business_address VARCHAR(500),
+    website VARCHAR(254),
+    logo_content_type VARCHAR(40),
+    logo_data TEXT,
+    terms_accepted_at TIMESTAMP WITH TIME ZONE,
+    privacy_accepted_at TIMESTAMP WITH TIME ZONE,
+    terms_version VARCHAR(40),
+    privacy_version VARCHAR(40)
 );
+
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS setup_completed BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS country VARCHAR(100);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS timezone VARCHAR(80);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry VARCHAR(120);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS company_size VARCHAR(20);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS business_address VARCHAR(500);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS website VARCHAR(254);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_content_type VARCHAR(40);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_version VARCHAR(40);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_version VARCHAR(40);
 
 CREATE TABLE IF NOT EXISTS accounts (
     id VARCHAR(36) PRIMARY KEY,

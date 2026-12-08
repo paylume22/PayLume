@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     O[Platform owner]
-    C[Company admin]
+    C[Company Owner (COMPANY_ADMIN)]
     M[Manager]
     E[Employee]
     UI[React workspace and Swagger UI]
@@ -28,7 +28,7 @@ The hosted artifact is one Docker image. It builds the React assets, packages th
 | React workspace | Role-specific navigation, forms, calendars, request history, and approval queues |
 | Spring Security | Session authentication, password hashing, route authorization, and CSRF protection |
 | Spring MVC and HR service | Input validation, business rules, company-scoped lookups, and transactional writes |
-| SQL database | Durable company, account, holiday, and leave records with foreign keys and indexes |
+| SQL database | Durable company profiles and logos, accounts, HR history, holidays, leave, and document metadata with foreign keys and indexes |
 | Swagger UI | Browser-based API reference backed by the checked-in OpenAPI contract |
 
 ## Approval path

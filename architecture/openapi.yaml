@@ -44,7 +44,7 @@ paths:
     post:
       tags: [Session]
       operationId: registerCompany
-      summary: Register a company and its first company admin
+      summary: Register a company and its first Company Owner
       security: []
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
@@ -55,14 +55,101 @@ paths:
               allOf:
                 - $ref: '#/components/schemas/Credentials'
                 - type: object
-                  required: [company, name]
+                  required: [company, name, passwordConfirmation, termsAccepted, privacyAccepted]
                   properties:
                     company: { type: string, maxLength: 120 }
                     name: { type: string, maxLength: 120 }
+                    passwordConfirmation: { type: string, format: password, minLength: 12, maxLength: 72 }
+                    termsAccepted: { type: boolean, enum: [true] }
+                    privacyAccepted: { type: boolean, enum: [true] }
       responses:
-        '201': { description: Company and admin created }
+        '201': { description: Company workspace and first Company Owner created; guided setup is next }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/company-profile:
+    get:
+      tags: [Company setup]
+      summary: Read the company profile and setup status
+      description: Company Owner only.
+      responses:
+        '200':
+          description: Company profile; logo bytes are returned from the separate logo endpoint
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companyName: { type: string }
+                  country: { type: string, nullable: true }
+                  timezone: { type: string, nullable: true }
+                  industry: { type: string, nullable: true }
+                  companySize: { type: string, nullable: true }
+                  businessAddress: { type: string, nullable: true }
+                  website: { type: string, nullable: true }
+                  hasLogo: { type: boolean }
+                  setupComplete: { type: boolean }
+    put:
+      tags: [Company setup]
+      summary: Save company profile details
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [companyName, country, timezone]
+              properties:
+                companyName: { type: string, maxLength: 120 }
+                country: { type: string, maxLength: 100 }
+                timezone: { type: string, maxLength: 80, example: Asia/Kolkata }
+                industry: { type: string, maxLength: 120 }
+                companySize: { type: string, enum: ['1-10', '11-50', '51-200', '201-500', '501-1000', '1000+'] }
+                businessAddress: { type: string, maxLength: 500 }
+                website: { type: string, format: uri, maxLength: 254 }
+      responses:
+        '200': { description: Updated company profile }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/company-profile/logo:
+    get:
+      tags: [Company setup]
+      summary: Read the signed-in user’s company logo
+      description: Company members can view their own company logo.
+      responses:
+        '200': { description: PNG, JPEG, or WebP image bytes }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Company setup]
+      summary: Upload the company logo
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: PNG, JPEG, or WebP; maximum 5 MB }
+      responses:
+        '204': { description: Logo saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    delete:
+      tags: [Company setup]
+      summary: Remove the company logo
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Logo removed }
+  /api/company-setup/complete:
+    post:
+      tags: [Company setup]
+      summary: Finish guided setup and open the company dashboard
+      description: Company Owner only. Country and time zone are required; teams and employees may be added later.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '204': { description: Guided setup completed }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/login:
     post:
@@ -194,7 +281,7 @@ paths:
       tags: [People]
       operationId: listPeople
       summary: List your company’s team members
-      description: Company admin only.
+      description: Company Owner only (internal permission role COMPANY_ADMIN).
       responses:
         '200':
           description: Company team directory
@@ -207,7 +294,7 @@ paths:
       tags: [People]
       operationId: addPerson
       summary: Create a manager or employee account
-      description: Company admin only. New employees enter onboarding and need a manager, planned start date, job title, and department.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). New employees enter onboarding and need a manager, planned start date, job title, and department.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -236,7 +323,7 @@ paths:
       tags: [People]
       operationId: updateEmployee
       summary: Edit an employee profile and reporting manager
-      description: Company admin only. Manager must belong to the same company. Existing leave requests retain their assigned reviewer.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). Manager must belong to the same company. Existing leave requests retain their assigned reviewer.
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -264,7 +351,7 @@ paths:
       tags: [People]
       operationId: changeEmployeeLifecycle
       summary: Activate or offboard an employee
-      description: Company admin only. Activation moves an onboarding employee to active. Offboarding disables sign-in while retaining historical records.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). Activation moves an onboarding employee to active. Offboarding disables sign-in while retaining historical records.
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -289,7 +376,7 @@ paths:
       tags: [People]
       operationId: reassignManager
       summary: Change an employee’s reporting manager
-      description: Company admin only. Existing requests retain their assigned reviewer.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). Existing requests retain their assigned reviewer.
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -311,7 +398,7 @@ paths:
       tags: [Audit]
       operationId: listCompanyAudit
       summary: List the latest 100 administrative events for your company
-      description: Company admin only. Events cover registration, account creation, reporting changes, and holidays.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). Events cover registration, account creation, reporting changes, and holidays.
       responses:
         '200':
           description: Company events ordered newest first
@@ -337,7 +424,7 @@ paths:
       tags: [Holidays]
       operationId: publishHoliday
       summary: Publish a company holiday
-      description: Company admin only. A company can publish one entry per date.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). A company can publish one entry per date.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -360,7 +447,7 @@ paths:
       tags: [Holidays]
       operationId: editHoliday
       summary: Update a company holiday’s name and date
-      description: Company admin only. The new date must be available in the company calendar.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). The new date must be available in the company calendar.
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -383,7 +470,7 @@ paths:
       tags: [Holidays]
       operationId: removeHoliday
       summary: Remove a holiday from your company calendar
-      description: Company admin only.
+      description: Company Owner only (internal permission role COMPANY_ADMIN).
       parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Csrf' }]
       responses:
         '204': { description: Holiday removed }
@@ -395,7 +482,7 @@ paths:
       tags: [Leave]
       operationId: listLeaveTypes
       summary: List available built-in and company leave types
-      description: Company admins, managers, and employees.
+      description: Company Owners, managers, and employees.
       responses:
         '200':
           description: Available leave types
@@ -408,7 +495,7 @@ paths:
       tags: [Leave]
       operationId: addLeaveType
       summary: Create a custom paid or unpaid leave type for your company
-      description: Company admin only. The name must be unique within the company and distinct from built-in names.
+      description: Company Owner only (internal permission role COMPANY_ADMIN). The name must be unique within the company and distinct from built-in names.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -462,7 +549,7 @@ paths:
       tags: [Approvals]
       operationId: listAssignedReviews
       summary: List requests assigned to you, with pending first
-      description: Managers and company admins.
+      description: Managers and Company Owners.
       responses:
         '200':
           description: Assigned reviews and decisions
@@ -695,6 +782,7 @@ components:
         password: { type: string, format: password, minLength: 12, maxLength: 72, description: Maximum of 72 UTF-8 bytes }
     Person:
       type: object
+      description: The COMPANY_ADMIN permission role is displayed to the registering account as Company Owner.
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -711,6 +799,7 @@ components:
         endDate: { type: string, format: date, nullable: true }
         offboardingReason: { type: string, nullable: true }
         leaveUntil: { type: string, format: date, nullable: true }
+        companySetupComplete: { type: boolean }
     Holiday:
       type: object
       properties:

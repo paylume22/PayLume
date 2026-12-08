@@ -1,6 +1,6 @@
 # PayLume HR
 
-PayLume HR is a multi-company leave application. Company admins manage staff, reporting assignments, holidays, and the company audit log. Employees submit leave to their assigned manager. The platform owner can see registered companies and account counts.
+PayLume HR is a multi-company leave and people platform. The Company Owner registers a workspace, completes guided setup, and manages staff, reporting assignments, holidays, and the company audit log. Employees submit leave to their assigned manager. The separate Platform Owner can see registered companies and account counts.
 
 | Folder | Contents |
 | --- | --- |

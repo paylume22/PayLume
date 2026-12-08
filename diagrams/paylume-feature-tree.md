@@ -4,19 +4,20 @@ This page separates **who gets access** from **what each role can do**. Each dia
 
 ## 1. Company registration and user setup
 
-Registering a company creates the company workspace and its first company admin. The platform owner is a separate platform-level account. The company admin then adds managers and employees.
+Registering a company creates the workspace, records acceptance of the draft Terms of Service and Privacy Policy, and makes the registering person its **Company Owner**. Guided setup collects the company profile and logo, organization structure, and any first managers or employees. The Platform Owner is a separate platform-level account.
 
 ```mermaid
 flowchart TD
     P["PayLume platform"] --> PO["Platform Owner<br/>Platform-level account"]
-    P --> R["Company Registration"]
-    R --> CA["Company Admin<br/>First account in the company"]
-    CA --> M["Manager<br/>Added by company admin"]
-    CA --> E["Employee<br/>Added by company admin"]
+    P --> R["Company Registration<br/>Company name, Owner details,<br/>password confirmation, policy consent"]
+    R --> CA["Company Owner<br/>First account in the company"]
+    CA --> S["Guided setup<br/>Country, time zone, company profile,<br/>logo, departments, teams, locations"]
+    S --> M["Manager<br/>Added by Company Owner"]
+    S --> E["Employee<br/>Added by Company Owner"]
     classDef platform fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef company fill:#dcfce7,stroke:#16a34a,color:#14532d
     class PO platform
-    class R,CA,M,E company
+    class R,CA,S,M,E company
 ```
 
 ## 2. Platform Owner
@@ -31,11 +32,11 @@ flowchart TD
     class PO,P1,P2,P3,P4 platform
 ```
 
-## 3. Company Admin
+## 3. Company Owner
 
 ```mermaid
 flowchart TD
-    CA["Company Admin"] --> A1["Company setup<br/>Employees, managers, departments,<br/>teams, locations, reporting lines"]
+    CA["Company Owner"] --> A1["Company setup<br/>Profile, logo, employees, managers,<br/>departments, teams, locations, reporting lines"]
     CA --> A2["Employee records and lifecycle<br/>Contacts, job details, compensation,<br/>onboarding, leave of absence, offboarding, rehire"]
     CA --> A3["Leave, documents and development<br/>Policies, balances, files, reviews,<br/>goals, training, certifications, skills"]
     CA --> A4["Company operations and account<br/>Holidays, audit log, dashboard,<br/>password and email reset"]
@@ -43,7 +44,7 @@ flowchart TD
     class CA,A1,A2,A3,A4 admin
 ```
 
-**Admin subcategories:** employee contact and emergency details; employment type, department, team, location, probation and compensation; planned start dates, onboarding tasks and documents; role or salary changes and transfers; leave of absence and return; offboarding and rehire history; leave types, policies, accrual, carryover and balance adjustments; contracts, tax forms, policy acknowledgements and payslips; performance reviews, goals, training, certifications and skills.
+**Company Owner subcategories:** company name, country, time zone, industry, company size, business address, website, and logo; employee contact and emergency details; employment type, department, team, location, probation and compensation; planned start dates, onboarding tasks and documents; role or salary changes and transfers; leave of absence and return; offboarding and rehire history; leave types, policies, accrual, carryover and balance adjustments; contracts, tax forms, policy acknowledgements and payslips; performance reviews, goals, training, certifications and skills.
 
 ## 4. Manager
 
@@ -70,13 +71,15 @@ flowchart TD
     class E,E1,E2,E3,E4,E5 employee
 ```
 
-**Note:** Company Admin is the role assigned to the person who registers the company. It is not the separate Platform Owner role.
+**Note:** The app displays the registering account as **Company Owner**. Its internal permission role remains `COMPANY_ADMIN`; this is not the separate Platform Owner role.
 
 ## Current implementation tree
 
 ```text
 PayLume
 ├── Access and security
+│   ├── Company registration, first Company Owner, and guided setup
+│   ├── Draft Terms/Privacy consent, company profile, and logo
 │   ├── Multi-company accounts and role-based access
 │   ├── Session authentication, CSRF protection, password change
 │   ├── Email-based forgot-password and one-time reset links
@@ -113,5 +116,6 @@ PayLume
 ## Scope notes
 
 - Password reset email delivery requires SMTP settings in the deployment.
+- Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.
 - Pay amounts and pay frequency can be recorded, and payslip or tax-form files can be stored. Pay runs, deductions, tax computation, statutory reporting, benefits, and bank disbursement are not implemented yet.
