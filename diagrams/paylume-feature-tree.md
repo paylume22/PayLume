@@ -1,6 +1,6 @@
-# PayLume HR & Payroll — Feature Development Map
+# PayLume — Product Feature Map
 
-This page separates **who gets access** from **what each role can do**. Each diagram is intentionally small so it stays readable in GitHub’s preview.
+This is the detailed feature inventory. For a step-by-step view, start at the [diagram index](README.md) and open one focused workflow at a time. This map describes product capabilities, not a release timeline.
 
 ## 1. Company registration and user setup
 
@@ -144,6 +144,6 @@ PayLume
 
 - Password reset email delivery requires SMTP settings in the deployment.
 - Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
-- Stronger authentication such as MFA for Company Owners and Managers remains future scope. Session review and revocation are implemented.
+- MFA with TOTP and recovery codes is implemented for Company Owners, Managers, and the Platform Owner. Session review and revocation are implemented for the Company Owner.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.
 - Pay amounts and pay frequency can be recorded, and payslip or tax-form files can be stored. Pay runs, deductions, tax computation, statutory reporting, benefits, and bank disbursement are not implemented yet.
