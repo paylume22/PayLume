@@ -154,9 +154,9 @@ class EmployeeService {
                     VALUES (:id, :company, :phone, :email, :address, :emergencyName, :emergencyPhone, :type,
                         :department, :team, :location, :probation, :salary, :currency, :frequency)
                     """).param("id", employeeId).param("company", actor.companyId())
-                    .param("phone", trimOrNull(input.phone())).param("email", trimOrNull(input.personalEmail()))
-                    .param("address", trimOrNull(input.address())).param("emergencyName", trimOrNull(input.emergencyContactName()))
-                    .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType())
+                .param("phone", trimOrNull(input.phone())).param("email", trimOrNull(input.personalEmail()))
+                .param("address", trimOrNull(input.address())).param("emergencyName", trimOrNull(input.emergencyContactName()))
+                .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType().name())
                     .param("department", departmentId).param("team", teamId).param("location", locationId)
                     .param("probation", input.probationEndDate()).param("salary", input.salaryAmount())
                     .param("currency", currency == null ? null : currency.toUpperCase()).param("frequency", trimOrNull(input.payFrequency())).update();

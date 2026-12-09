@@ -9,6 +9,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -138,6 +139,86 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(post("/api/people").session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new NewPerson("Unauthorized Manager", "other-manager@paylume.test", "MANAGER"))))
                 .andExpect(status().isForbidden());
+
+        JsonNode ownerPeople = JSON.readTree(mvc.perform(get("/api/people").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String managerId = findAccount(ownerPeople, "manager@paylume.test");
+        String employeeId = findAccount(ownerPeople, "employee@paylume.test");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String profile = "{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":40000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}";
+        mvc.perform(patch("/api/people/" + managerId + "/profile").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(profile))
+                .andExpect(status().isNoContent());
+        String employeeProfile = "{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":30000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}";
+        mvc.perform(patch("/api/people/" + employeeId + "/profile").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(employeeProfile))
+                .andExpect(status().isNoContent());
+        mvc.perform(patch("/api/people/" + employeeId + "/lifecycle").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\",\"effectiveDate\":\"" + today + "\"}"))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/payroll/settings").session(ownerSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stateCode").value("KA"))
+                .andExpect(jsonPath("$.ptSalaryThreshold").value(25000));
+        mvc.perform(get("/api/payroll/runs").session(managerSession)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/people/" + employeeId + "/attendance").session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"workDate\":\"" + today + "\",\"status\":\"HALF_DAY\",\"note\":\"Worked half day\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("HALF_DAY"));
+        mvc.perform(get("/api/attendance").session(managerSession).param("year", String.valueOf(today.getYear()))
+                        .param("month", String.valueOf(today.getMonthValue())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].employeeId").value(employeeId));
+        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000}"))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}"))
+                .andExpect(status().isCreated());
+        mvc.perform(put("/api/payroll/settings").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"legalName\":\"Northwind Studio Pvt Ltd\",\"stateCode\":\"KA\",\"currency\":\"INR\",\"lopDayDivisor\":30,\"ptEnabled\":true,\"ptSalaryThreshold\":25000,\"ptMonthlyAmount\":200,\"ptFebruaryAmount\":300,\"lwfEnabled\":true,\"lwfEmployeeAmount\":50,\"lwfEmployerAmount\":100,\"lwfDeductionMonth\":" + today.getMonthValue() + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lwfEnabled").value(true));
+
+        MvcResult draftResult = mvc.perform(post("/api/payroll/runs").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue() + "}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT"))
+                .andExpect(jsonPath("$.employeeCount").value(2)).andReturn();
+        String runId = JSON.readTree(draftResult.getResponse().getContentAsString()).get("id").asText();
+        JsonNode payrollRows = JSON.readTree(mvc.perform(get("/api/payroll/runs/" + runId + "/items").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String employeeItemId = findAccount(payrollRows, "employee@paylume.test");
+        mvc.perform(patch("/api/payroll/runs/" + runId + "/items/" + employeeId).session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"variableEarnings\":500,\"lopDays\":0.5,\"taxWithheld\":200,\"otherDeductions\":50,\"notes\":\"Reviewed\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.grossPay").value(31500))
+                .andExpect(jsonPath("$.professionalTax").value(today.getMonthValue() == 2 ? 300 : 200))
+                .andExpect(jsonPath("$.lwfEmployee").value(50))
+                .andExpect(jsonPath("$.netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
+
+        mvc.perform(post("/api/payroll/runs/" + runId + "/approve").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(ownerSession)).andExpect(status().isNotFound());
+        JsonNode invitations = JSON.readTree(mvc.perform(get("/api/invitations").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String employeeInvitationId = findAccount(invitations, "employee@paylume.test");
+        mvc.perform(post("/api/invitations/" + employeeInvitationId + "/resend").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk());
+        verify(mail, atLeast(5)).send(mailCapture.capture());
+        delivered = mailCapture.getAllValues();
+        String employeeSetupToken = tokenFrom(delivered.get(delivered.size() - 1).getText());
+        mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new PasswordReset(employeeSetupToken, "EmployeeAccountPassword-123"))))
+                .andExpect(status().isNoContent());
+        MockHttpSession employeeSession = login("employee@paylume.test", "EmployeeAccountPassword-123");
+        mvc.perform(post("/api/payroll/runs/" + runId + "/paid").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+        mvc.perform(get("/api/payroll/my-payslips").session(employeeSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
+        mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(employeeSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.legalName").value("Northwind Studio Pvt Ltd"));
+        String managerItemId = findAccount(payrollRows, "manager@paylume.test");
+        mvc.perform(get("/api/payroll/payslips/" + managerItemId).session(employeeSession)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/runs").session(employeeSession)).andExpect(status().isForbidden());
     }
 
     private MockHttpSession login(String email, String password) throws Exception {
@@ -164,6 +245,14 @@ class RegistrationAndSetupIntegrationTest {
         JsonNode rows = JSON.readTree(mvc.perform(get("/api/invitations").session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         return rows.get(0).get("id").asText();
+    }
+
+    private String findAccount(JsonNode rows, String email) {
+        for (JsonNode row : rows) {
+            if (email.equalsIgnoreCase(row.path("email").asText())) return row.path("id").asText();
+            if (email.equalsIgnoreCase(row.path("workEmail").asText())) return row.path("id").asText();
+        }
+        throw new AssertionError("No account row found for " + email);
     }
 
     private String tokenFrom(String message) {
