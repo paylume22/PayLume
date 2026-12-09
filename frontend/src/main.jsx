@@ -164,11 +164,17 @@ function Auth({ onLogin, onMfaRequired }) {
       <div className="auth-title"><span className="eyebrow">PEOPLE OPERATIONS PLATFORM</span>
         <h1>People operations, made simple.</h1>
         <p>Manage your team, time off, and employee lifecycle in one clear workspace.</p>
+        <ul className="auth-highlights" aria-label="PayLume workspace features">
+          <li><span aria-hidden="true">✓</span> Employee records</li>
+          <li><span aria-hidden="true">✓</span> Leave management</li>
+          <li><span aria-hidden="true">✓</span> Onboarding workflows</li>
+        </ul>
       </div>
       <div className="auth-art" aria-hidden="true" />
     </section>
     <section className="auth-form">
       <div className="auth-card">
+        <span className="auth-card-eyebrow">{register ? 'COMPANY SETUP' : mode === 'login' ? 'YOUR SECURE WORKSPACE' : 'ACCOUNT SUPPORT'}</span>
         <h2>{title}</h2>
         <p className="muted">{description}</p>
         {notice && <p className="feedback success" role="status">{notice}</p>}
@@ -226,14 +232,19 @@ function Auth({ onLogin, onMfaRequired }) {
           </>}
         </ActionForm>}
         <div className="auth-links">
-          {mode === 'login' && <button className="text-button" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>}
-          {mode === 'login' && <button className="text-button" onClick={() => { setMode('resend'); setNotice('') }}>Resend verification</button>}
-          <button className="text-button" onClick={() => {
-            if (mode !== 'login' && mode !== 'register') backToLogin()
-            else { setMode(register ? 'login' : 'register'); setNotice('') }
-          }}>
-            {mode === 'register' ? 'Back to sign in' : mode === 'login' ? 'Register a company' : 'Back to sign in'}
-          </button>
+          {mode === 'login' && <div className="auth-help-links">
+            <button className="text-button" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>
+            <button className="text-button" onClick={() => { setMode('resend'); setNotice('') }}>Resend verification email</button>
+          </div>}
+          <div className={mode === 'login' ? 'auth-register-link' : 'auth-back-link'}>
+            {mode === 'login' && <span>New to PayLume?</span>}
+            <button className="text-button" onClick={() => {
+              if (mode !== 'login' && mode !== 'register') backToLogin()
+              else { setMode(register ? 'login' : 'register'); setNotice('') }
+            }}>
+              {mode === 'register' ? 'Back to sign in' : mode === 'login' ? 'Register a company' : 'Back to sign in'}
+            </button>
+          </div>
         </div>
       </div>
     </section>
