@@ -27,12 +27,15 @@ const routes = {
   onboarding: ['☑', 'Onboarding templates'],
   companies: ['▤', 'Companies'],
   account: ['⚙', 'Account'],
+  attendance: ['◷', 'Attendance'],
+  payroll: ['₹', 'Payroll'],
+  payslips: ['▤', 'My payslips'],
 }
 const sections = {
   OWNER: ['companies'],
-  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'onboarding', 'audit', 'security'],
-  MANAGER: ['holidays', 'leave', 'reviews', 'people'],
-  EMPLOYEE: ['holidays', 'leave'],
+  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll'],
+  MANAGER: ['holidays', 'leave', 'reviews', 'people', 'attendance', 'payslips'],
+  EMPLOYEE: ['holidays', 'leave', 'attendance', 'payslips'],
 }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -1271,6 +1274,10 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
       : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
         ['development', pagePaths['employee-development']], ['history', pagePaths['employment-history']]]
+      : page === 'attendance' ? [['attendance', `/attendance?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`],
+        ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
+      : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people']]
+      : page === 'payslips' ? [['payslips', '/payroll/my-payslips']]
       : [[page, pagePaths[page]]]
     Promise.all(requests.map(async ([key, path]) => [key, await api(path)]))
       .then((values) => { if (active) { setData(Object.fromEntries(values)); setError('') } })
@@ -1308,6 +1315,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'security': return <SecuritySessions list={data.sessions} refresh={refresh} />
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
+    case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} refresh={refresh} />
+    case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} refresh={refresh} />
+    case 'payslips': return <PayslipsPage slips={data.payslips} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
         rows={data.companies.map((company) => ({ id: company.id, cells: [company.name, formatDate(company.createdOn), company.peopleCount] }))} />
@@ -1320,6 +1330,129 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       </ActionForm>
     </Panel>
   }
+}
+
+function AttendancePage({ records, people, user, refresh }) {
+  const [error, setError] = useState('')
+  const canManage = ['COMPANY_ADMIN', 'MANAGER'].includes(user.role)
+  async function save(event) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = Object.fromEntries(new FormData(form))
+    const employeeId = values.employeeId
+    delete values.employeeId
+    if (!values.checkIn) values.checkIn = null
+    if (!values.checkOut) values.checkOut = null
+    setError('')
+    try {
+      await api(employeeId ? `/people/${employeeId}/attendance` : '/attendance/my', { method: 'PUT', body: values })
+      form.reset()
+      refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+  return <>
+    <Panel title="Record attendance" description="Record today’s attendance. Managers can update attendance for their direct reports; employees can update their own record.">
+      {error && <p className="feedback error" role="alert">{error}</p>}
+      <form className="panel-form" onSubmit={save}><div className="form-grid">
+        <Field label="Work date"><input name="workDate" type="date" max={localToday()} defaultValue={localToday()} required /></Field>
+        {canManage && <Field label="Team member"><select name="employeeId" defaultValue=""><option value="">My own record</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name} · {roleNames[person.role]}</option>)}</select></Field>}
+        <Field label="Status"><select name="status" defaultValue="PRESENT"><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="HALF_DAY">Half day</option></select></Field>
+        <Field label="Check-in (optional)"><input name="checkIn" type="time" /></Field>
+        <Field label="Check-out (optional)"><input name="checkOut" type="time" /></Field>
+        <Field label="Note (optional)"><input name="note" maxLength="500" /></Field>
+      </div><button className="primary" type="submit">Save attendance</button></form>
+    </Panel>
+    <Panel title={canManage ? 'Attendance records' : 'My attendance'} description="Monthly attendance records. Recorded absent and half days feed into loss-of-pay calculations in a draft payroll run.">
+      <Table headings={['Date','Team member','Status','Check-in','Check-out','Note']} empty="No attendance has been recorded for this month."
+        rows={records.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, statusLabel(item.status), item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
+    </Panel>
+  </>
+}
+
+function PayrollPage({ settings, runs, people, refresh }) {
+  const [config, setConfig] = useState(settings)
+  const [selectedRun, setSelectedRun] = useState('')
+  const [items, setItems] = useState([])
+  const [error, setError] = useState('')
+  const [selectedEmployee, setSelectedEmployee] = useState('')
+  useEffect(() => { setConfig(settings) }, [settings])
+  useEffect(() => {
+    if (!selectedRun) { setItems([]); return }
+    let active = true
+    api(`/payroll/runs/${selectedRun}/items`).then((result) => { if (active) setItems(result) }).catch((failure) => setError(failure.message))
+    return () => { active = false }
+  }, [selectedRun, runs])
+  async function saveSettings(event) {
+    event.preventDefault()
+    const body = Object.fromEntries(new FormData(event.currentTarget))
+    for (const key of ['ptEnabled','lwfEnabled']) body[key] = body[key] === 'true'
+    for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth']) body[key] = Number(body[key])
+    try { await api('/payroll/settings', { method: 'PUT', body }); setError(''); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  async function createRun(event) {
+    event.preventDefault()
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    try { const run = await api('/payroll/runs', { method: 'POST', body: { year: Number(values.year), month: Number(values.month) } }); setSelectedRun(run.id); setError(''); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  async function transition(run, action) {
+    try { await api(`/payroll/runs/${run.id}/${action}`, { method: 'POST', body: {} }); setError(''); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  async function addComponent(event) {
+    event.preventDefault()
+    const body = Object.fromEntries(new FormData(event.currentTarget)); body.monthlyAmount = Number(body.monthlyAmount)
+    try { await api(`/people/${selectedEmployee}/pay-components`, { method: 'POST', body }); event.currentTarget.reset(); setError('') }
+    catch (failure) { setError(failure.message) }
+  }
+  return <>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    <Panel title="Payroll settings" description="Karnataka professional tax is calculated using the configured salary threshold and monthly rates. PF, ESI, and income-tax withholding must be entered as payroll components or adjustments based on your company’s situation.">
+      <form className="panel-form" onSubmit={saveSettings}><div className="form-grid">
+        <Field label="Legal company name"><input name="legalName" maxLength="160" defaultValue={config.legalName || ''} /></Field>
+        <Field label="Payroll state"><input name="stateCode" maxLength="2" defaultValue={config.stateCode} required /></Field>
+        <Field label="Currency"><input name="currency" maxLength="3" defaultValue={config.currency} required /></Field>
+        <Field label="Loss-of-pay divisor (days)"><input name="lopDayDivisor" type="number" min="1" max="31" step="0.01" defaultValue={config.lopDayDivisor} required /></Field>
+        <Field label="Karnataka professional tax"><select name="ptEnabled" defaultValue={String(config.ptEnabled)}><option value="true">Calculate automatically</option><option value="false">Disabled</option></select></Field>
+        <Field label="PT monthly threshold (₹)"><input name="ptSalaryThreshold" type="number" min="0" step="0.01" defaultValue={config.ptSalaryThreshold} required /></Field>
+        <Field label="PT monthly amount (₹)"><input name="ptMonthlyAmount" type="number" min="0" step="0.01" defaultValue={config.ptMonthlyAmount} required /></Field>
+        <Field label="PT February amount (₹)"><input name="ptFebruaryAmount" type="number" min="0" step="0.01" defaultValue={config.ptFebruaryAmount} required /></Field>
+        <Field label="Karnataka LWF"><select name="lwfEnabled" defaultValue={String(config.lwfEnabled)}><option value="false">Not enabled (confirm applicability first)</option><option value="true">Enabled for this company</option></select></Field>
+        <Field label="LWF employee share (₹)"><input name="lwfEmployeeAmount" type="number" min="0" step="0.01" defaultValue={config.lwfEmployeeAmount} required /></Field>
+        <Field label="LWF employer share (₹)"><input name="lwfEmployerAmount" type="number" min="0" step="0.01" defaultValue={config.lwfEmployerAmount} required /></Field>
+        <Field label="LWF deduction month"><select name="lwfDeductionMonth" defaultValue={String(config.lwfDeductionMonth)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+    </Panel>
+    <Panel title="Monthly pay components" description="Add recurring earnings, employee deductions, or employer contributions. Base salary is maintained in each employee’s profile.">
+      <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
+        <Field label="Employee"><select value={selectedEmployee} onChange={(event) => setSelectedEmployee(event.target.value)} required><option value="">Choose an employee</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
+        <Field label="Component name"><input name="name" maxLength="100" required /></Field>
+        <Field label="Type"><select name="componentType"><option value="EARNING">Earning</option><option value="EMPLOYEE_DEDUCTION">Employee deduction</option><option value="EMPLOYER_CONTRIBUTION">Employer contribution</option></select></Field>
+        <Field label="Monthly amount"><input name="monthlyAmount" type="number" min="0" step="0.01" required /></Field>
+        <Field label="Reference code (optional)"><input name="statutoryCode" maxLength="20" /></Field>
+      </div><button className="secondary" type="submit" disabled={!selectedEmployee}>Add component</button></form>
+    </Panel>
+    <Panel title="Create payroll run" description="Creates a draft for active employees and managers with monthly salaries. Review each row before approving it.">
+      <form className="panel-form inline-form" onSubmit={createRun}><Field label="Month"><select name="month" defaultValue={String(new Date().getMonth() + 1)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input name="year" type="number" min="2020" max="2100" defaultValue={new Date().getFullYear()} /></Field><button className="primary" type="submit">Prepare draft</button></form>
+    </Panel>
+    <Panel title="Payroll history"><Table headings={['Period','Employees','Gross','Net','Status','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
+    {selectedRun && <Panel title="Review payroll details" description="Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.">
+      {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
+        <ActionForm className="panel-form" button="Save payroll row" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}`, { method: 'PATCH', body: { variableEarnings: Number(body.variableEarnings), lopDays: Number(body.lopDays), taxWithheld: Number(body.taxWithheld), otherDeductions: Number(body.otherDeductions), notes: body.notes } })}>
+          <div className="form-grid"><Field label="Variable earnings"><input name="variableEarnings" type="number" min="0" step="0.01" defaultValue={item.variableEarnings} /></Field><Field label="Loss-of-pay days"><input name="lopDays" type="number" min="0" step="0.5" defaultValue={item.lopDays} /></Field><Field label="Tax withheld"><input name="taxWithheld" type="number" min="0" step="0.01" defaultValue={item.taxWithheld} /></Field><Field label="Other deductions"><input name="otherDeductions" type="number" min="0" step="0.01" defaultValue={item.otherDeductions} /></Field><Field label="Payroll note"><input name="notes" maxLength="500" defaultValue={item.notes || ''} /></Field></div>
+        </ActionForm></div>)}
+    </Panel>}
+  </>
+}
+
+function PayslipsPage({ slips }) {
+  const [selected, setSelected] = useState(null)
+  if (selected) return <Panel title={`${new Date(selected.periodYear, selected.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} payslip`} description={`${selected.legalName || selected.companyName} · Paid ${selected.paidAt ? auditTime.format(new Date(selected.paidAt)) : ''}`}>
+    <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p><h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p><h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
+    <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
+  </Panel>
+  return <Panel title="My payslips" description="Payslips are available after the Company Owner marks a payroll run as paid."><Table headings={['Pay period','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={slips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
 }
 
 function SecuritySessions({ list, refresh }) {

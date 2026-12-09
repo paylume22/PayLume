@@ -1,0 +1,129 @@
+package com.paylume.hr;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.security.Principal;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+class PayrollController {
+    record AttendanceRequest(@NotNull LocalDate workDate, LocalTime checkIn, LocalTime checkOut,
+                             String status, @Size(max = 500) String note) {}
+    record SettingsRequest(@Size(max = 160) String legalName, String stateCode, String currency,
+                           @NotNull @DecimalMin("0.01") BigDecimal lopDayDivisor, Boolean ptEnabled,
+                           @NotNull @DecimalMin("0.0") BigDecimal ptSalaryThreshold,
+                           @NotNull @DecimalMin("0.0") BigDecimal ptMonthlyAmount,
+                           @NotNull @DecimalMin("0.0") BigDecimal ptFebruaryAmount, Boolean lwfEnabled,
+                           @NotNull @DecimalMin("0.0") BigDecimal lwfEmployeeAmount,
+                           @NotNull @DecimalMin("0.0") BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth) {
+        PayrollService.SettingsInput toInput() {
+            return new PayrollService.SettingsInput(legalName, stateCode, currency, lopDayDivisor, ptEnabled,
+                    ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEnabled, lwfEmployeeAmount,
+                    lwfEmployerAmount, lwfDeductionMonth);
+        }
+    }
+    record ComponentRequest(@Size(max = 100) String name, String componentType,
+                            @NotNull @DecimalMin("0.0") BigDecimal monthlyAmount,
+                            @Size(max = 20) String statutoryCode) {}
+    record AdjustmentRequest(@NotNull @DecimalMin("0.0") BigDecimal variableEarnings,
+                             @NotNull @DecimalMin("0.0") BigDecimal lopDays,
+                             @NotNull @DecimalMin("0.0") BigDecimal taxWithheld,
+                             @NotNull @DecimalMin("0.0") BigDecimal otherDeductions,
+                             @Size(max = 500) String notes) {}
+
+    private final PayrollService payroll;
+    private final HrService hr;
+
+    PayrollController(PayrollService payroll, HrService hr) {
+        this.payroll = payroll;
+        this.hr = hr;
+    }
+
+    private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
+
+    @GetMapping("/attendance")
+    List<PayrollService.AttendanceRecord> attendance(Principal principal,
+            @RequestParam(defaultValue = "2026") int year, @RequestParam(defaultValue = "1") int month) {
+        return payroll.attendance(me(principal), year, month);
+    }
+
+    @PutMapping("/attendance/my")
+    PayrollService.AttendanceRecord saveMyAttendance(Principal principal, @Valid @RequestBody AttendanceRequest input) {
+        HrService.Person actor = me(principal);
+        return payroll.saveAttendance(actor, actor.id(), new PayrollService.AttendanceInput(input.workDate(), input.checkIn(), input.checkOut(), input.status(), input.note()));
+    }
+
+    @PutMapping("/people/{employeeId}/attendance")
+    PayrollService.AttendanceRecord saveAttendance(Principal principal, @PathVariable String employeeId,
+                                                    @Valid @RequestBody AttendanceRequest input) {
+        return payroll.saveAttendance(me(principal), employeeId, new PayrollService.AttendanceInput(input.workDate(), input.checkIn(), input.checkOut(), input.status(), input.note()));
+    }
+
+    @GetMapping("/people/{employeeId}/pay-components")
+    List<PayrollService.PayComponent> components(Principal principal, @PathVariable String employeeId) {
+        return payroll.components(me(principal), employeeId);
+    }
+
+    @PostMapping("/people/{employeeId}/pay-components")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollService.PayComponent addComponent(Principal principal, @PathVariable String employeeId,
+            @Valid @RequestBody ComponentRequest input) {
+        return payroll.addComponent(me(principal), employeeId,
+                new PayrollService.PayComponentInput(input.name(), input.componentType(), input.monthlyAmount(), input.statutoryCode()));
+    }
+
+    @DeleteMapping("/pay-components/{componentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeComponent(Principal principal, @PathVariable String componentId) { payroll.removeComponent(me(principal), componentId); }
+
+    @GetMapping("/payroll/settings")
+    PayrollService.Settings settings(Principal principal) { return payroll.settings(me(principal)); }
+
+    @PutMapping("/payroll/settings")
+    PayrollService.Settings updateSettings(Principal principal, @Valid @RequestBody SettingsRequest input) {
+        return payroll.updateSettings(me(principal), input.toInput());
+    }
+
+    @GetMapping("/payroll/runs")
+    List<PayrollService.PayrollRun> runs(Principal principal) { return payroll.runs(me(principal)); }
+
+    @PostMapping("/payroll/runs")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollService.PayrollRun createRun(Principal principal, @RequestBody RunRequest input) {
+        return payroll.createRun(me(principal), input.year(), input.month());
+    }
+
+    record RunRequest(int year, int month) {}
+
+    @GetMapping("/payroll/runs/{runId}/items")
+    List<PayrollService.PayrollItem> items(Principal principal, @PathVariable String runId) {
+        return payroll.runItems(me(principal), runId);
+    }
+
+    @PatchMapping("/payroll/runs/{runId}/items/{employeeId}")
+    PayrollService.PayrollItem adjust(Principal principal, @PathVariable String runId, @PathVariable String employeeId,
+            @Valid @RequestBody AdjustmentRequest input) {
+        return payroll.adjustItem(me(principal), runId, employeeId,
+                new PayrollService.PayrollAdjustment(input.variableEarnings(), input.lopDays(), input.taxWithheld(), input.otherDeductions(), input.notes()));
+    }
+
+    @PostMapping("/payroll/runs/{runId}/approve")
+    PayrollService.PayrollRun approve(Principal principal, @PathVariable String runId) { return payroll.approve(me(principal), runId); }
+
+    @PostMapping("/payroll/runs/{runId}/paid")
+    PayrollService.PayrollRun markPaid(Principal principal, @PathVariable String runId) { return payroll.markPaid(me(principal), runId); }
+
+    @GetMapping("/payroll/my-payslips")
+    List<PayrollService.Payslip> payslips(Principal principal) { return payroll.myPayslips(me(principal)); }
+
+    @GetMapping("/payroll/payslips/{itemId}")
+    PayrollService.Payslip payslip(Principal principal, @PathVariable String itemId) { return payroll.payslip(me(principal), itemId); }
+}

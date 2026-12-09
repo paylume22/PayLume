@@ -1010,6 +1010,140 @@ paths:
       summary: View your leave of absence history
       responses:
         '200': { description: Leave of absence records }
+  /api/attendance:
+    get:
+      tags: [Attendance]
+      summary: List monthly attendance in your access scope
+      parameters:
+        - { in: query, name: year, schema: { type: integer } }
+        - { in: query, name: month, schema: { type: integer, minimum: 1, maximum: 12 } }
+      responses:
+        '200': { description: Own attendance, direct reports, or company attendance for the Company Owner }
+  /api/attendance/my:
+    put:
+      tags: [Attendance]
+      summary: Record or update your own attendance
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceInput' } } }
+      responses:
+        '200': { description: Saved attendance record }
+  /api/people/{employeeId}/attendance:
+    put:
+      tags: [Attendance]
+      summary: Record attendance for a direct report (Manager) or company member (Company Owner)
+      parameters:
+        - { in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AttendanceInput' } } }
+      responses:
+        '200': { description: Saved attendance record }
+  /api/payroll/settings:
+    get:
+      tags: [Payroll]
+      summary: Read payroll settings (Company Owner)
+      responses:
+        '200': { description: Company payroll and Karnataka PT/LWF settings }
+    put:
+      tags: [Payroll]
+      summary: Update payroll settings (Company Owner)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PayrollSettings' } } }
+      responses:
+        '200': { description: Updated payroll settings }
+  /api/people/{employeeId}/pay-components:
+    get:
+      tags: [Payroll]
+      summary: List recurring pay components in your access scope
+      parameters:
+        - { in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Employee pay components }
+    post:
+      tags: [Payroll]
+      summary: Add a monthly pay component (Company Owner)
+      parameters:
+        - { in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name, componentType, monthlyAmount], properties: { name: { type: string }, componentType: { type: string, enum: [EARNING, EMPLOYEE_DEDUCTION, EMPLOYER_CONTRIBUTION] }, monthlyAmount: { type: number, minimum: 0 }, statutoryCode: { type: string } } } } }
+      responses:
+        '201': { description: Pay component created }
+  /api/pay-components/{componentId}:
+    delete:
+      tags: [Payroll]
+      summary: Disable a recurring pay component (Company Owner)
+      parameters:
+        - { in: path, name: componentId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Component disabled }
+  /api/payroll/runs:
+    get:
+      tags: [Payroll]
+      summary: List payroll runs (Company Owner)
+      responses:
+        '200': { description: Payroll history }
+    post:
+      tags: [Payroll]
+      summary: Create a monthly draft from active monthly-paid employees (Company Owner)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [year, month], properties: { year: { type: integer }, month: { type: integer, minimum: 1, maximum: 12 } } } } }
+      responses:
+        '201': { description: Draft payroll run created }
+        '409': { description: A payroll run already exists for this period }
+  /api/payroll/runs/{runId}/items:
+    get:
+      tags: [Payroll]
+      summary: Review draft pay rows (Company Owner)
+      parameters:
+        - { in: path, name: runId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payroll item snapshots }
+  /api/payroll/runs/{runId}/items/{employeeId}:
+    patch:
+      tags: [Payroll]
+      summary: Adjust a draft payroll row (Company Owner)
+      parameters:
+        - { in: path, name: runId, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [variableEarnings, lopDays, taxWithheld, otherDeductions], properties: { variableEarnings: { type: number }, lopDays: { type: number }, taxWithheld: { type: number }, otherDeductions: { type: number }, notes: { type: string } } } } }
+      responses:
+        '200': { description: Updated payroll row }
+  /api/payroll/runs/{runId}/approve:
+    post:
+      tags: [Payroll]
+      summary: Approve a draft payroll run (Company Owner)
+      parameters:
+        - { in: path, name: runId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Approved payroll run }
+  /api/payroll/runs/{runId}/paid:
+    post:
+      tags: [Payroll]
+      summary: Mark an approved run paid and publish payslips (Company Owner)
+      parameters:
+        - { in: path, name: runId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Paid payroll run }
+  /api/payroll/my-payslips:
+    get:
+      tags: [Employee self-service]
+      summary: List your paid payslips
+      responses:
+        '200': { description: Payslips belonging to the signed-in employee }
+  /api/payroll/payslips/{itemId}:
+    get:
+      tags: [Employee self-service]
+      summary: Read a paid payslip in your access scope
+      parameters:
+        - { in: path, name: itemId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payslip details }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: JSESSIONID }
@@ -1033,6 +1167,31 @@ components:
       description: Duplicate record, overlapping request, or state conflict
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   schemas:
+    AttendanceInput:
+      type: object
+      required: [workDate]
+      properties:
+        workDate: { type: string, format: date }
+        checkIn: { type: string, format: time, nullable: true }
+        checkOut: { type: string, format: time, nullable: true }
+        status: { type: string, enum: [PRESENT, ABSENT, HALF_DAY] }
+        note: { type: string, maxLength: 500 }
+    PayrollSettings:
+      type: object
+      required: [lopDayDivisor, ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEmployeeAmount, lwfEmployerAmount]
+      properties:
+        legalName: { type: string, maxLength: 160, nullable: true }
+        stateCode: { type: string, minLength: 2, maxLength: 2, example: KA }
+        currency: { type: string, minLength: 3, maxLength: 3, example: INR }
+        lopDayDivisor: { type: number, minimum: 0.01, maximum: 31 }
+        ptEnabled: { type: boolean }
+        ptSalaryThreshold: { type: number, minimum: 0, example: 25000 }
+        ptMonthlyAmount: { type: number, minimum: 0, example: 200 }
+        ptFebruaryAmount: { type: number, minimum: 0, example: 300 }
+        lwfEnabled: { type: boolean, description: Confirm establishment coverage before enabling }
+        lwfEmployeeAmount: { type: number, minimum: 0, example: 50 }
+        lwfEmployerAmount: { type: number, minimum: 0, example: 100 }
+        lwfDeductionMonth: { type: integer, minimum: 1, maximum: 12, example: 12 }
     AuditEvent:
       type: object
       required: [id, actorName, action, targetId, targetLabel, createdAt]

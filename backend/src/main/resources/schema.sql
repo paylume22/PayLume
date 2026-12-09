@@ -175,6 +175,102 @@ CREATE TABLE IF NOT EXISTS company_audit_events (
 
 CREATE INDEX IF NOT EXISTS audit_by_company ON company_audit_events(company_id, created_at, id);
 
+CREATE TABLE IF NOT EXISTS attendance_records (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    work_date DATE NOT NULL,
+    check_in TIME,
+    check_out TIME,
+    status VARCHAR(20) NOT NULL DEFAULT 'PRESENT' CHECK (status IN ('PRESENT', 'ABSENT', 'HALF_DAY')),
+    note VARCHAR(500),
+    updated_by VARCHAR(36) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE (company_id, employee_id, work_date),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, updated_by) REFERENCES accounts(company_id, id),
+    CHECK (check_in IS NULL OR check_out IS NULL OR check_out >= check_in)
+);
+CREATE INDEX IF NOT EXISTS attendance_by_company_date ON attendance_records(company_id, work_date, employee_id);
+
+CREATE TABLE IF NOT EXISTS employee_pay_components (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    component_type VARCHAR(30) NOT NULL CHECK (component_type IN ('EARNING', 'EMPLOYEE_DEDUCTION', 'EMPLOYER_CONTRIBUTION')),
+    monthly_amount DECIMAL(14,2) NOT NULL CHECK (monthly_amount >= 0),
+    statutory_code VARCHAR(20),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS pay_components_by_employee ON employee_pay_components(company_id, employee_id, active);
+
+CREATE TABLE IF NOT EXISTS payroll_settings (
+    company_id VARCHAR(36) PRIMARY KEY REFERENCES companies(id),
+    legal_name VARCHAR(160),
+    state_code VARCHAR(2) NOT NULL DEFAULT 'KA',
+    currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+    lop_day_divisor DECIMAL(7,2) NOT NULL DEFAULT 30 CHECK (lop_day_divisor > 0),
+    pt_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    pt_salary_threshold DECIMAL(12,2) NOT NULL DEFAULT 25000,
+    pt_monthly_amount DECIMAL(10,2) NOT NULL DEFAULT 200,
+    pt_february_amount DECIMAL(10,2) NOT NULL DEFAULT 300,
+    lwf_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    lwf_employee_amount DECIMAL(10,2) NOT NULL DEFAULT 50,
+    lwf_employer_amount DECIMAL(10,2) NOT NULL DEFAULT 100,
+    lwf_deduction_month INTEGER NOT NULL DEFAULT 12 CHECK (lwf_deduction_month BETWEEN 1 AND 12),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payroll_runs (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    period_year INTEGER NOT NULL,
+    period_month INTEGER NOT NULL CHECK (period_month BETWEEN 1 AND 12),
+    currency VARCHAR(3) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'PAID')),
+    created_by VARCHAR(36) NOT NULL,
+    approved_by VARCHAR(36),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    approved_at TIMESTAMP WITH TIME ZONE,
+    paid_at TIMESTAMP WITH TIME ZONE,
+    UNIQUE (company_id, period_year, period_month),
+    UNIQUE (company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, approved_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_runs_by_company ON payroll_runs(company_id, period_year, period_month);
+
+CREATE TABLE IF NOT EXISTS payroll_run_items (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    run_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    employee_name VARCHAR(120) NOT NULL,
+    work_email VARCHAR(254) NOT NULL,
+    base_salary DECIMAL(14,2) NOT NULL DEFAULT 0,
+    recurring_earnings DECIMAL(14,2) NOT NULL DEFAULT 0,
+    variable_earnings DECIMAL(14,2) NOT NULL DEFAULT 0,
+    lop_days DECIMAL(6,2) NOT NULL DEFAULT 0,
+    lop_deduction DECIMAL(14,2) NOT NULL DEFAULT 0,
+    professional_tax DECIMAL(10,2) NOT NULL DEFAULT 0,
+    lwf_employee DECIMAL(10,2) NOT NULL DEFAULT 0,
+    recurring_deductions DECIMAL(14,2) NOT NULL DEFAULT 0,
+    tax_withheld DECIMAL(14,2) NOT NULL DEFAULT 0,
+    other_deductions DECIMAL(14,2) NOT NULL DEFAULT 0,
+    employer_contributions DECIMAL(14,2) NOT NULL DEFAULT 0,
+    gross_pay DECIMAL(14,2) NOT NULL DEFAULT 0,
+    net_pay DECIMAL(14,2) NOT NULL DEFAULT 0,
+    notes VARCHAR(500),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE (run_id, employee_id),
+    FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_items_by_employee ON payroll_run_items(company_id, employee_id, run_id);
+
 CREATE TABLE IF NOT EXISTS org_departments (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL REFERENCES companies(id),

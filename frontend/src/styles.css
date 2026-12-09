@@ -223,6 +223,16 @@ td { font-size: .92rem; }
 .startup .brand-sub { color: var(--green); }
 .skip-link { position: absolute; top: .5rem; left: .5rem; z-index: 2; background: white; padding: .5rem; transform: translateY(-200%); }
 .skip-link:focus { transform: translateY(0); }
+.payroll-row { padding: 1rem 0; border-top: 1px solid var(--line); }
+.payroll-row h3 { margin: 0 0 .35rem; }
+.payroll-row h3 span { color: var(--muted); font-size: .8rem; font-weight: 400; }
+.payroll-row p { color: var(--muted); font-size: .86rem; }
+.payslip { max-width: 46rem; margin: 0 auto 1.3rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.payslip-header { display: flex; align-items: center; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.payslip-header img { max-width: 6rem; max-height: 4rem; object-fit: contain; }
+.payslip-header h2, .payslip-header p { margin: 0; }
+.payslip > p { display: flex; justify-content: space-between; gap: 1rem; }
+@media print { body * { visibility: hidden !important; } #payslip, #payslip * { visibility: visible !important; } #payslip { position: absolute; left: 0; top: 0; width: 100%; max-width: none; border: 0; } }
 @media (max-width: 740px) {
   .auth { grid-template-columns: 1fr; }
   .auth-brand { padding: 1.5rem 1.4rem 1.2rem; }

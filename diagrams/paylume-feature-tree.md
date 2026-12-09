@@ -125,8 +125,12 @@ PayLume
 └── Payroll foundation
     ├── Compensation and pay frequency fields
     ├── Payslip and tax-form document categories
-    ├── Payroll setup handoff: legal name, country, currency, tax IDs, pay schedule (future)
-    └── Payroll runs, calculations, and tax filing remain future scope
+    ├── Manual attendance records for employees, managers, and owner
+    ├── Owner payroll settings: legal name, state, currency, loss-of-pay divisor
+    ├── Karnataka professional tax calculation with editable threshold and monthly/February rates
+    ├── Optional Karnataka LWF employee/employer amounts (Owner confirms coverage)
+    ├── Monthly payroll drafts, recurring pay components, adjustments, approval, and paid status
+    └── Employee and Manager own paid payslips with company-logo print/PDF
 ```
 
 ## Repository areas
@@ -146,4 +150,4 @@ PayLume
 - Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
 - MFA with TOTP and recovery codes is implemented for Company Owners, Managers, and the Platform Owner. Session review and revocation are implemented for the Company Owner.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.
-- Pay amounts and pay frequency can be recorded, and payslip or tax-form files can be stored. Pay runs, deductions, tax computation, statutory reporting, benefits, and bank disbursement are not implemented yet.
+- Monthly payroll drafts calculate gross and net pay, loss-of-pay from attendance, configured Karnataka professional tax, and recorded recurring/variable components. Employees and Managers can view their own payslips after a run is marked paid. PF/ESI eligibility, income tax computation, statutory filing/remittance, benefits, and bank disbursement are not implemented.

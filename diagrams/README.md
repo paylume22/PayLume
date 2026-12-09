@@ -8,7 +8,7 @@ Use the focused diagrams below to understand one workflow at a time. The diagram
 | [Roles and access](roles-and-access.md) | The difference between Platform Owner and company roles, and each role's access |
 | [Employee lifecycle](employee-lifecycle.md) | Hiring, onboarding, employment changes, leave of absence, offboarding, and rehire |
 | [Leave approval](leave-approval.md) | How a leave request is reviewed and reflected in balances |
-| [Payroll scope](payroll-scope.md) | Payroll-related data available today and payroll processing still to be built |
+| [Payroll, attendance, and payslips](payroll-scope.md) | Monthly draft-to-paid payroll, attendance, payslip self-service, and statutory boundaries |
 | [Feature tree](paylume-feature-tree.md) | The full capability tree and repository map |
 
 ## Role naming
@@ -17,4 +17,4 @@ The registration flow displays the first company account as **Company Owner**. T
 
 ## Implementation status
 
-These are product diagrams, not a release timeline. The linked feature tree records what is implemented and what remains future scope. Payroll calculations and tax filing are not represented as available features.
+These are product diagrams, not a release timeline. The linked feature tree records what is implemented and what remains future scope. Payroll calculations now support a limited monthly workflow; statutory filing and remittance remain outside the product.
