@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,12 +28,14 @@ class HrService {
     enum Role { OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE }
     enum Decision { APPROVED, REJECTED }
     enum EmploymentStatus { ONBOARDING, ACTIVE, ON_LEAVE, OFFBOARDED }
-    enum AuditAction { COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
+    enum AuditAction { COMPANY_REGISTERED, COMPANY_PROFILE_UPDATED, COMPANY_LOGO_UPLOADED, COMPANY_LOGO_REMOVED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, ONBOARDING_TEMPLATE_UPDATED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record BulkPerson(String name, String email, Role role, String managerEmail, LocalDate startDate,
                       String jobTitle, String department) {}
     record ImportedAccount(String id, String email) {}
+    record RegistrationCheck(boolean duplicateName, boolean matchingDomain) {}
+    record OwnerAccount(String companyId, String email) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
                   String managerId, String managerName, EmploymentStatus employmentStatus, LocalDate startDate,
                   String jobTitle, String department, LocalDate endDate, String offboardingReason,
@@ -88,6 +91,13 @@ class HrService {
     ApplicationRunner initializeOwner(@Value("${app.owner.email}") String email,
                                       @Value("${app.owner.password}") String password) {
         return (ApplicationArguments args) -> {
+            List<OwnerAccount> owners = jdbc.sql("SELECT c.id AS company_id, a.email FROM companies c JOIN accounts a ON a.company_id = c.id AND a.role = 'COMPANY_ADMIN' WHERE c.owner_email_domain IS NULL")
+                    .query(OwnerAccount.class).list();
+            for (OwnerAccount owner : owners) {
+                String ownerEmail = normalizedEmail(owner.email());
+                jdbc.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :company AND owner_email_domain IS NULL")
+                        .param("domain", ownerEmail.substring(ownerEmail.lastIndexOf('@') + 1)).param("company", owner.companyId()).update();
+            }
             if (email.isBlank() && password.isEmpty()) {
                 return;
             }
@@ -110,9 +120,16 @@ class HrService {
     }
 
     @Transactional
-    public void register(String company, String name, String email, String password, String passwordConfirmation) {
+    public String register(String company, String name, String email, String password, String passwordConfirmation) {
         if (!password.equals(passwordConfirmation)) {
             throw badRequest("The password and confirmation do not match.");
+        }
+        String normalizedEmail = normalizedEmail(email);
+        String domain = normalizedEmail.substring(normalizedEmail.lastIndexOf('@') + 1);
+        RegistrationCheck matches = checkRegistration(company, normalizedEmail);
+        if (matches.duplicateName()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A workspace with this company name may already exist. Ask its Company Owner to invite you, or sign in.");
         }
         String companyId = id();
         jdbc.sql("""
@@ -120,9 +137,24 @@ class HrService {
                     privacy_accepted_at, terms_version, privacy_version)
                 VALUES (:id, :name, CURRENT_DATE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft-1', 'draft-1')
                 """).param("id", companyId).param("name", company.strip()).update();
+        jdbc.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :id")
+                .param("domain", domain).param("id", companyId).update();
         String adminId = id();
-        createAccount(adminId, companyId, null, name, email, password, Role.COMPANY_ADMIN);
+        createAccount(adminId, companyId, null, name, normalizedEmail, password, Role.COMPANY_ADMIN);
+        jdbc.sql("UPDATE accounts SET email_verified = FALSE WHERE id = :id").param("id", adminId).update();
         audit(companyId, adminId, AuditAction.COMPANY_REGISTERED, companyId, company.strip());
+        return adminId;
+    }
+
+    RegistrationCheck checkRegistration(String company, String email) {
+        String name = company == null ? "" : company.strip();
+        String domain = email == null || !email.contains("@") ? "" : normalizedEmail(email).substring(normalizedEmail(email).lastIndexOf('@') + 1);
+        boolean duplicateName = !name.isBlank() && jdbc.sql("SELECT COUNT(*) FROM companies WHERE LOWER(TRIM(name)) = LOWER(:name)")
+                .param("name", name).query(Long.class).single() > 0;
+        boolean matchingDomain = !domain.isBlank() && !java.util.Set.of("gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "proton.me", "protonmail.com").contains(domain)
+                && jdbc.sql("SELECT COUNT(*) FROM companies WHERE owner_email_domain = :domain")
+                    .param("domain", domain).query(Long.class).single() > 0;
+        return new RegistrationCheck(duplicateName, matchingDomain);
     }
 
     Person person(String email) {
@@ -159,7 +191,7 @@ class HrService {
     }
 
     @Transactional
-    public void addPerson(Person admin, String name, String email, String password, Role role, String managerId,
+    public ImportedAccount addPerson(Person admin, String name, String email, Role role, String managerId,
                           LocalDate startDate, String jobTitle, String department,
                           String departmentId, String teamId, String locationId) {
         if (admin.role() != Role.COMPANY_ADMIN && !(admin.role() == Role.MANAGER && role == Role.EMPLOYEE)) {
@@ -178,7 +210,8 @@ class HrService {
             default -> throw badRequest("Choose Employee or Manager.");
         };
         String accountId = id();
-        createAccount(accountId, admin.companyId(), reviewer, name, email, password, role);
+        createAccount(accountId, admin.companyId(), reviewer, name, email, randomPassword(), role);
+        jdbc.sql("UPDATE accounts SET email_verified = FALSE WHERE id = :id").param("id", accountId).update();
         if (role == Role.EMPLOYEE) {
             jdbc.sql("""
                     UPDATE accounts SET employment_status = 'ONBOARDING', start_date = :startDate,
@@ -202,6 +235,7 @@ class HrService {
         }
         applyOnboardingTemplates(admin.companyId(), role, departmentId, accountId, reviewer,
                 startDate == null ? LocalDate.now() : startDate);
+        return new ImportedAccount(accountId, email);
     }
 
     @Transactional
@@ -236,7 +270,7 @@ class HrService {
         for (BulkPerson row : input) {
             if (row.role() != Role.MANAGER) continue;
             String email = normalizedEmail(row.email());
-            addPerson(admin, row.name(), email, randomPassword(), Role.MANAGER, null, null, null, null, null, null, null);
+            addPerson(admin, row.name(), email, Role.MANAGER, null, null, null, null, null, null, null);
             managerIds.put(email, jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
                     .param("company", admin.companyId()).param("email", email).query(String.class).single());
         }
@@ -252,7 +286,7 @@ class HrService {
                             .param("company", admin.companyId()).param("email", managerEmail).query(String.class).optional().orElse(null);
                 }
                 if (managerId == null) throw badRequest("Could not resolve a reporting Manager for " + email + ".");
-                addPerson(admin, row.name(), email, randomPassword(), Role.EMPLOYEE, managerId, row.startDate(),
+                addPerson(admin, row.name(), email, Role.EMPLOYEE, managerId, row.startDate(),
                         row.jobTitle(), row.department(), null, null, null);
             }
             String accountId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")

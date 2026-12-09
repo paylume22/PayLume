@@ -5,6 +5,8 @@ import static org.springframework.http.HttpStatus.NO_CONTENT;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.security.Principal;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,6 +34,7 @@ class CompanySetupController {
                                @Size(max = 20) String companySize,
                                @Size(max = 500) String businessAddress,
                                @Size(max = 254) String website) {}
+    record SetupProgress(@Min(0) @Max(4) int step) {}
 
     private final HrService hr;
     private final CompanySetupService setup;
@@ -78,4 +82,10 @@ class CompanySetupController {
     @PostMapping("/company-setup/complete")
     @org.springframework.web.bind.annotation.ResponseStatus(NO_CONTENT)
     void complete(Principal principal) { setup.complete(hr.person(principal.getName())); }
+
+    @PatchMapping("/company-setup/progress")
+    @org.springframework.web.bind.annotation.ResponseStatus(NO_CONTENT)
+    void saveProgress(Principal principal, @Valid @RequestBody SetupProgress input) {
+        setup.saveProgress(hr.person(principal.getName()), input.step());
+    }
 }

@@ -37,11 +37,11 @@ class SecurityConfig {
 
     @Bean
     UserDetailsService users(JdbcClient jdbc) {
-        return email -> jdbc.sql("SELECT email, password_hash, role, employment_status FROM accounts WHERE email = :email")
+        return email -> jdbc.sql("SELECT email, password_hash, role, employment_status, email_verified FROM accounts WHERE email = :email")
                 .param("email", email.strip().toLowerCase(Locale.ROOT))
                 .query((row, index) -> User.withUsername(row.getString("email"))
                         .password(row.getString("password_hash"))
-                        .disabled("OFFBOARDED".equals(row.getString("employment_status")))
+                        .disabled("OFFBOARDED".equals(row.getString("employment_status")) || !row.getBoolean("email_verified"))
                         .roles(row.getString("role")).build())
                 .optional().orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
@@ -53,6 +53,7 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/terms.html", "/privacy.html", "/swagger.html", "/assets/**",
                                 "/api/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/registration/check", "/api/email/verification/confirm", "/api/email/verification/resend").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/company-profile/logo")
                                 .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
@@ -69,6 +70,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/people/*/rehire").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/organization/**", "/api/leave-policies").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/security/sessions/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/mfa", "/api/mfa/**").hasAnyRole("COMPANY_ADMIN", "MANAGER", "OWNER")
+                        .requestMatchers("/api/invitations", "/api/invitations/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/onboarding/my-tasks").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/templates/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/people/*/profile", "/api/people/*/tasks", "/api/people/*/tasks/*",
@@ -102,6 +105,8 @@ class SecurityConfig {
                 .sessionManagement(session -> session.maximumSessions(-1)
                         .sessionRegistry(sessionRegistry())
                         .expiredSessionStrategy(event -> event.getResponse().sendError(401)))
+                .addFilterBefore(new MfaEnforcementFilter(new com.fasterxml.jackson.databind.ObjectMapper()),
+                        org.springframework.security.web.access.intercept.AuthorizationFilter.class)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, error) -> response.setStatus(401))

@@ -39,6 +39,11 @@ button.primary, button.secondary { padding: .72rem 1rem; border-radius: 8px; fon
 .auth-card h2 { font-size: 2rem; letter-spacing: -.045em; margin-bottom: .6rem; }
 .auth-card .field { margin: .9rem 0; }
 .auth-card .primary { width: 100%; }
+.mfa-shell { min-height: 100svh; display: grid; justify-items: center; align-content: center; gap: 1.5rem; padding: 1.5rem; }
+.mfa-shell > .panel { width: min(100%, 34rem); margin: 0; }
+.mfa-secret { background: #edf3e8; border: 1px dashed #91a786; border-radius: 8px; padding: 1rem; overflow-wrap: anywhere; font-size: 1.1rem; letter-spacing: .08em; }
+.mfa-recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 1rem 0; }
+.mfa-recovery-codes code { background: #f3f6f4; border: 1px solid var(--line); border-radius: 6px; padding: .55rem; text-align: center; }
 .auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .65rem 1.25rem; margin-top: 1.2rem; }
 .auth-links .text-button { text-align: left; }
 .consent-list { display: grid; gap: .75rem; margin: 1.15rem 0 .2rem; }

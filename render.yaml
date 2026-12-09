@@ -19,3 +19,5 @@ services:
         sync: false
       - key: PAYLUME_OWNER_PASSWORD
         sync: false
+      - key: PAYLUME_MFA_ENCRYPTION_KEY
+        sync: false

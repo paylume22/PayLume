@@ -4,14 +4,15 @@ This page separates **who gets access** from **what each role can do**. Each dia
 
 ## 1. Company registration and user setup
 
-Registering a company creates the workspace, records acceptance of the draft Terms of Service and Privacy Policy, and makes the registering person its **Company Owner**. Guided setup collects the company profile and logo, organization structure, and any first managers or employees. The Platform Owner is a separate platform-level account.
+Registering a company checks for a duplicate workspace, records acceptance of the draft Terms of Service and Privacy Policy, creates the Company Owner, and emails a verification link. The Owner must verify their email before sign-in. Guided setup saves progress across the company profile and logo, organization structure, and first team members. The Platform Owner is a separate platform-level account.
 
 ```mermaid
 flowchart TD
     P["PayLume platform"] --> PO["Platform Owner<br/>Platform-level account"]
     P --> R["Company Registration<br/>Company name, Owner details,<br/>password confirmation, policy consent"]
     R --> CA["Company Owner<br/>First account in the company"]
-    CA --> S["Guided setup<br/>Country, time zone, company profile,<br/>logo, departments, teams, locations"]
+    CA --> EV["Verify email<br/>One-time link before sign-in"]
+    EV --> S["Guided setup<br/>Saved progress and review"]
     S --> TM["Team management<br/>One shared Add team member workflow"]
     S --> SP["Setup progress<br/>Profile, organization, team,<br/>leave settings, final review"]
     SP --> SK["Skip optional steps<br/>and finish later"]
@@ -26,7 +27,7 @@ flowchart TD
     classDef manager fill:#fef3c7,stroke:#d97706,color:#78350f
     classDef employee fill:#f3e8ff,stroke:#9333ea,color:#581c87
     class PO platform
-    class R,CA,S,TM,RA,T,SP,SK company
+    class R,CA,EV,S,TM,RA,T,SP,SK company
     class M,MA manager
     class E employee
 ```
@@ -99,6 +100,9 @@ PayLume
 │   ├── Multi-company accounts and role-based access
 │   ├── Session authentication, CSRF protection, password change
 │   ├── Email-based forgot-password and one-time reset links
+│   ├── Owner email verification and matching-workspace checks
+│   ├── TOTP MFA with one-time recovery codes for Owners and Managers
+│   ├── Email invitations with delivery status and resend
 │   ├── Company Owner session review and account-wide session revocation
 │   └── Company audit events and tenant isolation
 ├── HR management
@@ -107,6 +111,7 @@ PayLume
 │   ├── Role-based authorization for Company Owner, Manager, and Employee features
 │   ├── Onboarding templates by role/department, assigned tasks, due dates, and reminders
 │   ├── CSV team import with preview, validation, confirmation, and password setup links
+│   ├── Setup progress saved across sessions and post-setup completion checklist
 │   ├── Onboarding documents and employee activation
 │   ├── Lifecycle history: leave of absence, return, offboarding, rehire
 │   ├── Organization: departments, teams, locations, job titles, reporting preview

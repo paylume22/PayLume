@@ -35,8 +35,12 @@ class HrController {
                         @NotBlank @Size(min = 12, max = 72) String password,
                         @NotBlank @Size(min = 12, max = 72) String passwordConfirmation,
                         @AssertTrue boolean termsAccepted, @AssertTrue boolean privacyAccepted) {}
+    record RegistrationCheckInput(@NotBlank @Size(max = 120) String company, @NotBlank @Email @Size(max = 254) String email) {}
+    record VerifyEmail(@NotBlank @Size(max = 128) String token) {}
+    record ResendVerification(@NotBlank @Email @Size(max = 254) String email) {}
+    record RegistrationResult(boolean verificationEmailSent) {}
     record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
-                     @NotBlank @Size(min = 12, max = 72) String password, @NotNull HrService.Role role,
+                     @NotNull HrService.Role role,
                      @Size(max = 36) String managerId, LocalDate startDate,
                      @Size(max = 120) String jobTitle, @Size(max = 120) String department,
                      @Size(max = 36) String departmentId, @Size(max = 36) String teamId,
@@ -70,11 +74,13 @@ class HrController {
 
     private final HrService hr;
     private final PasswordResetService passwordResets;
+    private final EmailVerificationService emailVerifications;
     private final SessionRegistry sessions;
 
-    HrController(HrService hr, PasswordResetService passwordResets, SessionRegistry sessions) {
+    HrController(HrService hr, PasswordResetService passwordResets, EmailVerificationService emailVerifications, SessionRegistry sessions) {
         this.hr = hr;
         this.passwordResets = passwordResets;
+        this.emailVerifications = emailVerifications;
         this.sessions = sessions;
     }
 
@@ -91,8 +97,23 @@ class HrController {
 
     @PostMapping("/register")
     @ResponseStatus(CREATED)
-    void register(@Valid @RequestBody Registration input) {
-        hr.register(input.company(), input.name(), input.email(), input.password(), input.passwordConfirmation());
+    RegistrationResult register(@Valid @RequestBody Registration input) {
+        String accountId = hr.register(input.company(), input.name(), input.email(), input.password(), input.passwordConfirmation());
+        return new RegistrationResult(emailVerifications.send(accountId));
+    }
+
+    @PostMapping("/registration/check")
+    HrService.RegistrationCheck checkRegistration(@Valid @RequestBody RegistrationCheckInput input) {
+        return hr.checkRegistration(input.company(), input.email());
+    }
+
+    @PostMapping("/email/verification/confirm")
+    @ResponseStatus(NO_CONTENT)
+    void verifyEmail(@Valid @RequestBody VerifyEmail input) { emailVerifications.verify(input.token()); }
+
+    @PostMapping("/email/verification/resend")
+    Map<String, String> resendVerification(@Valid @RequestBody ResendVerification input) {
+        return Map.of("message", emailVerifications.resend(input.email()));
     }
 
     @GetMapping("/me")
@@ -131,9 +152,12 @@ class HrController {
 
     @PostMapping("/people")
     @ResponseStatus(CREATED)
-    void addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
-        hr.addPerson(me(principal), input.name(), input.email(), input.password(), input.role(), input.managerId(),
+    HrService.ImportedAccount addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
+        HrService.Person actor = me(principal);
+        HrService.ImportedAccount account = hr.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
                 input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId());
+        passwordResets.sendAccountSetupLink(account.id(), actor.id());
+        return account;
     }
 
     @PostMapping("/people/import")
@@ -145,7 +169,7 @@ class HrController {
         List<HrService.ImportedAccount> accounts = hr.importPeople(actor, rows);
         List<String> failures = new ArrayList<>();
         for (HrService.ImportedAccount account : accounts) {
-            if (!passwordResets.sendAccountSetupLink(account.id())) failures.add(account.email());
+            if (!passwordResets.sendAccountSetupLink(account.id(), actor.id())) failures.add(account.email());
         }
         return new ImportResult(accounts.size(), List.copyOf(failures));
     }

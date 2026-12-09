@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 class CompanySetupService {
     record Profile(String companyName, String country, String timezone, String industry, String companySize,
-                   String businessAddress, String website, boolean hasLogo, boolean setupComplete) {}
+                   String businessAddress, String website, boolean hasLogo, boolean setupComplete, int setupStep) {}
     record ProfileUpdate(String companyName, String country, String timezone, String industry, String companySize,
                          String businessAddress, String website) {}
     record Logo(String contentType, String data) {}
@@ -29,7 +29,7 @@ class CompanySetupService {
         return jdbc.sql("""
                 SELECT name AS company_name, country, timezone, industry, company_size,
                        business_address, website, (logo_data IS NOT NULL) AS has_logo,
-                       setup_completed AS setup_complete
+                       setup_completed AS setup_complete, setup_step
                 FROM companies WHERE id = :company
                 """).param("company", actor.companyId()).query(Profile.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company not found."));
@@ -118,8 +118,16 @@ class CompanySetupService {
         if (company.country() == null || company.timezone() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Save the company country and time zone before finishing setup.");
         }
-        jdbc.sql("UPDATE companies SET setup_completed = TRUE WHERE id = :company")
+        jdbc.sql("UPDATE companies SET setup_completed = TRUE, setup_step = 5 WHERE id = :company")
                 .param("company", actor.companyId()).update();
+    }
+
+    @Transactional
+    void saveProgress(HrService.Person actor, int step) {
+        requireOwner(actor);
+        if (step < 0 || step > 4) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid setup step.");
+        jdbc.sql("UPDATE companies SET setup_step = :step WHERE id = :company AND setup_completed = FALSE")
+                .param("step", step).param("company", actor.companyId()).update();
     }
 
     private void requireOwner(HrService.Person actor) {

@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS companies (
     terms_accepted_at TIMESTAMP WITH TIME ZONE,
     privacy_accepted_at TIMESTAMP WITH TIME ZONE,
     terms_version VARCHAR(40),
-    privacy_version VARCHAR(40)
+    privacy_version VARCHAR(40),
+    owner_email_domain VARCHAR(254),
+    setup_step INTEGER NOT NULL DEFAULT 0
 );
 
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS setup_completed BOOLEAN NOT NULL DEFAULT TRUE;
@@ -30,6 +32,9 @@ ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP WITH 
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_version VARCHAR(40);
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_version VARCHAR(40);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS owner_email_domain VARCHAR(254);
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS setup_step INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS company_by_owner_domain ON companies(owner_email_domain);
 
 CREATE TABLE IF NOT EXISTS accounts (
     id VARCHAR(36) PRIMARY KEY,
@@ -63,6 +68,47 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS department VARCHAR(120);
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS end_date DATE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS offboarding_reason VARCHAR(500);
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS leave_until DATE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_secret_encrypted TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_pending_secret_encrypted TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_failed_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_locked_until TIMESTAMP WITH TIME ZONE;
+
+CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+    id VARCHAR(36) PRIMARY KEY,
+    account_id VARCHAR(36) NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    code_hash VARCHAR(64) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    used_at TIMESTAMP WITH TIME ZONE,
+    UNIQUE (account_id, code_hash)
+);
+
+CREATE TABLE IF NOT EXISTS email_verification_tokens (
+    id VARCHAR(36) PRIMARY KEY,
+    account_id VARCHAR(36) NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    used_at TIMESTAMP WITH TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS email_verification_by_account ON email_verification_tokens(account_id, created_at);
+
+CREATE TABLE IF NOT EXISTS account_invitations (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    account_id VARCHAR(36) NOT NULL,
+    invited_by VARCHAR(36) NOT NULL,
+    invited_email VARCHAR(254) NOT NULL,
+    role VARCHAR(20) NOT NULL,
+    status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING', 'DELIVERY_FAILED', 'ACCEPTED')),
+    sent_at TIMESTAMP WITH TIME ZONE,
+    accepted_at TIMESTAMP WITH TIME ZONE,
+    FOREIGN KEY (company_id, account_id) REFERENCES accounts(company_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (company_id, invited_by) REFERENCES accounts(company_id, id),
+    UNIQUE (company_id, account_id)
+);
+CREATE INDEX IF NOT EXISTS invitations_by_company ON account_invitations(company_id, status, invited_email);
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id VARCHAR(36) PRIMARY KEY,

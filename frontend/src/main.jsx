@@ -38,8 +38,12 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const auditActions = {
   COMPANY_REGISTERED: 'Company registered',
+  COMPANY_PROFILE_UPDATED: 'Company profile updated',
+  COMPANY_LOGO_UPLOADED: 'Company logo uploaded',
+  COMPANY_LOGO_REMOVED: 'Company logo removed',
   ACCOUNT_CREATED: 'Account created',
   ACCOUNT_ROLE_CHANGED: 'Account role changed',
+  ONBOARDING_TEMPLATE_UPDATED: 'Onboarding template updated',
   EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
   EMPLOYEE_UPDATED: 'Employee updated',
   EMPLOYEE_ACTIVATED: 'Employee activated',
@@ -126,15 +130,27 @@ function ActionForm({ children, onSave, button, className = '', onSuccess, succe
   </form>
 }
 
-function Auth({ onLogin }) {
-  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).has('reset') ? 'reset' : 'login')
+function Auth({ onLogin, onMfaRequired }) {
+  const [mode, setMode] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.has('verify') ? 'verify' : params.has('reset') ? 'reset' : 'login'
+  })
   const [notice, setNotice] = useState('')
   const register = mode === 'register'
   const resetToken = new URLSearchParams(window.location.search).get('reset') || ''
-  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Sign in'
+  const verifyToken = new URLSearchParams(window.location.search).get('verify') || ''
+  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'verify' ? 'Verify your email' : mode === 'resend' ? 'Resend verification link' : 'Sign in'
   const description = register ? 'Create your company workspace and become its Company Owner.'
     : mode === 'forgot' ? 'Enter your work email and we’ll send a reset link if an active company account matches it.'
-      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : 'Use your work email to access your workspace.'
+      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : mode === 'verify' ? 'Confirming your email address…' : mode === 'resend' ? 'Enter the email you used to register your company.' : 'Use your work email to access your workspace.'
+
+  useEffect(() => {
+    if (mode !== 'verify' || !verifyToken) return
+    api('/email/verification/confirm', { method: 'POST', body: { token: verifyToken } })
+      .then(() => { setMode('login'); setNotice('Email verified. Sign in to continue setting up PayLume.') })
+      .catch((failure) => { setMode('login'); setNotice(failure.message) })
+      .finally(() => window.history.replaceState({}, '', window.location.pathname))
+  }, [mode, verifyToken])
 
   function backToLogin() {
     setMode('login')
@@ -156,8 +172,8 @@ function Auth({ onLogin }) {
         <h2>{title}</h2>
         <p className="muted">{description}</p>
         {notice && <p className="feedback success" role="status">{notice}</p>}
-        <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : 'Sign in'}
-          successMessage={mode === 'forgot' ? 'If an active company account matches that email, a password reset link will be sent.' : 'Saved.'}
+        {mode !== 'verify' && <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : mode === 'resend' ? 'Send verification link' : 'Sign in'}
+          successMessage={mode === 'forgot' ? 'If an active company account matches that email, a password reset link will be sent.' : mode === 'resend' ? 'If the account needs verification, a new link will be sent when delivery is available.' : 'Saved.'}
           onSuccess={mode === 'reset' ? () => { backToLogin(); setNotice('Your password was reset. Sign in with the new password.') } : undefined}
           onSave={async (values) => {
             if (mode === 'forgot') {
@@ -168,20 +184,38 @@ function Auth({ onLogin }) {
               await api('/password/reset', { method: 'POST', body: { token: resetToken, replacement: values.replacement } })
               return
             }
-            if (register) await api('/register', { method: 'POST', body: {
-              ...values,
-              termsAccepted: values.termsAccepted === 'on',
-              privacyAccepted: values.privacyAccepted === 'on',
-            } })
+            if (mode === 'resend') {
+              await api('/email/verification/resend', { method: 'POST', body: { email: values.email.trim() } })
+              return
+            }
+            if (register) {
+              const matches = await api('/registration/check', { method: 'POST', body: { company: values.company, email: values.email.trim() } })
+              if (matches.duplicateName) throw new Error('A workspace with this company name already exists. Ask its Company Owner to invite you, or sign in.')
+              const registration = await api('/register', { method: 'POST', body: {
+                ...values,
+                termsAccepted: values.termsAccepted === 'on',
+                privacyAccepted: values.privacyAccepted === 'on',
+              } })
+              setMode('login')
+              const verificationMessage = registration.verificationEmailSent
+                ? 'We sent a verification link to your email. Verify it before signing in.'
+                : 'Your workspace was created, but we could not send the verification email. Check mail settings, then use Resend verification.'
+              setNotice(matches.matchingDomain
+                ? `${verificationMessage} A workspace may already use this email domain; if you meant to join it, ask its Company Owner to invite you.`
+                : verificationMessage)
+              return
+            }
             const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
             await api('/login', { method: 'POST', body })
+            const mfa = await api('/mfa/status')
+            if (mfa.mfaRequired && !mfa.verified) { onMfaRequired(); return }
             onLogin(await api('/me'))
           }}>
           {register && <><Field label="Company name" name="company" maxLength={120} autoComplete="organization" />
             <Field label="Your name" name="name" maxLength={120} autoComplete="name" /></>}
-          {mode !== 'reset' && <Field label="Work email" name="email" type="email" maxLength={254} autoComplete="username" />}
+          {(mode !== 'reset') && <Field label="Work email" name="email" type="email" maxLength={254} autoComplete="username" />}
           {mode === 'reset' && <input type="hidden" name="token" value={resetToken} />}
-          {mode !== 'forgot' && <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />}
+          {mode !== 'forgot' && mode !== 'resend' && <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />}
           {(register || mode === 'reset') && <small className="muted">Use at least 12 characters.</small>}
           {register && <>
             <PasswordField label="Confirm password" name="passwordConfirmation" />
@@ -190,9 +224,10 @@ function Auth({ onLogin }) {
               <label><input type="checkbox" name="privacyAccepted" required /><span>I have read the <a href="/privacy.html" target="_blank" rel="noreferrer">draft Privacy Policy</a>.</span></label>
             </div>
           </>}
-        </ActionForm>
+        </ActionForm>}
         <div className="auth-links">
           {mode === 'login' && <button className="text-button" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>}
+          {mode === 'login' && <button className="text-button" onClick={() => { setMode('resend'); setNotice('') }}>Resend verification</button>}
           <button className="text-button" onClick={() => {
             if (mode !== 'login' && mode !== 'register') backToLogin()
             else { setMode(register ? 'login' : 'register'); setNotice('') }
@@ -294,6 +329,13 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
       ['Offboarded', people.filter((person) => person.employmentStatus === 'OFFBOARDED').length, 'offboarded'],
     ]
     const maxPeople = Math.max(1, ...workforce.map(([, count]) => count))
+    const setupTasks = [
+      { id: 'profile', label: 'Complete company profile', detail: 'Country and time zone', done: Boolean(data.companyProfile?.country && data.companyProfile?.timezone), route: 'organization' },
+      { id: 'organization', label: 'Set up your organization', detail: 'Departments, teams, or locations', done: Boolean((data.organization?.departments || []).length + (data.organization?.teams || []).length + (data.organization?.locations || []).length), route: 'organization' },
+      { id: 'team', label: 'Invite your first team members', detail: 'Managers and Employees', done: people.some((person) => ['MANAGER', 'EMPLOYEE'].includes(person.role)), route: 'people' },
+      { id: 'leave', label: 'Configure leave policies', detail: 'Allowances and accrual', done: (data.policies || []).length > 0, route: 'leave-policies' },
+    ]
+    const openInvitations = (data.invitations || []).filter((invite) => invite.status !== 'ACCEPTED').length
     return <div className="dashboard">
       <section className="dashboard-hero company-hero">
         <div><span className="eyebrow">{user.companyName || 'COMPANY WORKSPACE'}</span>
@@ -311,6 +353,13 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
         <DashboardStat icon="✓" label="Approvals" value={pendingReviews.length} detail="Need your attention" onClick={() => navigate('reviews')} />
         <DashboardStat icon="▦" label="Upcoming holidays" value={upcomingHolidays.length} detail="On the calendar" onClick={() => navigate('holidays')} />
       </section>
+
+      <Panel title="Company setup checklist" description="Pick up where you left off. You can update these settings any time.">
+        <div className="dashboard-list">{setupTasks.map((task) => <button className="dashboard-list-item" key={task.id} onClick={() => navigate(task.route)}>
+          <span className={`request-mark ${task.done ? 'approved' : 'pending'}`}>{task.done ? '✓' : '·'}</span><span><strong>{task.label}</strong><small>{task.done ? 'Complete' : task.detail}</small></span><span className="list-arrow">›</span>
+        </button>)}
+        {openInvitations > 0 && <button className="dashboard-list-item" onClick={() => navigate('people')}><span className="request-mark pending">!</span><span><strong>{openInvitations} invitation{openInvitations === 1 ? '' : 's'} awaiting setup</strong><small>Check delivery or resend the account link</small></span><span className="list-arrow">›</span></button>}</div>
+      </Panel>
 
       <div className="dashboard-grid">
         <MyOnboardingTasks tasks={data.onboardingTasks} refresh={refresh} />
@@ -621,7 +670,29 @@ function PeopleCsvImport({ refresh }) {
   </Panel>
 }
 
-function People({ list, refresh, managerMode = false, organization }) {
+function InvitationPanel({ list, refresh }) {
+  const [working, setWorking] = useState(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  async function resend(item) {
+    setWorking(item.id); setError(''); setNotice('')
+    try {
+      const sent = await api(`/invitations/${item.id}/resend`, { method: 'POST', body: {} })
+      setNotice(sent ? `A new setup link was sent to ${item.email}.` : `PayLume could not email ${item.email}. Check your mail settings and try again.`)
+      refresh()
+    }
+    catch (failure) { setError(failure.message) }
+    finally { setWorking(null) }
+  }
+  return <Panel title="Team invitations" description="Track account setup links and resend invitations that did not reach their recipient.">
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    {notice && <p className="feedback success" role="status">{notice}</p>}
+    <Table headings={['Team member','Role','Invitation status','Last sent','Action']} empty="Invite a Manager or Employee to see delivery status here."
+      rows={list.map((item) => ({ id: item.id, cells: [item.name, roleNames[item.role] || item.role, item.status.replace('_', ' ').toLowerCase(), item.sentAt ? auditTime.format(new Date(item.sentAt)) : 'Not sent', item.status === 'ACCEPTED' ? 'Accepted' : <button className="text-button" disabled={working === item.id} onClick={() => resend(item)}>{working === item.id ? 'Sending…' : 'Resend link'}</button>] }))} />
+  </Panel>
+}
+
+function People({ list, refresh, managerMode = false, organization, invitations = [] }) {
   const [role, setRole] = useState('MANAGER')
   const [employeeId, setEmployeeId] = useState(null)
   const [offboardingId, setOffboardingId] = useState(null)
@@ -650,7 +721,7 @@ function People({ list, refresh, managerMode = false, organization }) {
   }
   if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} />
   return <>
-    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. Share the initial password privately; employees can change it from Account.">
+    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume emails a secure account setup link; no password is shared in person or by spreadsheet.">
       <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole } })}>
         <div className="form-grid">
@@ -673,7 +744,6 @@ function People({ list, refresh, managerMode = false, organization }) {
               <Field label="Location assignment"><select name="locationId" defaultValue=""><option value="">Choose later</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
             </>}
           </>}
-          <PasswordField label="Initial password" />
         </div>
         <p className="muted">{managerMode ? roleAccess.EMPLOYEE : roleAccess[selectedRole]}</p>
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
@@ -682,6 +752,7 @@ function People({ list, refresh, managerMode = false, organization }) {
     {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status']} empty="You have not added any employees yet."
       rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' ')] }))} /></Panel>}
     {managerMode ? null : <>
+    <InvitationPanel list={invitations} refresh={refresh} />
     <PeopleCsvImport refresh={refresh} />
     <Panel title="Role access" description="Choose a role when creating an account. PayLume applies that role’s permissions across the app and API.">
       <Table headings={['Feature','Company Owner','Manager','Employee']} empty=""
@@ -973,7 +1044,7 @@ function CompanyProfileForm({ profile, refresh }) {
 }
 
 function CompanySetup({ user, onComplete, onSignOut }) {
-  const [step, setStep] = useState(0)
+  const [step, setStepState] = useState(0)
   const [profile, setProfile] = useState(null)
   const [organization, setOrganization] = useState(null)
   const [people, setPeople] = useState([])
@@ -984,11 +1055,18 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const [saving, setSaving] = useState(false)
   const managers = people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
 
+  function setStep(nextStep) {
+    setStepState(nextStep)
+    api('/company-setup/progress', { method: 'PATCH', body: { step: nextStep } })
+      .catch((failure) => setError(`Your progress could not be saved: ${failure.message}`))
+  }
+
   async function loadSetup() {
     const [company, org, members, types, policies] = await Promise.all([
       api('/company-profile'), api('/organization'), api('/people'), api('/leave-types'), api('/leave-policies'),
     ])
     setProfile(company)
+    setStepState(company.setupStep || 0)
     setOrganization(org)
     setPeople(members)
     setLeaveTypes(types)
@@ -1037,7 +1115,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 
     {step === 2 && <>
       <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form. Assign a role to each person; if no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose the person’s role below. The role controls which company features they can access.">
+      <Panel title="Add a team member" description="Choose their role and organization details. PayLume emails a secure setup link; check delivery from People after setup.">
         <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
           onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null } })}>
           <div className="form-grid">
@@ -1057,7 +1135,6 @@ function CompanySetup({ user, onComplete, onSignOut }) {
               <Field label="Team assignment"><select name="teamId" defaultValue=""><option value="">Choose later</option>{organization.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
               <Field label="Location assignment"><select name="locationId" defaultValue=""><option value="">Choose later</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
             </>}
-            <PasswordField label="Initial password" />
           </div>
           <p className="setup-note">{roleAccess[role]}</p>
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
@@ -1154,7 +1231,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
   useEffect(() => {
     let active = true
     const overviewRequests = user.role === 'COMPANY_ADMIN'
-      ? [['people', '/people'], ['holidays', '/holidays'], ['reviews', '/reviews'], ['audit', '/audit'], ['onboardingTasks', '/onboarding/my-tasks']]
+      ? [['people', '/people'], ['holidays', '/holidays'], ['reviews', '/reviews'], ['audit', '/audit'], ['onboardingTasks', '/onboarding/my-tasks'],
+        ['companyProfile', '/company-profile'], ['organization', '/organization'], ['policies', '/leave-policies'], ['invitations', '/invitations']]
       : user.role === 'MANAGER'
         ? [['holidays', '/holidays'], ['leave', '/leave'], ['reviews', '/reviews'], ['balances', '/employee-balances'], ['onboardingTasks', '/onboarding/my-tasks']]
         : user.role === 'EMPLOYEE'
@@ -1165,7 +1243,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'leave' ? [['leave', pagePaths.leave], ['me', pagePaths.me], ['leave-types', pagePaths['leave-types']]]
       : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
       : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
-      : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization']]
+      : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization'], ['invitations', '/invitations']]
       : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']]]
       : page === 'security' ? [['sessions', pagePaths.security]]
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
@@ -1191,7 +1269,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       canRequest={user.role !== 'COMPANY_ADMIN' && user.employmentStatus === 'ACTIVE'}
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
-    case 'people': return <People list={data.people} organization={data.organization} refresh={refresh} managerMode={user.role === 'MANAGER'} />
+    case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
     case 'profile': return <EmployeeProfilePage profile={data.profile} refresh={refresh} />
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
     case 'balances': return <BalancesPage list={data.balances} />
@@ -1330,9 +1408,61 @@ function Workspace({ user, onSignOut }) {
   </div>
 }
 
+function MfaChallenge({ onComplete }) {
+  const [status, setStatus] = useState(null)
+  const [enrollment, setEnrollment] = useState(null)
+  const [recoveryCodes, setRecoveryCodes] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    api('/mfa/status').then(async (current) => {
+      if (active) setStatus(current)
+      if (current.mfaRequired && !current.enabled) {
+        const setup = await api('/mfa/enroll', { method: 'POST', body: {} })
+        if (active) setEnrollment(setup)
+      }
+    }).catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [])
+
+  if (error) return <main className="mfa-shell"><Brand /><Panel title="Multi-factor authentication"><p className="feedback error" role="alert">{error}</p><p>Contact your administrator if this continues.</p></Panel></main>
+  if (!status || (status.mfaRequired && !status.enabled && !enrollment)) return <main className="mfa-shell"><Brand /><p role="status">Preparing secure sign-in…</p></main>
+  const enrolling = !status.enabled
+  async function continueToWorkspace() { onComplete(await api('/me')) }
+  return <main className="mfa-shell">
+    <Brand />
+    <Panel title={enrolling ? 'Protect your account' : 'Verify it’s you'} description={enrolling
+      ? 'Company Owners and Managers must use an authenticator app for sign-in.'
+      : 'Enter the six-digit code from your authenticator app to continue.'}>
+      {enrolling && <>
+        <p>In your authenticator app, add a PayLume account and enter this setup key:</p>
+        <p className="mfa-secret"><code>{enrollment.secret}</code></p>
+        <p className="muted">Keep this key private. Your authenticator app will generate a new six-digit code every 30 seconds.</p>
+      </>}
+      {!recoveryCodes && <ActionForm button={enrolling ? 'Enable multi-factor authentication' : 'Verify and continue'}
+        onSave={async (body) => {
+          if (enrolling) {
+            const codes = await api('/mfa/confirm', { method: 'POST', body })
+            setRecoveryCodes(codes)
+            setStatus({ ...status, enabled: true })
+          } else {
+            await api('/mfa/verify', { method: 'POST', body })
+            await continueToWorkspace()
+          }
+        }}>
+        <Field label={enrolling ? 'Authenticator code' : 'Authenticator or recovery code'} name="code" inputMode="text" autoComplete="one-time-code" maxLength={12} />
+      </ActionForm>}
+      {recoveryCodes && <><p className="feedback success" role="status">MFA is enabled. Save these one-time recovery codes somewhere private; each code works once.</p>
+        <div className="mfa-recovery-codes">{recoveryCodes.map((code) => <code key={code}>{code}</code>)}</div>
+        <button className="primary" onClick={continueToWorkspace}>I saved my recovery codes</button></>}
+    </Panel>
+  </main>
+}
+
 function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
+  const [mfaPending, setMfaPending] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const onSignOut = useCallback(() => setUser(null), [])
   useEffect(() => {
@@ -1340,17 +1470,23 @@ function App() {
     api('/me').then((person) => { if (active) setUser(person) }).catch((failure) => {
       if (!active) return
       if (failure.status === 401) setUser(null)
+      else if (failure.status === 428) api('/mfa/status').then((status) => {
+        if (active && status.mfaRequired && !status.verified) setMfaPending(true)
+        else if (active) setUser(null)
+      }).catch(() => { if (active) setUser(null) })
       else setError('Could not connect to PayLume. Check that the server is running and try again.')
     })
     return () => { active = false }
   }, [attempt])
+
+  if (mfaPending) return <MfaChallenge onComplete={(person) => { setMfaPending(false); setUser(person) }} />
 
   if (user === undefined) return <main className="startup">
     <Brand />
     {error ? <><p role="alert">{error}</p><button className="secondary" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Try again</button></>
       : <p role="status">Loading your workspace…</p>}
   </main>
-  return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} />
+  return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} onMfaRequired={() => setMfaPending(true)} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

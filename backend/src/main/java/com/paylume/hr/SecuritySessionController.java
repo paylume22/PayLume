@@ -3,7 +3,6 @@ package com.paylume.hr;
 import static org.springframework.http.HttpStatus.NO_CONTENT;
 
 import java.security.Principal;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -45,7 +44,7 @@ class SecuritySessionController {
         return members.stream().map(member -> {
             List<org.springframework.security.core.session.SessionInformation> active = sessionsFor(member.email());
             OffsetDateTime last = active.stream().map(session -> OffsetDateTime.ofInstant(
-                    Instant.ofEpochMilli(session.getLastRequest()), ZoneOffset.UTC)).max(OffsetDateTime::compareTo).orElse(null);
+                    session.getLastRequest().toInstant(), ZoneOffset.UTC)).max(OffsetDateTime::compareTo).orElse(null);
             return new SessionSummary(member.id(), member.name(), member.email(), member.role(), active.size(), last);
         }).toList();
     }

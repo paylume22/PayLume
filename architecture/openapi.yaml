@@ -63,10 +63,55 @@ paths:
                     termsAccepted: { type: boolean, enum: [true] }
                     privacyAccepted: { type: boolean, enum: [true] }
       responses:
-        '201': { description: Company workspace and first Company Owner created; guided setup is next }
+        '201': { description: Company workspace created; owner must verify their email before sign-in }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/registration/check:
+    post:
+      tags: [Session]
+      summary: Check for a likely existing company workspace
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company, email]
+              properties:
+                company: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200': { description: Duplicate name and matching business-domain indicators; no company details are disclosed }
+  /api/email/verification/confirm:
+    post:
+      tags: [Session]
+      summary: Verify a Company Owner email using a one-time link token
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [token], properties: { token: { type: string, maxLength: 128 } } }
+      responses:
+        '204': { description: Email verified }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/email/verification/resend:
+    post:
+      tags: [Session]
+      summary: Resend a Company Owner email verification link
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email], properties: { email: { type: string, format: email } } }
+      responses:
+        '200': { description: Generic response that does not reveal account existence }
   /api/company-profile:
     get:
       tags: [Company setup]
@@ -89,6 +134,7 @@ paths:
                   website: { type: string, nullable: true }
                   hasLogo: { type: boolean }
                   setupComplete: { type: boolean }
+                  setupStep: { type: integer, minimum: 0, maximum: 5 }
     put:
       tags: [Company setup]
       summary: Save company profile details
@@ -151,6 +197,76 @@ paths:
       responses:
         '204': { description: Guided setup completed }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/company-setup/progress:
+    patch:
+      tags: [Company setup]
+      summary: Save the current guided setup step
+      description: Company Owner only; progress is persisted for later resumption.
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [step], properties: { step: { type: integer, minimum: 0, maximum: 4 } } }
+      responses:
+        '204': { description: Setup progress saved }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/invitations:
+    get:
+      tags: [Company setup]
+      summary: List Manager and Employee invitation status
+      description: Company Owner only.
+      responses:
+        '200': { description: Invitations with delivery and acceptance status }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/invitations/{invitationId}/resend:
+    post:
+      tags: [Company setup]
+      summary: Resend an unaccepted team account setup link
+      parameters: [{ name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200': { description: Whether email delivery succeeded }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/mfa/status:
+    get:
+      tags: [Session]
+      summary: Check whether this account needs MFA enrollment or verification
+      responses:
+        '200': { description: Required, enabled, and current-session verification state }
+  /api/mfa/enroll:
+    post:
+      tags: [Session]
+      summary: Create a pending TOTP enrollment secret
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      responses:
+        '200': { description: Authenticator setup secret and otpauth URL }
+        '503': { description: PAYLUME_MFA_ENCRYPTION_KEY is not configured }
+  /api/mfa/confirm:
+    post:
+      tags: [Session]
+      summary: Confirm TOTP enrollment and issue one-time recovery codes
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^[0-9]{6}$' } } }
+      responses:
+        '200': { description: One-time recovery codes; store them securely }
+  /api/mfa/verify:
+    post:
+      tags: [Session]
+      summary: Verify a TOTP or one-time recovery code for this session
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, minLength: 6, maxLength: 12 } } }
+      responses:
+        '204': { description: Session verified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/login:
     post:
       tags: [Session]
@@ -424,29 +540,28 @@ paths:
       tags: [People]
       operationId: addPerson
       summary: Create a manager or employee account
-      description: Company Owner can assign Manager or Employee roles. If no active Manager exists, the Company Owner may be temporarily assigned as an employee's approver. A Manager can create employees assigned to themself. New employees enter onboarding and need an approver, planned start date, job title, and department.
+      description: Company Owner can assign Manager or Employee roles. If no active Manager exists, the Company Owner may be temporarily assigned as an employee's approver. A Manager can create employees assigned to themself. New employees enter onboarding, receive an email setup link, and need an approver, planned start date, job title, and department.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/Credentials'
-                - type: object
-                  required: [name, role]
-                  properties:
-                    name: { type: string, maxLength: 120 }
-                    role: { type: string, enum: [MANAGER, EMPLOYEE] }
-                    managerId: { type: string, format: uuid, description: Employee approver; Manager accounts are assigned automatically; Company Owner may be selected when no Manager exists }
-                    startDate: { type: string, format: date, description: Required for employees }
-                    jobTitle: { type: string, maxLength: 120, description: Required for employees }
-                    department: { type: string, maxLength: 120, description: Required for employees }
-                    departmentId: { type: string, format: uuid, nullable: true }
-                    teamId: { type: string, format: uuid, nullable: true }
-                    locationId: { type: string, format: uuid, nullable: true }
+              type: object
+              required: [name, email, role]
+              properties:
+                name: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 254 }
+                role: { type: string, enum: [MANAGER, EMPLOYEE] }
+                managerId: { type: string, format: uuid, nullable: true, description: Employee approver; Manager accounts are assigned automatically; Company Owner may be selected when no Manager exists }
+                startDate: { type: string, format: date, nullable: true, description: Required for employees }
+                jobTitle: { type: string, maxLength: 120, nullable: true, description: Required for employees }
+                department: { type: string, maxLength: 120, nullable: true, description: Required for employees }
+                departmentId: { type: string, format: uuid, nullable: true }
+                teamId: { type: string, format: uuid, nullable: true }
+                locationId: { type: string, format: uuid, nullable: true }
       responses:
-        '201': { description: Account created }
+        '201': { description: Account created and password setup invitation attempted }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -926,7 +1041,7 @@ components:
         actorName: { type: string }
         action:
           type: string
-          enum: [COMPANY_REGISTERED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
+          enum: [COMPANY_REGISTERED, COMPANY_PROFILE_UPDATED, COMPANY_LOGO_UPLOADED, COMPANY_LOGO_REMOVED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, ONBOARDING_TEMPLATE_UPDATED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED]
         targetId: { type: string, format: uuid }
         targetLabel: { type: string }
         createdAt: { type: string, format: date-time }
