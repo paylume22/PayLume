@@ -19,7 +19,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
@@ -33,13 +35,15 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:h2:mem:paylume-integration;DB_CLOSE_DELAY=-1",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
         "spring.mail.host=localhost",
         "spring.mail.port=2525",
         "app.mail.from=no-reply@paylume.test",
@@ -49,9 +53,21 @@ import org.springframework.test.web.servlet.MvcResult;
         "app.owner.password="
 })
 @AutoConfigureMockMvc
+@Testcontainers
 class RegistrationAndSetupIntegrationTest {
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     private static final Pattern LINK_TOKEN = Pattern.compile("\\?(?:verify|reset)=([A-Za-z0-9_-]+)");
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void postgresProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.sql.init.mode", () -> "always");
+    }
 
     @Autowired MockMvc mvc;
     @MockitoBean JavaMailSender mail;
@@ -215,10 +231,124 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(get("/api/payroll/my-payslips").session(employeeSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
         mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(employeeSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.legalName").value("Northwind Studio Pvt Ltd"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.legalName").value("Northwind Studio Pvt Ltd"))
+                .andExpect(jsonPath("$.baseSalary").value(30000))
+                .andExpect(jsonPath("$.recurringEarnings").value(1000))
+                .andExpect(jsonPath("$.recurringDeductions").value(100))
+                .andExpect(jsonPath("$.employerContributions").value(100))
+                .andExpect(jsonPath("$.professionalTax").value(today.getMonthValue() == 2 ? 300 : 200))
+                .andExpect(jsonPath("$.lwfEmployee").value(50))
+                .andExpect(jsonPath("$.lopDays").value(0.5))
+                .andExpect(jsonPath("$.lopDeduction").value(525))
+                .andExpect(jsonPath("$.netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
+        JsonNode legacyPayslip = JSON.readTree(mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(employeeSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        Set<String> legacyFields = new HashSet<>();
+        legacyPayslip.fieldNames().forEachRemaining(legacyFields::add);
+        assertEquals(Set.of("id", "employeeId", "employeeName", "workEmail", "companyName", "legalName", "currency",
+                "periodYear", "periodMonth", "baseSalary", "recurringEarnings", "variableEarnings", "grossPay", "lopDays",
+                "lopDeduction", "professionalTax", "lwfEmployee", "recurringDeductions", "taxWithheld", "otherDeductions",
+                "netPay", "employerContributions", "paidAt"), legacyFields);
         String managerItemId = findAccount(payrollRows, "manager@paylume.test");
         mvc.perform(get("/api/payroll/payslips/" + managerItemId).session(employeeSession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/runs").session(employeeSession)).andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/leave-policies").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"leaveTypeId\":\"ANNUAL\",\"annualAllowance\":24,\"monthlyAccrual\":2,\"carryoverLimit\":0,\"effectiveOn\":\"" + today.withDayOfYear(1) + "\"}"))
+                .andExpect(status().isNoContent());
+        java.time.LocalDate leaveStart = today.minusDays(3);
+        java.time.LocalDate leaveEnd = today.minusDays(2);
+        mvc.perform(post("/api/leave").session(employeeSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"ANNUAL\",\"start\":\"" + leaveStart + "\",\"end\":\"" + leaveEnd + "\"}"))
+                .andExpect(status().isCreated());
+        JsonNode pending = JSON.readTree(mvc.perform(get("/api/reviews").session(managerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String leaveId = pending.get(0).get("id").asText();
+        mvc.perform(patch("/api/reviews/" + leaveId).session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"note\":\"Approved for baseline test\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/employee-balances").session(employeeSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].used").value(2));
+        mvc.perform(get("/api/attendance").session(ownerSession).param("year", String.valueOf(today.getYear()))
+                        .param("month", String.valueOf(today.getMonthValue())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void companyOwnersCannotReadOrChangeAnotherCompanysPayrollOrEmployeeData() throws Exception {
+        String ownerAEmail = "owner@isolation-a.test";
+        String ownerBEmail = "owner@isolation-b.test";
+        String ownerPassword = "CompanyOwnerPassword-123";
+        mvc.perform(post("/api/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new Registration("Isolation Workspace A", "Owner A", ownerAEmail,
+                                ownerPassword, ownerPassword, true, true))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new Registration("Isolation Workspace B", "Owner B", ownerBEmail,
+                                ownerPassword, ownerPassword, true, true))))
+                .andExpect(status().isCreated());
+        org.mockito.ArgumentCaptor<SimpleMailMessage> registrations = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mail, atLeast(2)).send(registrations.capture());
+        List<SimpleMailMessage> messages = registrations.getAllValues();
+        mvc.perform(post("/api/email/verification/confirm").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new TokenBody(tokenFrom(messages.get(0).getText())))))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/email/verification/confirm").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new TokenBody(tokenFrom(messages.get(messages.size() - 1).getText())))))
+                .andExpect(status().isNoContent());
+        MockHttpSession ownerASession = login(ownerAEmail, ownerPassword);
+        MockHttpSession ownerBSession = login(ownerBEmail, ownerPassword);
+        confirmMfa(ownerAEmail, ownerASession, beginMfa(ownerASession));
+        confirmMfa(ownerBEmail, ownerBSession, beginMfa(ownerBSession));
+
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        mvc.perform(post("/api/people").session(ownerBSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new NewPerson("Workspace B Employee", "employee@isolation-b.test", "EMPLOYEE", null,
+                                today.minusDays(30), "Analyst", "Operations", null, null, null))))
+                .andExpect(status().isCreated());
+        JsonNode workspaceBPeople = JSON.readTree(mvc.perform(get("/api/people").session(ownerBSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String workspaceBEmployeeId = findAccount(workspaceBPeople, "employee@isolation-b.test");
+        mvc.perform(patch("/api/people/" + workspaceBEmployeeId + "/lifecycle").session(ownerBSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\",\"effectiveDate\":\"" + today + "\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(patch("/api/people/" + workspaceBEmployeeId + "/profile").session(ownerBSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":18000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}"))
+                .andExpect(status().isNoContent());
+        MvcResult workspaceBRun = mvc.perform(post("/api/payroll/runs").session(ownerBSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue() + "}"))
+                .andExpect(status().isCreated()).andReturn();
+        String workspaceBRunId = JSON.readTree(workspaceBRun.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(post("/api/payroll/runs/" + workspaceBRunId + "/approve").session(ownerBSession).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/payroll/runs/" + workspaceBRunId + "/paid").session(ownerBSession).with(csrf()))
+                .andExpect(status().isOk());
+        JsonNode workspaceBItems = JSON.readTree(mvc.perform(get("/api/payroll/runs/" + workspaceBRunId + "/items").session(ownerBSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String workspaceBItemId = workspaceBItems.get(0).get("id").asText();
+
+        mvc.perform(get("/api/people").session(ownerASession))
+                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("employee@isolation-b.test"))));
+        mvc.perform(get("/api/people/" + workspaceBEmployeeId + "/profile").session(ownerASession)).andExpect(status().isNotFound());
+        mvc.perform(patch("/api/people/" + workspaceBEmployeeId + "/profile").session(ownerASession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":1,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/people/" + workspaceBEmployeeId + "/attendance").session(ownerASession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"workDate\":\"" + today + "\",\"status\":\"ABSENT\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/people/" + workspaceBEmployeeId + "/pay-components").session(ownerASession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Foreign component\",\"componentType\":\"EARNING\",\"monthlyAmount\":1}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/runs").session(ownerASession)).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("[]"));
+        mvc.perform(get("/api/payroll/runs/" + workspaceBRunId + "/items").session(ownerASession)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/payslips/" + workspaceBItemId).session(ownerASession)).andExpect(status().isNotFound());
     }
 
     private MockHttpSession login(String email, String password) throws Exception {

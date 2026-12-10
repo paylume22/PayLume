@@ -141,7 +141,7 @@ class EmployeeService {
                 WHERE employee_id = :id AND company_id = :company
                 """).param("phone", trimOrNull(input.phone())).param("email", trimOrNull(input.personalEmail()))
                 .param("address", trimOrNull(input.address())).param("emergencyName", trimOrNull(input.emergencyContactName()))
-                .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType())
+                .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType().name())
                 .param("department", departmentId).param("team", teamId).param("location", locationId)
                 .param("probation", input.probationEndDate()).param("salary", input.salaryAmount())
                 .param("currency", currency == null ? null : currency.toUpperCase()).param("frequency", trimOrNull(input.payFrequency()))
