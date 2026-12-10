@@ -5,14 +5,14 @@
 
 ## Local development
 
-Install Java 21, Maven 3.6.3 or later, and Node.js 22.12+ (22 LTS is the Docker default). The commands below run from the repository root in PowerShell.
+Install JDK 25, Maven 3.6.3 or later, and Node.js 22.12+ (22 LTS is the Docker default). Confirm `java -version` and `mvn -v` both report Java 25 before building; Maven can use a different JDK than the one selected by your IDE. The commands below run from the repository root in PowerShell.
 
-On Windows, if IntelliJ IDEA already includes a Java 21 runtime and bundled Maven, you can use those for the current PowerShell window. Adjust the path to your installation and check the version before continuing.
+On Windows, set `JAVA_HOME` to your installed JDK 25 folder and place its `bin` directory first on `PATH` if needed.
 
 ```powershell
-$idea = 'C:\Program Files\JetBrains\IntelliJ IDEA Community Edition 2024.2.3'
-$env:JAVA_HOME = Join-Path $idea 'jbr'
-$env:Path = "$env:JAVA_HOME\bin;$idea\plugins\maven\lib\maven3\bin;$env:Path"
+$env:JAVA_HOME = 'C:\Path\To\Your\JDK-25'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+java -version
 mvn -v
 ```
 
