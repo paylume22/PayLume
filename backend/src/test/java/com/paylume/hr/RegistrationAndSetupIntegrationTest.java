@@ -17,6 +17,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -39,6 +43,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.flywaydb.core.Flyway;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -59,18 +64,55 @@ class RegistrationAndSetupIntegrationTest {
     private static final Pattern LINK_TOKEN = Pattern.compile("\\?(?:verify|reset)=([A-Za-z0-9_-]+)");
 
     @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18-alpine");
 
     @DynamicPropertySource
     static void postgresProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.sql.init.mode", () -> "always");
     }
 
     @Autowired MockMvc mvc;
     @MockitoBean JavaMailSender mail;
+
+    @Test
+    void flywayCreatesFreshSchemaAndBaselinesAnExistingSchemaWithoutChangingData() throws Exception {
+        String schema = "flyway_baseline_test";
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA " + schema);
+        }
+
+        Flyway initial = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema).defaultSchema(schema).locations("classpath:db/migration")
+                .baselineOnMigrate(true).baselineVersion("1").load();
+        initial.migrate();
+
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO " + schema + ".companies (id, name, created_on) VALUES ('legacy-company', 'Legacy Company', CURRENT_DATE)");
+            statement.execute("DROP TABLE " + schema + ".flyway_schema_history");
+        }
+
+        Flyway legacy = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema).defaultSchema(schema).locations("classpath:db/migration")
+                .baselineOnMigrate(true).baselineVersion("1").load();
+        legacy.migrate();
+
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            try (ResultSet row = statement.executeQuery("SELECT name FROM " + schema + ".companies WHERE id = 'legacy-company'")) {
+                assertTrue(row.next());
+                assertEquals("Legacy Company", row.getString("name"));
+            }
+            try (ResultSet row = statement.executeQuery("SELECT type, version FROM " + schema + ".flyway_schema_history WHERE success = TRUE ORDER BY installed_rank DESC LIMIT 1")) {
+                assertTrue(row.next());
+                assertEquals("BASELINE", row.getString("type"));
+                assertEquals("1", row.getString("version"));
+            }
+        }
+    }
 
     @Test
     void registrationVerificationMfaSetupInvitationsAndManagerAuthorizationWorkTogether() throws Exception {

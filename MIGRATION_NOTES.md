@@ -1,12 +1,14 @@
 # Database access inventory
 
-Task 1a baseline for the incremental Spring Data JPA migration. This records the application code before Flyway or JPA changes. New code must use JPA; a table must not be read through `JdbcClient` and JPA in the same transaction. Existing access remains unchanged until that table is migrated in its own tested task.
+The database-access inventory was captured in task 1a for the incremental Spring Data JPA migration. Task 1b adds Flyway without changing table access. New code must use JPA; a table must not be read through `JdbcClient` and JPA in the same transaction. Existing access remains unchanged until that table is migrated in its own tested task.
 
 ## Runtime database setup
 
-- `backend/src/main/resources/schema.sql` is the only schema definition. `spring.sql.init.mode=always` executes it on application startup; there is no migration history or baseline yet.
+- `backend/src/main/resources/db/migration/V1__baseline.sql` is the Flyway baseline migration, copied from the pre-Flyway `schema.sql` definition. Fresh databases apply it. Existing non-empty databases without Flyway history are baselined at version 1 and do not replay it.
+- Spring Boot SQL script initialization is disabled. Flyway is the sole schema initializer and records history in `flyway_schema_history`.
+- Flyway uses PostgreSQL 18-compatible version 11.14.1. PostgreSQL 18 support is required because the Neon database backup identified its server as PostgreSQL 18.7.
 - `application.properties` defaults to file-backed H2 (`jdbc:h2:file:./data/paylume`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is a runtime dependency.
-- Before task 1a, the integration test overrode the datasource to in-memory H2. Task 1a changes test infrastructure only to PostgreSQL Testcontainers.
+- Before task 1a, the integration test overrode the datasource to in-memory H2. Task 1a moved test infrastructure to PostgreSQL Testcontainers; task 1b uses PostgreSQL 18 to match the current Neon database major version.
 - Spring JDBC is `spring-boot-starter-jdbc`; all application queries found in the inventory use `JdbcClient`. There is no `JdbcTemplate`, direct `java.sql.Connection`, JPA, repository, DAO, Flyway, or Liquibase usage.
 - Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. `JdbcClient` participates in the Spring-managed datasource transaction.
 - IDs are UUID strings. Multi-tenant tables generally carry `company_id`; account email and reset/verification token hashes are globally unique lookup keys.
@@ -43,6 +45,7 @@ The PostgreSQL integration suite is intended to preserve existing behavior befor
 6. Employee-only payslip visibility and Manager/Employee denial of Owner payroll endpoints.
 7. Leave request, review, and balance usage; attendance remains unchanged by approval in the current implementation (the future leave-to-attendance task will deliberately change this behavior).
 8. Company A vs Company B profile, attendance, pay component, run/item, and payslip read/write isolation.
+9. Fresh PostgreSQL schema creation through Flyway, plus a legacy-schema baseline check proving existing data remains and V1 is not re-executed.
 
 All application data access in task 1a tests uses public API requests; tests do not seed data with raw SQL. The database engine is PostgreSQL 16 in Testcontainers.
 
@@ -52,4 +55,4 @@ All application data access in task 1a tests uses public API requests; tests do 
 - Keep legacy payroll totals and payslip fields readable when separate named payroll lines are introduced. Paid historical runs are immutable snapshots.
 - Keep every tenant repository/query company-scoped. For each migrated API, characterize both the allowed same-company operation and a cross-company denied/not-found operation.
 - Do not combine JDBC and JPA writes/reads for a migrated table inside one transaction. Move the table’s full transactional access boundary together and retain PostgreSQL tests before committing.
-- Before task 1b, take and verify a PostgreSQL backup using `pg_dump` (custom format preferred), and record the restore command. Do not run Flyway against production until the backup has been checked.
+- Before deploying Flyway against production, verify the datasource targets the PayLume database, take a custom-format `pg_dump`, inspect it with `pg_restore --list`, and restore it to a disposable database to validate recovery. Do not treat an archive listing alone as a complete restore test.

@@ -19,21 +19,6 @@ CREATE TABLE IF NOT EXISTS companies (
     setup_step INTEGER NOT NULL DEFAULT 0
 );
 
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS setup_completed BOOLEAN NOT NULL DEFAULT TRUE;
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS country VARCHAR(100);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS timezone VARCHAR(80);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry VARCHAR(120);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS company_size VARCHAR(20);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS business_address VARCHAR(500);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS website VARCHAR(254);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_content_type VARCHAR(40);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo_data TEXT;
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP WITH TIME ZONE;
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMP WITH TIME ZONE;
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS terms_version VARCHAR(40);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS privacy_version VARCHAR(40);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS owner_email_domain VARCHAR(254);
-ALTER TABLE companies ADD COLUMN IF NOT EXISTS setup_step INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS company_by_owner_domain ON companies(owner_email_domain);
 
 CREATE TABLE IF NOT EXISTS accounts (
@@ -61,13 +46,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     )
 );
 
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS employment_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE';
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS start_date DATE;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS job_title VARCHAR(120);
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS department VARCHAR(120);
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS end_date DATE;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS offboarding_reason VARCHAR(500);
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS leave_until DATE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_secret_encrypted TEXT;
@@ -366,11 +344,6 @@ CREATE TABLE IF NOT EXISTS onboarding_tasks (
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
     FOREIGN KEY (company_id, assigned_to) REFERENCES accounts(company_id, id)
 );
-
-ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS task_type VARCHAR(20) NOT NULL DEFAULT 'TASK';
-ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS assigned_to VARCHAR(36);
-ALTER TABLE onboarding_tasks ADD COLUMN IF NOT EXISTS last_reminded_on DATE;
-UPDATE onboarding_tasks SET assigned_to = employee_id WHERE assigned_to IS NULL;
 
 CREATE TABLE IF NOT EXISTS onboarding_templates (
     id VARCHAR(36) PRIMARY KEY,
