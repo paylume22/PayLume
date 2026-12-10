@@ -38,12 +38,15 @@ import org.springframework.http.MediaType;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.flywaydb.core.Flyway;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -77,28 +80,28 @@ class RegistrationAndSetupIntegrationTest {
     @MockitoBean JavaMailSender mail;
 
     @Test
-    void flywayCreatesFreshSchemaAndBaselinesAnExistingSchemaWithoutChangingData() throws Exception {
-        String schema = "flyway_baseline_test";
+    void schemaSqlIsIdempotentAndPreservesExistingData() throws Exception {
+        String schema = "schema_init_test";
         try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
         }
 
-        Flyway initial = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
-                .schemas(schema).defaultSchema(schema).locations("classpath:db/migration")
-                .baselineOnMigrate(true).baselineVersion("1").load();
-        initial.migrate();
+        DriverManagerDataSource isolatedDataSource = new DriverManagerDataSource();
+        isolatedDataSource.setDriverClassName("org.postgresql.Driver");
+        String postgresUrl = POSTGRES.getJdbcUrl();
+        isolatedDataSource.setUrl(postgresUrl + (postgresUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema);
+        isolatedDataSource.setUsername(POSTGRES.getUsername());
+        isolatedDataSource.setPassword(POSTGRES.getPassword());
+        ResourceDatabasePopulator schemaScript = new ResourceDatabasePopulator(new ClassPathResource("schema.sql"));
+        DatabasePopulatorUtils.execute(schemaScript, isolatedDataSource);
 
         try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
              Statement statement = connection.createStatement()) {
             statement.execute("INSERT INTO " + schema + ".companies (id, name, created_on) VALUES ('legacy-company', 'Legacy Company', CURRENT_DATE)");
-            statement.execute("DROP TABLE " + schema + ".flyway_schema_history");
         }
 
-        Flyway legacy = Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
-                .schemas(schema).defaultSchema(schema).locations("classpath:db/migration")
-                .baselineOnMigrate(true).baselineVersion("1").load();
-        legacy.migrate();
+        DatabasePopulatorUtils.execute(schemaScript, isolatedDataSource);
 
         try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
              Statement statement = connection.createStatement()) {
@@ -106,10 +109,9 @@ class RegistrationAndSetupIntegrationTest {
                 assertTrue(row.next());
                 assertEquals("Legacy Company", row.getString("name"));
             }
-            try (ResultSet row = statement.executeQuery("SELECT type, version FROM " + schema + ".flyway_schema_history WHERE success = TRUE ORDER BY installed_rank DESC LIMIT 1")) {
+            try (ResultSet row = statement.executeQuery("SELECT COUNT(*) FROM " + schema + ".payroll_runs")) {
                 assertTrue(row.next());
-                assertEquals("BASELINE", row.getString("type"));
-                assertEquals("1", row.getString("version"));
+                assertEquals(0, row.getInt(1));
             }
         }
     }
