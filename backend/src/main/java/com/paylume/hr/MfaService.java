@@ -22,7 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class MfaService {
-    record Account(String role, boolean enabled, String secret, String pending, int failedAttempts, OffsetDateTime lockedUntil) {}
+    record Account(String id, String role, boolean enabled, String secret, String pending, int failedAttempts, OffsetDateTime lockedUntil) {}
     record Status(boolean mfaRequired, boolean enabled, boolean verified) {}
     record Enrollment(String secret, String otpauthUrl) {}
 
@@ -30,13 +30,16 @@ class MfaService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
     private final JdbcClient jdbc;
+    private final MfaRecoveryCodeRepository recoveryCodes;
     private final byte[] encryptionKey;
 
-    MfaService(JdbcClient jdbc, @Value("${app.mfa.encryption-key:}") String configuredKey) {
+    MfaService(JdbcClient jdbc, MfaRecoveryCodeRepository recoveryCodes,
+            @Value("${app.mfa.encryption-key:}") String configuredKey) {
         if (configuredKey != null && !configuredKey.isBlank() && configuredKey.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("PAYLUME_MFA_ENCRYPTION_KEY must be at least 32 bytes.");
         }
         this.jdbc = jdbc;
+        this.recoveryCodes = recoveryCodes;
         try { this.encryptionKey = configuredKey == null || configuredKey.isBlank() ? null
                 : MessageDigest.getInstance("SHA-256").digest(configuredKey.getBytes(StandardCharsets.UTF_8)); }
         catch (java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException(failure); }
@@ -73,17 +76,20 @@ class MfaService {
         jdbc.sql("UPDATE accounts SET mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_enabled = TRUE WHERE email = :email")
                 .param("email", email).update();
         resetFailures(email);
-        jdbc.sql("DELETE FROM mfa_recovery_codes WHERE account_id = (SELECT id FROM accounts WHERE email = :email)").param("email", email).update();
+        recoveryCodes.deleteByAccountId(account.id());
         java.util.List<String> recovery = new java.util.ArrayList<>();
+        java.util.List<MfaRecoveryCode> storedRecoveryCodes = new java.util.ArrayList<>();
+        OffsetDateTime createdAt = OffsetDateTime.now();
         for (int index = 0; index < 10; index++) {
             String value = recoveryCode(); recovery.add(value);
-            jdbc.sql("INSERT INTO mfa_recovery_codes (id, account_id, code_hash) SELECT :id, id, :hash FROM accounts WHERE email = :email")
-                    .param("id", java.util.UUID.randomUUID().toString()).param("email", email).param("hash", hash(value)).update();
+            storedRecoveryCodes.add(new MfaRecoveryCode(java.util.UUID.randomUUID().toString(), account.id(), hash(value), createdAt));
         }
+        recoveryCodes.saveAll(storedRecoveryCodes);
         session.setAttribute(SESSION_USER, email);
         return java.util.List.copyOf(recovery);
     }
 
+    @Transactional
     void verify(String email, String code, HttpSession session) {
         Account account = account(email);
         requireEligible(account);
@@ -91,8 +97,7 @@ class MfaService {
         boolean valid = account.enabled() && account.secret() != null && validCode(decrypt(account.secret()), code);
         if (!valid && code != null && code.toUpperCase(Locale.ROOT).matches("[A-Z0-9]{12}")) {
             String codeHash = hash(code.toUpperCase(Locale.ROOT));
-            int used = jdbc.sql("UPDATE mfa_recovery_codes SET used_at = CURRENT_TIMESTAMP WHERE account_id = (SELECT id FROM accounts WHERE email = :email) AND code_hash = :hash AND used_at IS NULL")
-                    .param("email", email).param("hash", codeHash).update();
+            int used = recoveryCodes.consumeUnusedCode(account.id(), codeHash, OffsetDateTime.now());
             valid = used == 1;
         }
         if (!valid) {
@@ -104,7 +109,7 @@ class MfaService {
     }
 
     private Account account(String email) {
-        return jdbc.sql("SELECT role, mfa_enabled AS enabled, mfa_secret_encrypted AS secret, mfa_pending_secret_encrypted AS pending, mfa_failed_attempts AS failed_attempts, mfa_locked_until AS locked_until FROM accounts WHERE email = :email")
+        return jdbc.sql("SELECT id, role, mfa_enabled AS enabled, mfa_secret_encrypted AS secret, mfa_pending_secret_encrypted AS pending, mfa_failed_attempts AS failed_attempts, mfa_locked_until AS locked_until FROM accounts WHERE email = :email")
                 .param("email", email).query(Account.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }

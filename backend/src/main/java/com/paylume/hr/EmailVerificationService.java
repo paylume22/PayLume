@@ -24,16 +24,16 @@ class EmailVerificationService {
     private static final Logger log = LoggerFactory.getLogger(EmailVerificationService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     record Account(String id, String email, String name, boolean verified) {}
-    record Token(String id, String accountId, OffsetDateTime expiresAt, OffsetDateTime usedAt) {}
-
     private final JdbcClient jdbc;
+    private final EmailVerificationTokenRepository tokens;
     private final JavaMailSender mail;
     private final String sender;
     private final String publicUrl;
 
-    EmailVerificationService(JdbcClient jdbc, JavaMailSender mail,
+    EmailVerificationService(JdbcClient jdbc, EmailVerificationTokenRepository tokens, JavaMailSender mail,
             @Value("${app.mail.from}") String sender, @Value("${app.public-url}") String publicUrl) {
         this.jdbc = jdbc;
+        this.tokens = tokens;
         this.mail = mail;
         this.sender = sender;
         this.publicUrl = publicUrl.replaceAll("/+$", "");
@@ -45,16 +45,12 @@ class EmailVerificationService {
                 .param("id", accountId).query(Account.class).optional().orElse(null);
         if (account == null || account.verified()) return false;
         OffsetDateTime now = OffsetDateTime.now();
-        long recent = jdbc.sql("SELECT COUNT(*) FROM email_verification_tokens WHERE account_id = :id AND created_at >= :cutoff")
-                .param("id", accountId).param("cutoff", now.minusHours(1)).query(Long.class).single();
+        long recent = tokens.countByAccountIdAndCreatedAtGreaterThanEqual(accountId, now.minusHours(1));
         if (recent >= 5) return false;
         String token = randomToken();
         String hash = hash(token);
-        jdbc.sql("UPDATE email_verification_tokens SET used_at = :now WHERE account_id = :account AND used_at IS NULL")
-                .param("now", now).param("account", accountId).update();
-        jdbc.sql("INSERT INTO email_verification_tokens (id, account_id, token_hash, created_at, expires_at) VALUES (:id,:account,:hash,:now,:expires)")
-                .param("id", UUID.randomUUID().toString()).param("account", accountId).param("hash", hash)
-                .param("now", now).param("expires", now.plusHours(24)).update();
+        tokens.invalidateActiveTokens(accountId, now);
+        tokens.save(new EmailVerificationToken(UUID.randomUUID().toString(), accountId, hash, now, now.plusHours(24)));
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(sender);
@@ -65,8 +61,7 @@ class EmailVerificationService {
             mail.send(message);
             return true;
         } catch (RuntimeException failure) {
-            jdbc.sql("UPDATE email_verification_tokens SET used_at = :now WHERE token_hash = :hash")
-                    .param("now", now).param("hash", hash).update();
+            tokens.markUsedByTokenHash(hash, now);
             log.warn("Could not deliver a verification email. Check SMTP configuration.");
             return false;
         }
@@ -74,14 +69,14 @@ class EmailVerificationService {
 
     @Transactional
     void verify(String token) {
-        Token stored = jdbc.sql("SELECT id, account_id, expires_at, used_at FROM email_verification_tokens WHERE token_hash = :hash FOR UPDATE")
-                .param("hash", hash(token)).query(Token.class).optional().orElseThrow(this::invalidToken);
+        EmailVerificationToken stored = tokens.findForUpdateByTokenHash(hash(token)).orElseThrow(this::invalidToken);
         OffsetDateTime now = OffsetDateTime.now();
-        if (stored.usedAt() != null || !stored.expiresAt().isAfter(now)) throw invalidToken();
+        if (stored.getUsedAt() != null || !stored.getExpiresAt().isAfter(now)) throw invalidToken();
         int changed = jdbc.sql("UPDATE accounts SET email_verified = TRUE WHERE id = :id AND company_id IS NOT NULL")
-                .param("id", stored.accountId()).update();
+                .param("id", stored.getAccountId()).update();
         if (changed != 1) throw invalidToken();
-        jdbc.sql("UPDATE email_verification_tokens SET used_at = :now WHERE id = :id").param("now", now).param("id", stored.id()).update();
+        stored.setUsedAt(now);
+        tokens.save(stored);
     }
 
     @Transactional

@@ -1,6 +1,6 @@
 # Database access inventory
 
-The database-access inventory was captured in task 1a for the incremental Spring Data JPA migration. The application currently uses `JdbcClient`; no schema migration framework is used. New code must use JPA; a table must not be read through `JdbcClient` and JPA in the same transaction. Existing access remains unchanged until that table is migrated in its own tested task.
+The database-access inventory was captured in task 1a for the incremental Spring Data JPA migration. The migration is underway: `mfa_recovery_codes` and `email_verification_tokens` now use JPA entities and Spring Data repositories; the other tables still use `JdbcClient`. No schema migration framework is used. Each table must move as a complete transactional access boundary; do not access one table through both `JdbcClient` and JPA in the same transaction.
 
 ## Runtime database setup
 
@@ -8,8 +8,8 @@ The database-access inventory was captured in task 1a for the incremental Spring
 - Spring Boot SQL script initialization runs on every startup. There is no migration history table or versioned schema migration tool; the schema script must remain safe to re-run and must not drop or rewrite existing data.
 - `application.properties` defaults to file-backed H2 (`jdbc:h2:file:./data/paylume`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is a runtime dependency.
 - The PostgreSQL integration test uses Testcontainers with PostgreSQL 18 to match the current Neon database major version.
-- Spring JDBC is `spring-boot-starter-jdbc`; all application queries found in the inventory use `JdbcClient`. There is no `JdbcTemplate`, direct `java.sql.Connection`, JPA, repository, or DAO usage.
-- Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. `JdbcClient` participates in the Spring-managed datasource transaction.
+- Spring Data JPA is enabled alongside Spring JDBC while the table-by-table conversion is in progress. The `mfa_recovery_codes` and `email_verification_tokens` entities/repositories use JPA; remaining application queries use `JdbcClient`. There is no `JdbcTemplate` or direct `java.sql.Connection` in production code.
+- Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. Both persistence paths use the Spring-managed datasource transaction.
 - IDs are UUID strings. Multi-tenant tables generally carry `company_id`; account email and reset/verification token hashes are globally unique lookup keys.
 
 ## Application access inventory
@@ -19,18 +19,18 @@ Company scoping below describes the predicates/joins used by the service for ten
 | File | Access purpose | Tables touched | Company-scope pattern |
 | --- | --- | --- | --- |
 | `CompanySetupService.java` | Company profile and logo read/write; setup changes and audit records | `companies`, `company_audit_events`, `accounts` | Company reads/writes use the authenticated `company_id`; audit events carry company and actor IDs. |
-| `EmailVerificationService.java` | Create and consume email verification tokens; set account verification state | `accounts`, `email_verification_tokens` | Token hash is globally unique; account changes use the token’s account ID and require a company account. |
+| `EmailVerificationService.java` | Create and consume email verification tokens; set account verification state | `accounts`, `email_verification_tokens` | Token rows use JPA and globally unique token hashes; account changes still use JDBC with token account ID and require a company account. |
 | `EmployeeService.java` | Employee profiles, org links, tasks/templates, documents, leave policies and balances, goals, reviews, development, history, absences | `accounts`, `employee_profiles`, `org_departments`, `org_teams`, `org_locations`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks`, `employee_documents`, `leave_policies`, `company_leave_types`, `leave_requests`, `employee_leave_adjustments`, `employee_goals`, `performance_reviews`, `employee_development`, `employee_history`, `employee_absences`, `company_audit_events` | Employee reads and writes use authenticated company plus employee ID; organization and template lookups use company plus ID. Profile helper guards self/Owner access. Some shared account lookups use globally unique account ID and should retain explicit tenant verification during migration. |
 | `HrService.java` | Registration, identity/role/member records, lifecycle, org assignments, leave requests/reviews, holidays, audit, onboarding | `accounts`, `companies`, `employee_profiles`, `employee_absences`, `employee_history`, `leave_requests`, `company_leave_types`, `holidays`, `company_audit_events`, `org_departments`, `org_teams`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks` | Tenant lists and mutations use `company_id`; person queries use authenticated company plus ID. Registration and account-email collision checks are global by unique email/name/domain by design. The Platform Owner’s company list is platform-scoped. |
 | `InvitationController.java` | List and resend team invitations | `account_invitations`, `accounts` | Invitation list/resend is scoped to the Owner’s `company_id`; account join also includes company. |
-| `MfaService.java` | MFA enrollment, verification, recovery-code state | `accounts`, `mfa_recovery_codes` | MFA records are keyed by globally unique authenticated account ID; company data is not returned. |
+| `MfaService.java` | MFA enrollment, verification, recovery-code state | `accounts`, `mfa_recovery_codes` | Account MFA settings still use `JdbcClient`; recovery codes use `MfaRecoveryCodeRepository`. Recovery-code access is keyed by the authenticated account ID; company data is not returned. |
 | `OnboardingReminderService.java` | Find due tasks and send reminder email | `onboarding_tasks`, `accounts`, `companies` | Scheduler selects company/task relationships and task/account joins include company IDs. |
 | `PasswordResetService.java` | Issue, resend, and consume password-reset/setup links; update invitations | `accounts`, `password_reset_tokens`, `account_invitations` | Token hash is globally unique; account update requires a company account and uses the token’s account ID. Invitation writes include company and account IDs. Rate limit is currently per account, not per IP. |
 | `PayrollService.java` | Attendance, recurring pay components, settings, monthly runs/items, totals, and payslips | `attendance_records`, `accounts`, `employee_pay_components`, `payroll_settings`, `payroll_runs`, `payroll_run_items`, `employee_profiles`, `companies` | Payroll run/item queries and writes include company ID; employee and component queries combine company and employee IDs. Payslip access filters by company and employee unless the actor is the Company Owner. |
 | `SecurityConfig.java` | Load login credentials and role state | `accounts` | Lookup uses the globally unique normalized email. Only credentials and account state are returned; tenant data is not loaded. |
 | `SecuritySessionController.java` | List company account sessions and revoke sessions | `accounts` plus Spring Security `SessionRegistry` | Account list and lookup use the authenticated Owner’s company ID; session registry operations then use that account principal. |
 
-There are no separate DAO classes. Controllers mostly delegate to these services; `SecurityConfig` and `InvitationController` contain direct `JdbcClient` access themselves.
+Most controllers delegate to these services; `SecurityConfig` and `InvitationController` still contain direct `JdbcClient` access. `MfaRecoveryCodeRepository` and `EmailVerificationTokenRepository` are the first Spring Data repositories in the conversion.
 
 ## Characterization and isolation tests in task 1a
 
