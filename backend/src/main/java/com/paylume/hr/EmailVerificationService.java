@@ -11,7 +11,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
@@ -24,15 +24,15 @@ class EmailVerificationService {
     private static final Logger log = LoggerFactory.getLogger(EmailVerificationService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     record Account(String id, String email, String name, boolean verified) {}
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
     private final EmailVerificationTokenRepository tokens;
     private final JavaMailSender mail;
     private final String sender;
     private final String publicUrl;
 
-    EmailVerificationService(JdbcClient jdbc, EmailVerificationTokenRepository tokens, JavaMailSender mail,
+    EmailVerificationService(JpaQueryExecutor jpa, EmailVerificationTokenRepository tokens, JavaMailSender mail,
             @Value("${app.mail.from}") String sender, @Value("${app.public-url}") String publicUrl) {
-        this.jdbc = jdbc;
+        this.jpa = jpa;
         this.tokens = tokens;
         this.mail = mail;
         this.sender = sender;
@@ -41,7 +41,7 @@ class EmailVerificationService {
 
     @Transactional
     boolean send(String accountId) {
-        Account account = jdbc.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE id = :id AND company_id IS NOT NULL")
+        Account account = jpa.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE id = :id AND company_id IS NOT NULL")
                 .param("id", accountId).query(Account.class).optional().orElse(null);
         if (account == null || account.verified()) return false;
         OffsetDateTime now = OffsetDateTime.now();
@@ -72,7 +72,7 @@ class EmailVerificationService {
         EmailVerificationToken stored = tokens.findForUpdateByTokenHash(hash(token)).orElseThrow(this::invalidToken);
         OffsetDateTime now = OffsetDateTime.now();
         if (stored.getUsedAt() != null || !stored.getExpiresAt().isAfter(now)) throw invalidToken();
-        int changed = jdbc.sql("UPDATE accounts SET email_verified = TRUE WHERE id = :id AND company_id IS NOT NULL")
+        int changed = jpa.sql("UPDATE accounts SET email_verified = TRUE WHERE id = :id AND company_id IS NOT NULL")
                 .param("id", stored.getAccountId()).update();
         if (changed != 1) throw invalidToken();
         stored.setUsedAt(now);
@@ -82,7 +82,7 @@ class EmailVerificationService {
     @Transactional
     String resend(String email) {
         String normalized = email.strip().toLowerCase(Locale.ROOT);
-        Account account = jdbc.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE email = :email AND company_id IS NOT NULL AND role = 'COMPANY_ADMIN'")
+        Account account = jpa.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE email = :email AND company_id IS NOT NULL AND role = 'COMPANY_ADMIN'")
                 .param("email", normalized).query(Account.class).optional().orElse(null);
         if (account != null && !account.verified()) send(account.id());
         return "If the account needs verification, a new link will be sent when delivery is available.";

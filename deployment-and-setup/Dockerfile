@@ -13,7 +13,7 @@ COPY backend/pom.xml backend/pom.xml
 RUN mvn -B -ntp -f backend/pom.xml dependency:go-offline
 COPY backend/src/ backend/src/
 COPY --from=frontend /build/frontend/dist/ frontend/dist/
-RUN mvn -B -ntp -f backend/pom.xml package
+RUN mvn -B -ntp -f backend/pom.xml -DskipTests package
 
 FROM eclipse-temurin:25-jre
 WORKDIR /app

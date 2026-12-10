@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -54,11 +54,11 @@ class PayrollService {
 
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
     private final HrService hr;
 
-    PayrollService(JdbcClient jdbc, HrService hr) {
-        this.jdbc = jdbc;
+    PayrollService(JpaQueryExecutor jpa, HrService hr) {
+        this.jpa = jpa;
         this.hr = hr;
     }
 
@@ -70,7 +70,7 @@ class PayrollService {
             case EMPLOYEE -> "AND a.id = :actor";
             default -> throw forbidden("Platform Owner cannot access company attendance.");
         };
-        var query = jdbc.sql("""
+        var query = jpa.sql("""
                 SELECT r.id, r.employee_id, a.name AS employee_name, r.work_date,
                        r.check_in, r.check_out, r.status, r.note, r.updated_at
                 FROM attendance_records r JOIN accounts a ON a.id = r.employee_id AND a.company_id = r.company_id
@@ -92,7 +92,7 @@ class PayrollService {
             if (actor.role() == HrService.Role.EMPLOYEE) throw forbidden("Employees can only update their own attendance.");
             String sql = "SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND role IN ('MANAGER','EMPLOYEE')";
             if (actor.role() == HrService.Role.MANAGER) sql += " AND manager_id = :actor";
-            var check = jdbc.sql(sql).param("employee", employeeId).param("company", actor.companyId());
+            var check = jpa.sql(sql).param("employee", employeeId).param("company", actor.companyId());
             if (actor.role() == HrService.Role.MANAGER) check = check.param("actor", actor.id());
             if (check.query(Long.class).single() != 1) throw forbidden("You can update attendance only for your own direct reports.");
         }
@@ -103,20 +103,20 @@ class PayrollService {
             throw badRequest("Check-in times are only used for a present day.");
         }
         if (self && actor.employmentStatus() != HrService.EmploymentStatus.ACTIVE) throw forbidden("Only active employees can record attendance.");
-        long existing = jdbc.sql("SELECT COUNT(*) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
+        long existing = jpa.sql("SELECT COUNT(*) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
                 .param("company", actor.companyId()).param("employee", employeeId).param("date", input.workDate()).query(Long.class).single();
         if (existing == 0) {
-            jdbc.sql("INSERT INTO attendance_records (id, company_id, employee_id, work_date, check_in, check_out, status, note, updated_by) VALUES (:id,:company,:employee,:date,:checkIn,:checkOut,:status,:note,:actor)")
+            jpa.sql("INSERT INTO attendance_records (id, company_id, employee_id, work_date, check_in, check_out, status, note, updated_by) VALUES (:id,:company,:employee,:date,:checkIn,:checkOut,:status,:note,:actor)")
                     .param("id", UUID.randomUUID().toString()).param("company", actor.companyId()).param("employee", employeeId)
                     .param("date", input.workDate()).param("checkIn", input.checkIn()).param("checkOut", input.checkOut())
                     .param("status", status).param("note", clean(input.note(), 500)).param("actor", actor.id()).update();
         } else {
-            jdbc.sql("UPDATE attendance_records SET check_in = :checkIn, check_out = :checkOut, status = :status, note = :note, updated_by = :actor, updated_at = CURRENT_TIMESTAMP WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
+            jpa.sql("UPDATE attendance_records SET check_in = :checkIn, check_out = :checkOut, status = :status, note = :note, updated_by = :actor, updated_at = CURRENT_TIMESTAMP WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
                     .param("checkIn", input.checkIn()).param("checkOut", input.checkOut()).param("status", status)
                     .param("note", clean(input.note(), 500)).param("actor", actor.id()).param("company", actor.companyId())
                     .param("employee", employeeId).param("date", input.workDate()).update();
         }
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT r.id, r.employee_id, a.name AS employee_name, r.work_date,
                        r.check_in, r.check_out, r.status, r.note, r.updated_at
                 FROM attendance_records r JOIN accounts a ON a.id = r.employee_id AND a.company_id = r.company_id
@@ -127,7 +127,7 @@ class PayrollService {
 
     List<PayComponent> components(HrService.Person actor, String employeeId) {
         assertOwnerOrSelfOrManager(actor, employeeId);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT id, employee_id, name, component_type, monthly_amount, statutory_code, active
                 FROM employee_pay_components WHERE company_id = :company AND employee_id = :employee
                 ORDER BY component_type, name
@@ -144,18 +144,18 @@ class PayrollService {
         requireCompanyEmployee(actor, employeeId);
         String id = UUID.randomUUID().toString();
         String code = clean(input.statutoryCode(), 20);
-        jdbc.sql("INSERT INTO employee_pay_components (id, company_id, employee_id, name, component_type, monthly_amount, statutory_code) VALUES (:id,:company,:employee,:name,:type,:amount,:code)")
+        jpa.sql("INSERT INTO employee_pay_components (id, company_id, employee_id, name, component_type, monthly_amount, statutory_code) VALUES (:id,:company,:employee,:name,:type,:amount,:code)")
                 .param("id", id).param("company", actor.companyId()).param("employee", employeeId)
                 .param("name", clean(input.name(), 100)).param("type", type).param("amount", money(input.monthlyAmount()))
                 .param("code", code).update();
-        return jdbc.sql("SELECT id, employee_id, name, component_type, monthly_amount, statutory_code, active FROM employee_pay_components WHERE id = :id")
+        return jpa.sql("SELECT id, employee_id, name, component_type, monthly_amount, statutory_code, active FROM employee_pay_components WHERE id = :id")
                 .param("id", id).query(PayComponent.class).single();
     }
 
     @Transactional
     void removeComponent(HrService.Person actor, String componentId) {
         requireCompanyOwner(actor);
-        jdbc.sql("UPDATE employee_pay_components SET active = FALSE WHERE company_id = :company AND id = :id")
+        jpa.sql("UPDATE employee_pay_components SET active = FALSE WHERE company_id = :company AND id = :id")
                 .param("company", actor.companyId()).param("id", componentId).update();
     }
 
@@ -178,7 +178,7 @@ class PayrollService {
         int lwfMonth = input.lwfDeductionMonth() == null ? 12 : input.lwfDeductionMonth();
         if (lwfMonth < 1 || lwfMonth > 12) throw badRequest("Choose a valid Labour Welfare Fund deduction month.");
         ensureSettings(actor.companyId());
-        jdbc.sql("""
+        jpa.sql("""
                 UPDATE payroll_settings SET legal_name = :legal, state_code = :state, currency = :currency,
                     lop_day_divisor = :divisor, pt_enabled = :ptEnabled, pt_salary_threshold = :ptThreshold,
                     pt_monthly_amount = :ptMonthly, pt_february_amount = :ptFebruary, lwf_enabled = :lwfEnabled,
@@ -202,10 +202,10 @@ class PayrollService {
         YearMonth period = period(year, month);
         if (period.isAfter(YearMonth.now(BUSINESS_ZONE))) throw badRequest("A payroll run cannot be created for a future month.");
         ensureSettings(actor.companyId());
-        if (jdbc.sql("SELECT COUNT(*) FROM payroll_runs WHERE company_id = :company AND period_year = :year AND period_month = :month")
+        if (jpa.sql("SELECT COUNT(*) FROM payroll_runs WHERE company_id = :company AND period_year = :year AND period_month = :month")
                 .param("company", actor.companyId()).param("year", year).param("month", month).query(Long.class).single() > 0)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll run already exists for this month.");
-        List<PayEmployee> employees = jdbc.sql("""
+        List<PayEmployee> employees = jpa.sql("""
                 SELECT a.id, a.name, a.email, a.employment_status, a.start_date, a.end_date,
                        p.salary_amount, p.pay_frequency
                 FROM accounts a LEFT JOIN employee_profiles p ON p.employee_id = a.id AND p.company_id = a.company_id
@@ -222,7 +222,7 @@ class PayrollService {
         if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee or Manager before creating a payroll run.");
         Settings config = loadSettings(actor.companyId());
         String runId = UUID.randomUUID().toString();
-        jdbc.sql("INSERT INTO payroll_runs (id, company_id, period_year, period_month, currency, created_by) VALUES (:id,:company,:year,:month,:currency,:actor)")
+        jpa.sql("INSERT INTO payroll_runs (id, company_id, period_year, period_month, currency, created_by) VALUES (:id,:company,:year,:month,:currency,:actor)")
                 .param("id", runId).param("company", actor.companyId()).param("year", year).param("month", month)
                 .param("currency", config.currency()).param("actor", actor.id()).update();
         for (PayEmployee employee : configured) {
@@ -238,7 +238,7 @@ class PayrollService {
             BigDecimal lwfEmployer = lwfEmployee.signum() > 0 ? config.lwfEmployerAmount() : ZERO;
             BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(lwfEmployee).subtract(employeeDeduction));
             if (net.signum() < 0) throw badRequest("A payroll deduction exceeds gross pay for " + employee.name() + ". Review the employee’s monthly components.");
-            jdbc.sql("""
+            jpa.sql("""
                     INSERT INTO payroll_run_items (id, company_id, run_id, employee_id, employee_name, work_email,
                         base_salary, recurring_earnings, lop_days, lop_deduction, professional_tax, lwf_employee,
                         recurring_deductions, employer_contributions, gross_pay, net_pay)
@@ -274,7 +274,7 @@ class PayrollService {
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions).add(input.taxWithheld()).add(input.otherDeductions());
         BigDecimal net = money(gross.subtract(totalDeductions));
         if (net.signum() < 0) throw badRequest("Total deductions cannot exceed pay after loss-of-pay adjustment.");
-        jdbc.sql("""
+        jpa.sql("""
                 UPDATE payroll_run_items SET variable_earnings = :variable, lop_days = :lop, lop_deduction = :lopDeduction,
                     professional_tax = :pt, tax_withheld = :tax, other_deductions = :other, gross_pay = :gross,
                     net_pay = :net, notes = :notes
@@ -291,7 +291,7 @@ class PayrollService {
         requireCompanyOwner(actor);
         PayrollRun run = run(actor.companyId(), runId);
         if (!"DRAFT".equals(run.status()) || run.employeeCount() == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a non-empty draft run can be approved.");
-        jdbc.sql("UPDATE payroll_runs SET status = 'APPROVED', approved_by = :actor, approved_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'DRAFT'")
+        jpa.sql("UPDATE payroll_runs SET status = 'APPROVED', approved_by = :actor, approved_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'DRAFT'")
                 .param("actor", actor.id()).param("company", actor.companyId()).param("id", runId).update();
         return run(actor.companyId(), runId);
     }
@@ -301,14 +301,14 @@ class PayrollService {
         requireCompanyOwner(actor);
         PayrollRun run = run(actor.companyId(), runId);
         if (!"APPROVED".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
-        jdbc.sql("UPDATE payroll_runs SET status = 'PAID', paid_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'APPROVED'")
+        jpa.sql("UPDATE payroll_runs SET status = 'PAID', paid_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'APPROVED'")
                 .param("company", actor.companyId()).param("id", runId).update();
         return run(actor.companyId(), runId);
     }
 
     List<PayrollRun> runs(HrService.Person actor) {
         requireCompanyOwner(actor);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT r.id, r.period_year, r.period_month, r.currency, r.status, COUNT(i.id) AS employee_count,
                        COALESCE(SUM(i.gross_pay),0) AS gross_total, COALESCE(SUM(i.net_pay),0) AS net_total,
                        r.created_at, r.approved_at, r.paid_at
@@ -321,7 +321,7 @@ class PayrollService {
     List<PayrollItem> runItems(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
         run(actor.companyId(), runId);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT id, employee_id, employee_name, work_email, base_salary, recurring_earnings, variable_earnings,
                        lop_days, lop_deduction, professional_tax, lwf_employee, recurring_deductions, tax_withheld,
                        other_deductions, employer_contributions, gross_pay, net_pay, notes
@@ -330,12 +330,12 @@ class PayrollService {
     }
 
     List<Payslip> myPayslips(HrService.Person actor) {
-        return jdbc.sql(payslipQuery() + " WHERE i.company_id = :company AND i.employee_id = :employee AND r.status = 'PAID' ORDER BY r.period_year DESC, r.period_month DESC")
+        return jpa.sql(payslipQuery() + " WHERE i.company_id = :company AND i.employee_id = :employee AND r.status = 'PAID' ORDER BY r.period_year DESC, r.period_month DESC")
                 .param("company", actor.companyId()).param("employee", actor.id()).query(Payslip.class).list();
     }
 
     Payslip payslip(HrService.Person actor, String itemId) {
-        var query = jdbc.sql(payslipQuery() + " WHERE i.company_id = :company AND i.id = :item AND r.status = 'PAID' "
+        var query = jpa.sql(payslipQuery() + " WHERE i.company_id = :company AND i.id = :item AND r.status = 'PAID' "
                 + (actor.role() == HrService.Role.COMPANY_ADMIN ? "" : "AND i.employee_id = :employee"))
                 .param("company", actor.companyId()).param("item", itemId);
         if (actor.role() != HrService.Role.COMPANY_ADMIN) query = query.param("employee", actor.id());
@@ -359,24 +359,24 @@ class PayrollService {
                                LocalDate startDate, LocalDate endDate, BigDecimal salaryAmount, String payFrequency) {}
 
     private Settings loadSettings(String companyId) {
-        return jdbc.sql("SELECT legal_name, state_code, currency, lop_day_divisor, pt_enabled, pt_salary_threshold, pt_monthly_amount, pt_february_amount, lwf_enabled, lwf_employee_amount, lwf_employer_amount, lwf_deduction_month FROM payroll_settings WHERE company_id = :company")
+        return jpa.sql("SELECT legal_name, state_code, currency, lop_day_divisor, pt_enabled, pt_salary_threshold, pt_monthly_amount, pt_february_amount, lwf_enabled, lwf_employee_amount, lwf_employer_amount, lwf_deduction_month FROM payroll_settings WHERE company_id = :company")
                 .param("company", companyId).query(Settings.class).single();
     }
 
     private void ensureSettings(String companyId) {
-        long exists = jdbc.sql("SELECT COUNT(*) FROM payroll_settings WHERE company_id = :company")
+        long exists = jpa.sql("SELECT COUNT(*) FROM payroll_settings WHERE company_id = :company")
                 .param("company", companyId).query(Long.class).single();
-        if (exists == 0) jdbc.sql("INSERT INTO payroll_settings (company_id) VALUES (:company)").param("company", companyId).update();
+        if (exists == 0) jpa.sql("INSERT INTO payroll_settings (company_id) VALUES (:company)").param("company", companyId).update();
     }
 
     private BigDecimal componentTotal(String companyId, String employeeId, String type) {
-        BigDecimal amount = jdbc.sql("SELECT COALESCE(SUM(monthly_amount),0) FROM employee_pay_components WHERE company_id = :company AND employee_id = :employee AND component_type = :type AND active = TRUE")
+        BigDecimal amount = jpa.sql("SELECT COALESCE(SUM(monthly_amount),0) FROM employee_pay_components WHERE company_id = :company AND employee_id = :employee AND component_type = :type AND active = TRUE")
                 .param("company", companyId).param("employee", employeeId).param("type", type).query(BigDecimal.class).single();
         return money(amount);
     }
 
     private BigDecimal attendanceLop(String companyId, String employeeId, YearMonth period) {
-        BigDecimal days = jdbc.sql("SELECT COALESCE(SUM(CASE status WHEN 'ABSENT' THEN 1.0 WHEN 'HALF_DAY' THEN 0.5 ELSE 0.0 END),0) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date BETWEEN :start AND :end")
+        BigDecimal days = jpa.sql("SELECT COALESCE(SUM(CASE status WHEN 'ABSENT' THEN 1.0 WHEN 'HALF_DAY' THEN 0.5 ELSE 0.0 END),0) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date BETWEEN :start AND :end")
                 .param("company", companyId).param("employee", employeeId).param("start", period.atDay(1)).param("end", period.atEndOfMonth())
                 .query(BigDecimal.class).single();
         return days.setScale(2, RoundingMode.HALF_UP);
@@ -398,7 +398,7 @@ class PayrollService {
     }
 
     private PayrollRun run(String company, String id) {
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT r.id, r.period_year, r.period_month, r.currency, r.status, COUNT(i.id) AS employee_count,
                        COALESCE(SUM(i.gross_pay),0) AS gross_total, COALESCE(SUM(i.net_pay),0) AS net_total,
                        r.created_at, r.approved_at, r.paid_at
@@ -410,7 +410,7 @@ class PayrollService {
     }
 
     private PayrollItem item(String company, String run, String employee) {
-        return jdbc.sql("SELECT id, employee_id, employee_name, work_email, base_salary, recurring_earnings, variable_earnings, lop_days, lop_deduction, professional_tax, lwf_employee, recurring_deductions, tax_withheld, other_deductions, employer_contributions, gross_pay, net_pay, notes FROM payroll_run_items WHERE company_id = :company AND run_id = :run AND employee_id = :employee")
+        return jpa.sql("SELECT id, employee_id, employee_name, work_email, base_salary, recurring_earnings, variable_earnings, lop_days, lop_deduction, professional_tax, lwf_employee, recurring_deductions, tax_withheld, other_deductions, employer_contributions, gross_pay, net_pay, notes FROM payroll_run_items WHERE company_id = :company AND run_id = :run AND employee_id = :employee")
                 .param("company", company).param("run", run).param("employee", employee).query(PayrollItem.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee payroll row not found."));
     }
@@ -418,13 +418,13 @@ class PayrollService {
     private void assertOwnerOrSelfOrManager(HrService.Person actor, String employeeId) {
         if (actor.role() == HrService.Role.COMPANY_ADMIN || actor.id().equals(employeeId)) return;
         String sql = "SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND manager_id = :actor";
-        if (actor.role() == HrService.Role.MANAGER && jdbc.sql(sql).param("employee", employeeId)
+        if (actor.role() == HrService.Role.MANAGER && jpa.sql(sql).param("employee", employeeId)
                 .param("company", actor.companyId()).param("actor", actor.id()).query(Long.class).single() == 1) return;
         throw forbidden("You can view only your own pay components or those of your direct reports.");
     }
 
     private void requireCompanyEmployee(HrService.Person actor, String employeeId) {
-        if (jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND role IN ('MANAGER','EMPLOYEE')")
+        if (jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND role IN ('MANAGER','EMPLOYEE')")
                 .param("employee", employeeId).param("company", actor.companyId()).query(Long.class).single() != 1)
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found.");
     }

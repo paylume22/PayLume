@@ -20,17 +20,20 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterAll;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,9 +50,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(properties = {
         "spring.mail.host=localhost",
@@ -61,49 +61,50 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "app.owner.password="
 })
 @AutoConfigureMockMvc
-@Testcontainers
 class RegistrationAndSetupIntegrationTest {
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
     private static final Pattern LINK_TOKEN = Pattern.compile("\\?(?:verify|reset)=([A-Za-z0-9_-]+)");
 
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18-alpine");
+    private static final TestDatabase TEST_DATABASE = TestDatabase.create();
 
     @DynamicPropertySource
     static void postgresProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.url", TEST_DATABASE::applicationUrl);
+        registry.add("spring.datasource.username", () -> TEST_DATABASE.username);
+        registry.add("spring.datasource.password", () -> TEST_DATABASE.password);
     }
+
+    @AfterAll
+    static void removeIsolatedTestSchema() { TEST_DATABASE.dropSchema(TEST_DATABASE.schema); }
 
     @Autowired MockMvc mvc;
     @MockitoBean JavaMailSender mail;
 
     @Test
     void schemaSqlIsIdempotentAndPreservesExistingData() throws Exception {
-        String schema = "schema_init_test";
-        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        String schema = "schema_init_" + UUID.randomUUID().toString().replace("-", "");
+        TEST_DATABASE.createSchema(schema);
+        try (Connection connection = DriverManager.getConnection(TEST_DATABASE.urlForSchema(schema), TEST_DATABASE.username, TEST_DATABASE.password);
              Statement statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA " + schema);
+            statement.execute("SELECT 1");
         }
 
         DriverManagerDataSource isolatedDataSource = new DriverManagerDataSource();
         isolatedDataSource.setDriverClassName("org.postgresql.Driver");
-        String postgresUrl = POSTGRES.getJdbcUrl();
-        isolatedDataSource.setUrl(postgresUrl + (postgresUrl.contains("?") ? "&" : "?") + "currentSchema=" + schema);
-        isolatedDataSource.setUsername(POSTGRES.getUsername());
-        isolatedDataSource.setPassword(POSTGRES.getPassword());
+        isolatedDataSource.setUrl(TEST_DATABASE.urlForSchema(schema));
+        isolatedDataSource.setUsername(TEST_DATABASE.username);
+        isolatedDataSource.setPassword(TEST_DATABASE.password);
         ResourceDatabasePopulator schemaScript = new ResourceDatabasePopulator(new ClassPathResource("schema.sql"));
         DatabasePopulatorUtils.execute(schemaScript, isolatedDataSource);
 
-        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        try (Connection connection = DriverManager.getConnection(TEST_DATABASE.urlForSchema(schema), TEST_DATABASE.username, TEST_DATABASE.password);
              Statement statement = connection.createStatement()) {
             statement.execute("INSERT INTO " + schema + ".companies (id, name, created_on) VALUES ('legacy-company', 'Legacy Company', CURRENT_DATE)");
         }
 
         DatabasePopulatorUtils.execute(schemaScript, isolatedDataSource);
 
-        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        try (Connection connection = DriverManager.getConnection(TEST_DATABASE.urlForSchema(schema), TEST_DATABASE.username, TEST_DATABASE.password);
              Statement statement = connection.createStatement()) {
             try (ResultSet row = statement.executeQuery("SELECT name FROM " + schema + ".companies WHERE id = 'legacy-company'")) {
                 assertTrue(row.next());
@@ -112,6 +113,51 @@ class RegistrationAndSetupIntegrationTest {
             try (ResultSet row = statement.executeQuery("SELECT COUNT(*) FROM " + schema + ".payroll_runs")) {
                 assertTrue(row.next());
                 assertEquals(0, row.getInt(1));
+            }
+        }
+        TEST_DATABASE.dropSchema(schema);
+    }
+
+    private record TestDatabase(String url, String username, String password, String schema) {
+        private static TestDatabase create() {
+            String url = environment("PAYLUME_TEST_DATABASE_JDBC_URL", "DATABASE_JDBC_URL");
+            String username = environment("PAYLUME_TEST_DATABASE_USER", "DATABASE_USER");
+            String password = environment("PAYLUME_TEST_DATABASE_PASSWORD", "DATABASE_PASSWORD");
+            String schema = "paylume_test_" + UUID.randomUUID().toString().replace("-", "");
+            TestDatabase database = new TestDatabase(url, username, password, schema);
+            database.createSchema(schema);
+            return database;
+        }
+
+        private static String environment(String preferred, String fallback) {
+            String value = System.getenv(preferred);
+            if (value == null || value.isBlank()) value = System.getenv(fallback);
+            if (value == null || value.isBlank()) throw new IllegalStateException(
+                    "Set " + preferred + " (and its matching user/password variables) to the Neon development database for PostgreSQL tests.");
+            return value;
+        }
+
+        String applicationUrl() { return urlForSchema(schema); }
+
+        String urlForSchema(String targetSchema) {
+            return url + (url.contains("?") ? "&" : "?") + "currentSchema=" + targetSchema;
+        }
+
+        void createSchema(String targetSchema) {
+            try (Connection connection = DriverManager.getConnection(url, username, password);
+                 Statement statement = connection.createStatement()) {
+                statement.execute("CREATE SCHEMA " + targetSchema);
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Could not create the isolated PostgreSQL test schema.", failure);
+            }
+        }
+
+        void dropSchema(String targetSchema) {
+            try (Connection connection = DriverManager.getConnection(url, username, password);
+                 Statement statement = connection.createStatement()) {
+                statement.execute("DROP SCHEMA IF EXISTS " + targetSchema + " CASCADE");
+            } catch (SQLException failure) {
+                throw new IllegalStateException("Could not remove the isolated PostgreSQL test schema.", failure);
             }
         }
     }

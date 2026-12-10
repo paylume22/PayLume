@@ -10,9 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -43,9 +43,14 @@ class EmployeeService {
                                   int dueAfterDays, String assigneeRole) {}
     record OnboardingTemplate(String id, String name, String targetRole, String departmentId,
                               List<OnboardingTemplateItem> items) {}
+    record OnboardingTemplateRow(String id, String name, String targetRole, String departmentId) {}
     record EmployeeDocument(String id, String employeeId, String fileName, DocumentCategory category,
                             String contentType, LocalDate retentionUntil, OffsetDateTime uploadedAt) {}
+    record DocumentProjection(String id, String employeeId, String fileName, DocumentCategory category,
+                              String contentType, LocalDate retentionUntil, OffsetDateTime uploadedAt,
+                              String contentBase64) {}
     record StoredDocument(EmployeeDocument metadata, String contentBase64) {}
+    record ApprovedLeaveRange(String leaveTypeCode, String leaveType, LocalDate startOn, LocalDate endOn) {}
     record LeavePolicy(String id, String leaveTypeId, String name, boolean paid, BigDecimal annualAllowance,
                        BigDecimal monthlyAccrual, BigDecimal carryoverLimit, LocalDate effectiveOn) {}
     record LeaveBalance(String leaveTypeId, String name, BigDecimal accrued, BigDecimal used,
@@ -74,17 +79,17 @@ class EmployeeService {
             LEFT JOIN org_locations l ON l.id = p.location_id AND l.company_id = a.company_id
             """;
 
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
     private final HrService hr;
 
-    EmployeeService(JdbcClient jdbc, HrService hr) {
-        this.jdbc = jdbc;
+    EmployeeService(JpaQueryExecutor jpa, HrService hr) {
+        this.jpa = jpa;
         this.hr = hr;
     }
 
     EmployeeProfile profile(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql(PROFILE_QUERY + "WHERE a.id = :id AND a.company_id = :company")
+        return jpa.sql(PROFILE_QUERY + "WHERE a.id = :id AND a.company_id = :company")
                 .param("id", employeeId).param("company", actor.companyId()).query(EmployeeProfile.class).optional()
                 .orElseThrow(() -> notFound("Employee not found."));
     }
@@ -92,7 +97,7 @@ class EmployeeService {
     @Transactional
     void updateSelfProfile(HrService.Person actor, ProfileUpdate input) {
         ensureEmployee(actor);
-        int updated = jdbc.sql("""
+        int updated = jpa.sql("""
                 UPDATE employee_profiles SET phone = :phone, personal_email = :email, address = :address,
                     emergency_contact_name = :emergencyName, emergency_contact_phone = :emergencyPhone
                 WHERE employee_id = :id AND company_id = :company
@@ -101,7 +106,7 @@ class EmployeeService {
                 .param("emergencyPhone", trimOrNull(input.emergencyContactPhone()))
                 .param("id", actor.id()).param("company", actor.companyId()).update();
         if (updated == 0) {
-            jdbc.sql("""
+            jpa.sql("""
                     INSERT INTO employee_profiles (employee_id, company_id, phone, personal_email, address,
                         emergency_contact_name, emergency_contact_phone)
                     VALUES (:id, :company, :phone, :email, :address, :emergencyName, :emergencyPhone)
@@ -132,7 +137,7 @@ class EmployeeService {
         if (input.salaryAmount() != null && currency == null) {
             throw badRequest("Choose a salary currency.");
         }
-        int updated = jdbc.sql("""
+        int updated = jpa.sql("""
                 UPDATE employee_profiles SET phone = :phone, personal_email = :email, address = :address,
                     emergency_contact_name = :emergencyName, emergency_contact_phone = :emergencyPhone,
                     employment_type = :type, department_id = :department, team_id = :team, location_id = :location,
@@ -147,7 +152,7 @@ class EmployeeService {
                 .param("currency", currency == null ? null : currency.toUpperCase()).param("frequency", trimOrNull(input.payFrequency()))
                 .param("id", employeeId).param("company", actor.companyId()).update();
         if (updated == 0) {
-            jdbc.sql("""
+            jpa.sql("""
                     INSERT INTO employee_profiles (employee_id, company_id, phone, personal_email, address,
                         emergency_contact_name, emergency_contact_phone, employment_type, department_id, team_id,
                         location_id, probation_end_date, salary_amount, salary_currency, pay_frequency)
@@ -170,7 +175,7 @@ class EmployeeService {
             history(actor.companyId(), employeeId, "TRANSFER", LocalDate.now(), before.department(),
                     organizationName(actor.companyId(), departmentId, "org_departments"), "Department changed");
         }
-        jdbc.sql("UPDATE accounts SET department = :department WHERE id = :id AND company_id = :company")
+        jpa.sql("UPDATE accounts SET department = :department WHERE id = :id AND company_id = :company")
                 .param("department", organizationName(actor.companyId(), departmentId, "org_departments"))
                 .param("id", employeeId).param("company", actor.companyId()).update();
     }
@@ -178,11 +183,11 @@ class EmployeeService {
     Map<String, List<OrgItem>> organization(HrService.Person actor) {
         requireAdmin(actor);
         String company = actor.companyId();
-        List<OrgItem> departments = jdbc.sql("SELECT id, name, CAST(NULL AS VARCHAR) AS detail, manager_id FROM org_departments WHERE company_id = :company ORDER BY name")
+        List<OrgItem> departments = jpa.sql("SELECT id, name, CAST(NULL AS VARCHAR) AS detail, manager_id FROM org_departments WHERE company_id = :company ORDER BY name")
                 .param("company", company).query(OrgItem.class).list();
-        List<OrgItem> locations = jdbc.sql("SELECT id, name, address AS detail, CAST(NULL AS VARCHAR) AS manager_id FROM org_locations WHERE company_id = :company ORDER BY name")
+        List<OrgItem> locations = jpa.sql("SELECT id, name, address AS detail, CAST(NULL AS VARCHAR) AS manager_id FROM org_locations WHERE company_id = :company ORDER BY name")
                 .param("company", company).query(OrgItem.class).list();
-        List<OrgItem> teams = jdbc.sql("SELECT id, name, department_id AS detail, CAST(NULL AS VARCHAR) AS manager_id FROM org_teams WHERE company_id = :company ORDER BY name")
+        List<OrgItem> teams = jpa.sql("SELECT id, name, department_id AS detail, CAST(NULL AS VARCHAR) AS manager_id FROM org_teams WHERE company_id = :company ORDER BY name")
                 .param("company", company).query(OrgItem.class).list();
         return Map.of("departments", departments, "locations", locations, "teams", teams);
     }
@@ -196,41 +201,41 @@ class EmployeeService {
             switch (kind) {
                 case "departments" -> {
                     if (managerId != null && !managerId.isBlank()) {
-                        long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role = 'MANAGER'")
+                        long validManager = jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role = 'MANAGER'")
                                 .param("id", managerId).param("company", actor.companyId()).query(Long.class).single();
                         if (validManager == 0) throw badRequest("Choose a manager from your company.");
-                        jdbc.sql("INSERT INTO org_departments (id, company_id, name, manager_id) VALUES (:id, :company, :name, :manager)")
+                        jpa.sql("INSERT INTO org_departments (id, company_id, name, manager_id) VALUES (:id, :company, :name, :manager)")
                                 .param("id", id).param("company", actor.companyId()).param("name", cleanName)
                                 .param("manager", managerId).update();
                     } else {
-                        jdbc.sql("INSERT INTO org_departments (id, company_id, name) VALUES (:id, :company, :name)")
+                        jpa.sql("INSERT INTO org_departments (id, company_id, name) VALUES (:id, :company, :name)")
                                 .param("id", id).param("company", actor.companyId()).param("name", cleanName).update();
                     }
                 }
-                case "locations" -> jdbc.sql("INSERT INTO org_locations (id, company_id, name, address, timezone) VALUES (:id, :company, :name, :address, :timezone)")
+                case "locations" -> jpa.sql("INSERT INTO org_locations (id, company_id, name, address, timezone) VALUES (:id, :company, :name, :address, :timezone)")
                         .param("id", id).param("company", actor.companyId()).param("name", cleanName)
                         .param("address", trimOrNull(detail)).param("timezone", null).update();
                 case "teams" -> {
                     if (detail != null && !detail.isBlank()) {
                         validateOrgLink(actor.companyId(), detail, "org_departments", "Department");
-                        jdbc.sql("INSERT INTO org_teams (id, company_id, name, department_id) VALUES (:id, :company, :name, :department)")
+                        jpa.sql("INSERT INTO org_teams (id, company_id, name, department_id) VALUES (:id, :company, :name, :department)")
                                 .param("id", id).param("company", actor.companyId()).param("name", cleanName)
                                 .param("department", detail).update();
                     } else {
-                        jdbc.sql("INSERT INTO org_teams (id, company_id, name) VALUES (:id, :company, :name)")
+                        jpa.sql("INSERT INTO org_teams (id, company_id, name) VALUES (:id, :company, :name)")
                                 .param("id", id).param("company", actor.companyId()).param("name", cleanName).update();
                     }
                 }
                 default -> throw badRequest("Choose a department, location, or team.");
             }
-        } catch (DuplicateKeyException ex) {
+        } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An item with that name already exists.");
         }
     }
 
     List<OnboardingTask> tasks(HrService.Person actor, String employeeId) {
         requireSelfManagerOrAdmin(actor, employeeId);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT t.id, t.employee_id, t.title, t.description, t.task_type,
                        t.assigned_to AS assigned_to_id, a.name AS assigned_to_name, t.due_date, t.completed_at
                 FROM onboarding_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to AND a.company_id = t.company_id
@@ -245,13 +250,13 @@ class EmployeeService {
         ensureEmployeeRecord(actor.companyId(), employeeId);
         String assignee = assigneeId == null || assigneeId.isBlank() ? employeeId : assigneeId;
         if (!List.of("TASK", "DOCUMENT").contains(taskType)) throw badRequest("Choose a task or document checklist item.");
-        Long validAssignee = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role IN ('COMPANY_ADMIN','MANAGER','EMPLOYEE') AND employment_status <> 'OFFBOARDED'")
+        Long validAssignee = jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role IN ('COMPANY_ADMIN','MANAGER','EMPLOYEE') AND employment_status <> 'OFFBOARDED'")
                 .param("id", assignee).param("company", actor.companyId()).query(Long.class).single();
         if (validAssignee == 0) throw badRequest("Choose an active assignee from this company.");
         if (actor.role() == HrService.Role.MANAGER && !actor.id().equals(assignee) && !employeeId.equals(assignee)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Managers can assign tasks to themselves or their direct reports only.");
         }
-        jdbc.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
+        jpa.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
                 .param("title", title.strip()).param("description", trimOrNull(description)).param("type", taskType)
                 .param("assignee", assignee).param("due", dueDate).update();
@@ -260,7 +265,7 @@ class EmployeeService {
     @Transactional
     void completeTask(HrService.Person actor, String employeeId, String taskId, boolean completed) {
         requireSelfManagerOrAdmin(actor, employeeId);
-        int updated = jdbc.sql("""
+        int updated = jpa.sql("""
                 UPDATE onboarding_tasks SET completed_at = :completed
                 WHERE id = :id AND employee_id = :employee AND company_id = :company
                     AND (:admin OR assigned_to = :actor)
@@ -271,7 +276,7 @@ class EmployeeService {
     }
 
     List<OnboardingTask> myOnboardingTasks(HrService.Person actor) {
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT t.id, t.employee_id, t.title, t.description, t.task_type,
                        t.assigned_to AS assigned_to_id, a.name AS assigned_to_name, t.due_date, t.completed_at
                 FROM onboarding_tasks t JOIN accounts a ON a.id = t.assigned_to AND a.company_id = t.company_id
@@ -282,11 +287,10 @@ class EmployeeService {
 
     List<OnboardingTemplate> onboardingTemplates(HrService.Person actor) {
         requireAdmin(actor);
-        List<OnboardingTemplate> templates = jdbc.sql("SELECT id, name, target_role, department_id FROM onboarding_templates WHERE company_id = :company ORDER BY name, id")
-                .param("company", actor.companyId()).query((row, index) -> new OnboardingTemplate(row.getString("id"),
-                        row.getString("name"), row.getString("target_role"), row.getString("department_id"), List.of())).list();
+        List<OnboardingTemplateRow> templates = jpa.sql("SELECT id, name, target_role, department_id FROM onboarding_templates WHERE company_id = :company ORDER BY name, id")
+                .param("company", actor.companyId()).query(OnboardingTemplateRow.class).list();
         return templates.stream().map(template -> new OnboardingTemplate(template.id(), template.name(), template.targetRole(),
-                template.departmentId(), jdbc.sql("SELECT id, item_type, title, description, due_after_days, assignee_role FROM onboarding_template_items WHERE company_id = :company AND template_id = :template ORDER BY created_at, id")
+                template.departmentId(), jpa.sql("SELECT id, item_type, title, description, due_after_days, assignee_role FROM onboarding_template_items WHERE company_id = :company AND template_id = :template ORDER BY created_at, id")
                         .param("company", actor.companyId()).param("template", template.id()).query(OnboardingTemplateItem.class).list())).toList();
     }
 
@@ -297,10 +301,10 @@ class EmployeeService {
         validateOrgLink(actor.companyId(), trimOrNull(departmentId), "org_departments", "Department");
         String id = id();
         try {
-            jdbc.sql("INSERT INTO onboarding_templates (id, company_id, name, target_role, department_id) VALUES (:id, :company, :name, :role, :department)")
+            jpa.sql("INSERT INTO onboarding_templates (id, company_id, name, target_role, department_id) VALUES (:id, :company, :name, :role, :department)")
                     .param("id", id).param("company", actor.companyId()).param("name", name.strip())
                     .param("role", role).param("department", trimOrNull(departmentId)).update();
-        } catch (DuplicateKeyException duplicate) {
+        } catch (DataIntegrityViolationException duplicate) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A template with that name already exists.");
         }
         auditTemplate(actor, id, name.strip());
@@ -316,11 +320,11 @@ class EmployeeService {
                 || dueAfterDays < 0 || dueAfterDays > 365) {
             throw badRequest("Choose a valid checklist type, assignee, and due date offset (0–365 days).");
         }
-        Long exists = jdbc.sql("SELECT COUNT(*) FROM onboarding_templates WHERE id = :id AND company_id = :company")
+        Long exists = jpa.sql("SELECT COUNT(*) FROM onboarding_templates WHERE id = :id AND company_id = :company")
                 .param("id", templateId).param("company", actor.companyId()).query(Long.class).single();
         if (exists == 0) throw notFound("Onboarding template not found.");
         String itemId = id();
-        jdbc.sql("INSERT INTO onboarding_template_items (id, company_id, template_id, item_type, title, description, due_after_days, assignee_role) VALUES (:id, :company, :template, :type, :title, :description, :due, :assignee)")
+        jpa.sql("INSERT INTO onboarding_template_items (id, company_id, template_id, item_type, title, description, due_after_days, assignee_role) VALUES (:id, :company, :template, :type, :title, :description, :due, :assignee)")
                 .param("id", itemId).param("company", actor.companyId()).param("template", templateId)
                 .param("type", itemType).param("title", title.strip()).param("description", trimOrNull(description))
                 .param("due", dueAfterDays).param("assignee", assigneeRole).update();
@@ -331,23 +335,23 @@ class EmployeeService {
     @Transactional
     void deleteOnboardingTemplate(HrService.Person actor, String templateId) {
         requireAdmin(actor);
-        jdbc.sql("DELETE FROM onboarding_template_items WHERE company_id = :company AND template_id = :id")
+        jpa.sql("DELETE FROM onboarding_template_items WHERE company_id = :company AND template_id = :id")
                 .param("company", actor.companyId()).param("id", templateId).update();
-        int deleted = jdbc.sql("DELETE FROM onboarding_templates WHERE company_id = :company AND id = :id")
+        int deleted = jpa.sql("DELETE FROM onboarding_templates WHERE company_id = :company AND id = :id")
                 .param("company", actor.companyId()).param("id", templateId).update();
         if (deleted == 0) throw notFound("Onboarding template not found.");
         auditTemplate(actor, templateId, "Onboarding template removed");
     }
 
     private void auditTemplate(HrService.Person actor, String targetId, String label) {
-        jdbc.sql("INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label) VALUES (:id, :company, :actor, 'ONBOARDING_TEMPLATE_UPDATED', :target, :label)")
+        jpa.sql("INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label) VALUES (:id, :company, :actor, 'ONBOARDING_TEMPLATE_UPDATED', :target, :label)")
                 .param("id", id()).param("company", actor.companyId()).param("actor", actor.id())
                 .param("target", targetId).param("label", label.length() > 120 ? label.substring(0, 120) : label).update();
     }
 
     List<EmployeeDocument> documents(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT id, employee_id, file_name, category, content_type, retention_until, uploaded_at
                 FROM employee_documents WHERE company_id = :company AND employee_id = :employee
                 ORDER BY uploaded_at DESC, id
@@ -373,7 +377,7 @@ class EmployeeService {
         if (fileName.isBlank()) fileName = "document";
         try {
             String id = id();
-            jdbc.sql("""
+            jpa.sql("""
                     INSERT INTO employee_documents (id, company_id, employee_id, file_name, category,
                         content_type, content_base64, retention_until)
                     VALUES (:id, :company, :employee, :name, :category, :type, :content, :retention)
@@ -388,15 +392,12 @@ class EmployeeService {
     }
 
     StoredDocument downloadDocument(HrService.Person actor, String documentId) {
-        StoredDocument stored = jdbc.sql("""
+        DocumentProjection projection = jpa.sql("""
                 SELECT id, employee_id, file_name, category, content_type, retention_until, uploaded_at, content_base64
                 FROM employee_documents WHERE id = :id AND company_id = :company
                 """).param("id", documentId).param("company", actor.companyId())
-                .query((row, index) -> new StoredDocument(new EmployeeDocument(row.getString("id"),
-                        row.getString("employee_id"), row.getString("file_name"),
-                        DocumentCategory.valueOf(row.getString("category")), row.getString("content_type"),
-                        row.getObject("retention_until", LocalDate.class), row.getObject("uploaded_at", OffsetDateTime.class)),
-                        row.getString("content_base64"))).optional().orElseThrow(() -> notFound("Document not found."));
+                .query(DocumentProjection.class).optional().orElseThrow(() -> notFound("Document not found."));
+        StoredDocument stored = storedDocument(projection);
         requireSelfOrAdmin(actor, stored.metadata().employeeId());
         return stored;
     }
@@ -407,13 +408,13 @@ class EmployeeService {
         if (doc.metadata().retentionUntil() != null && doc.metadata().retentionUntil().isAfter(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This document is protected by its retention period.");
         }
-        jdbc.sql("DELETE FROM employee_documents WHERE id = :id AND company_id = :company")
+        jpa.sql("DELETE FROM employee_documents WHERE id = :id AND company_id = :company")
                 .param("id", documentId).param("company", actor.companyId()).update();
     }
 
     List<LeavePolicy> leavePolicies(HrService.Person actor) {
         requireAdmin(actor);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT p.id, p.leave_type_id,
                        COALESCE(t.name, CASE p.leave_type_id WHEN 'ANNUAL' THEN 'Annual leave' WHEN 'CASUAL' THEN 'Casual leave'
                            WHEN 'SICK' THEN 'Sick leave' WHEN 'PERSONAL' THEN 'Personal leave'
@@ -436,17 +437,17 @@ class EmployeeService {
         if (annualAllowance.signum() < 0 || monthlyAccrual.signum() < 0 || carryoverLimit.signum() < 0) {
             throw badRequest("Leave allowances and accrual values cannot be negative.");
         }
-        String existing = jdbc.sql("SELECT id FROM leave_policies WHERE company_id = :company AND leave_type_id = :type")
+        String existing = jpa.sql("SELECT id FROM leave_policies WHERE company_id = :company AND leave_type_id = :type")
                 .param("company", actor.companyId()).param("type", typeId).query(String.class).optional().orElse(null);
         if (existing == null) {
-            jdbc.sql("""
+            jpa.sql("""
                     INSERT INTO leave_policies (id, company_id, leave_type_id, annual_allowance, monthly_accrual, carryover_limit, effective_on)
                     VALUES (:id, :company, :type, :annual, :monthly, :carryover, :date)
                     """).param("id", id()).param("company", actor.companyId()).param("type", typeId)
                     .param("annual", annualAllowance).param("monthly", monthlyAccrual)
                     .param("carryover", carryoverLimit).param("date", effectiveOn).update();
         } else {
-            jdbc.sql("""
+            jpa.sql("""
                     UPDATE leave_policies SET annual_allowance = :annual, monthly_accrual = :monthly,
                         carryover_limit = :carryover, effective_on = :date
                     WHERE id = :id AND company_id = :company
@@ -458,7 +459,7 @@ class EmployeeService {
 
     List<LeaveBalance> leaveBalances(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        List<LeavePolicy> policies = jdbc.sql("""
+        List<LeavePolicy> policies = jpa.sql("""
                 SELECT p.id, p.leave_type_id,
                        COALESCE(t.name, CASE p.leave_type_id WHEN 'ANNUAL' THEN 'Annual leave' WHEN 'CASUAL' THEN 'Casual leave'
                            WHEN 'SICK' THEN 'Sick leave' WHEN 'PERSONAL' THEN 'Personal leave'
@@ -470,19 +471,19 @@ class EmployeeService {
                 WHERE p.company_id = :company ORDER BY t.name
                 """).param("company", actor.companyId()).query(LeavePolicy.class).list();
         LocalDate today = LocalDate.now();
-        LocalDate employmentStart = jdbc.sql("SELECT start_date FROM accounts WHERE id = :id AND company_id = :company")
+        LocalDate employmentStart = jpa.sql("SELECT start_date FROM accounts WHERE id = :id AND company_id = :company")
                 .param("id", employeeId).param("company", actor.companyId()).query(LocalDate.class).optional().orElse(null);
         LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);
-        Map<String, Double> approvedDays = jdbc.sql("""
+        Map<String, Double> approvedDays = jpa.sql("""
                 SELECT leave_type_code, leave_type, start_on, end_on FROM leave_requests
                 WHERE company_id = :company AND employee_id = :employee AND status = 'APPROVED'
                 """).param("company", actor.companyId()).param("employee", employeeId)
-                .query((row, index) -> Map.entry(
-                        row.getString("leave_type_code") == null ? row.getString("leave_type") : row.getString("leave_type_code"),
+                .query(ApprovedLeaveRange.class).list().stream().map(range -> Map.entry(
+                        range.leaveTypeCode() == null ? range.leaveType() : range.leaveTypeCode(),
                         (double) Math.max(0, ChronoUnit.DAYS.between(
-                                row.getObject("start_on", LocalDate.class).isAfter(yearStart) ? row.getObject("start_on", LocalDate.class) : yearStart,
-                                row.getObject("end_on", LocalDate.class).isBefore(today) ? row.getObject("end_on", LocalDate.class) : today) + 1)))
-                .stream().collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.summingDouble(Map.Entry::getValue)));
+                                range.startOn().isAfter(yearStart) ? range.startOn() : yearStart,
+                                range.endOn().isBefore(today) ? range.endOn() : today) + 1)))
+                .collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.summingDouble(Map.Entry::getValue)));
         return policies.stream().map(policy -> {
             LocalDate accrualStart = employmentStart == null || policy.effectiveOn().isAfter(employmentStart)
                     ? policy.effectiveOn() : employmentStart;
@@ -492,7 +493,7 @@ class EmployeeService {
             BigDecimal accrued = policy.monthlyAccrual().multiply(BigDecimal.valueOf(months))
                     .min(policy.annualAllowance().add(policy.carryoverLimit())).setScale(2, RoundingMode.DOWN);
             BigDecimal used = BigDecimal.valueOf(approvedDays.getOrDefault(policy.leaveTypeId(), 0.0)).setScale(2, RoundingMode.DOWN);
-            BigDecimal adjustments = jdbc.sql("""
+            BigDecimal adjustments = jpa.sql("""
                     SELECT COALESCE(SUM(adjustment_days), 0) FROM employee_leave_adjustments
                     WHERE company_id = :company AND employee_id = :employee AND leave_type_id = :type
                     """).param("company", actor.companyId()).param("employee", employeeId)
@@ -510,14 +511,14 @@ class EmployeeService {
         if (reason == null || reason.isBlank()) throw badRequest("Provide a reason for the balance adjustment.");
         boolean valid = hr.leaveTypes(actor).stream().anyMatch(type -> type.id().equals(typeId));
         if (!valid) throw badRequest("Choose a leave type available in your company.");
-        jdbc.sql("INSERT INTO employee_leave_adjustments (id, company_id, employee_id, leave_type_id, adjustment_days, reason) VALUES (:id, :company, :employee, :type, :days, :reason)")
+        jpa.sql("INSERT INTO employee_leave_adjustments (id, company_id, employee_id, leave_type_id, adjustment_days, reason) VALUES (:id, :company, :employee, :type, :days, :reason)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
                 .param("type", typeId).param("days", days).param("reason", reason.strip()).update();
     }
 
     List<Goal> goals(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql("SELECT id, title, description, due_date, status FROM employee_goals WHERE company_id = :company AND employee_id = :employee ORDER BY due_date, created_at DESC")
+        return jpa.sql("SELECT id, title, description, due_date, status FROM employee_goals WHERE company_id = :company AND employee_id = :employee ORDER BY due_date, created_at DESC")
                 .param("company", actor.companyId()).param("employee", employeeId).query(Goal.class).list();
     }
 
@@ -525,7 +526,7 @@ class EmployeeService {
     void addGoal(HrService.Person actor, String employeeId, String title, String description, LocalDate dueDate) {
         requireSelfOrAdmin(actor, employeeId);
         ensureEmployeeRecord(actor.companyId(), employeeId);
-        jdbc.sql("INSERT INTO employee_goals (id, company_id, employee_id, title, description, due_date) VALUES (:id, :company, :employee, :title, :description, :due)")
+        jpa.sql("INSERT INTO employee_goals (id, company_id, employee_id, title, description, due_date) VALUES (:id, :company, :employee, :title, :description, :due)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
                 .param("title", title.strip()).param("description", trimOrNull(description)).param("due", dueDate).update();
     }
@@ -536,14 +537,14 @@ class EmployeeService {
         if (!List.of("OPEN", "IN_PROGRESS", "COMPLETE").contains(status)) {
             throw badRequest("Choose a valid goal status.");
         }
-        int changed = jdbc.sql("UPDATE employee_goals SET status = :status WHERE id = :id AND company_id = :company AND employee_id = :employee")
+        int changed = jpa.sql("UPDATE employee_goals SET status = :status WHERE id = :id AND company_id = :company AND employee_id = :employee")
                 .param("status", status).param("id", goalId).param("company", actor.companyId()).param("employee", employeeId).update();
         if (changed == 0) throw notFound("Goal not found.");
     }
 
     List<PerformanceReview> reviews(HrService.Person actor, String employeeId) {
         requireSelfManagerOrAdmin(actor, employeeId);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT r.id, a.name AS reviewer_name, r.period_start, r.period_end, r.rating, r.summary, r.created_at
                 FROM performance_reviews r JOIN accounts a ON a.id = r.reviewer_id AND a.company_id = r.company_id
                 WHERE r.company_id = :company AND r.employee_id = :employee ORDER BY r.period_end DESC, r.created_at DESC
@@ -558,7 +559,7 @@ class EmployeeService {
         if (periodEnd.isBefore(periodStart) || (rating != null && (rating.signum() < 0 || rating.compareTo(BigDecimal.valueOf(5)) > 0))) {
             throw badRequest("Check the review dates and use a rating from 0 to 5.");
         }
-        jdbc.sql("INSERT INTO performance_reviews (id, company_id, employee_id, reviewer_id, period_start, period_end, rating, summary) VALUES (:id, :company, :employee, :reviewer, :start, :end, :rating, :summary)")
+        jpa.sql("INSERT INTO performance_reviews (id, company_id, employee_id, reviewer_id, period_start, period_end, rating, summary) VALUES (:id, :company, :employee, :reviewer, :start, :end, :rating, :summary)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
                 .param("reviewer", actor.id()).param("start", periodStart).param("end", periodEnd)
                 .param("rating", rating).param("summary", summary.strip()).update();
@@ -566,7 +567,7 @@ class EmployeeService {
 
     List<DevelopmentItem> development(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql("SELECT id, item_type, title, provider, completed_on, expires_on, notes FROM employee_development WHERE company_id = :company AND employee_id = :employee ORDER BY completed_on DESC, title")
+        return jpa.sql("SELECT id, item_type, title, provider, completed_on, expires_on, notes FROM employee_development WHERE company_id = :company AND employee_id = :employee ORDER BY completed_on DESC, title")
                 .param("company", actor.companyId()).param("employee", employeeId).query(DevelopmentItem.class).list();
     }
 
@@ -575,7 +576,7 @@ class EmployeeService {
                         String provider, LocalDate completedOn, LocalDate expiresOn, String notes) {
         requireSelfOrAdmin(actor, employeeId);
         ensureEmployeeRecord(actor.companyId(), employeeId);
-        jdbc.sql("INSERT INTO employee_development (id, company_id, employee_id, item_type, title, provider, completed_on, expires_on, notes) VALUES (:id, :company, :employee, :type, :title, :provider, :completed, :expires, :notes)")
+        jpa.sql("INSERT INTO employee_development (id, company_id, employee_id, item_type, title, provider, completed_on, expires_on, notes) VALUES (:id, :company, :employee, :type, :title, :provider, :completed, :expires, :notes)")
                 .param("id", id()).param("company", actor.companyId()).param("employee", employeeId)
                 .param("type", type.name()).param("title", title.strip()).param("provider", trimOrNull(provider))
                 .param("completed", completedOn).param("expires", expiresOn).param("notes", trimOrNull(notes)).update();
@@ -583,47 +584,51 @@ class EmployeeService {
 
     List<EmploymentEvent> history(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql("SELECT id, event_type, effective_on, previous_value, new_value, notes, created_at FROM employee_history WHERE company_id = :company AND employee_id = :employee ORDER BY effective_on DESC, created_at DESC")
+        return jpa.sql("SELECT id, event_type, effective_on, previous_value, new_value, notes, created_at FROM employee_history WHERE company_id = :company AND employee_id = :employee ORDER BY effective_on DESC, created_at DESC")
                 .param("company", actor.companyId()).param("employee", employeeId).query(EmploymentEvent.class).list();
     }
 
     List<Absence> absences(HrService.Person actor, String employeeId) {
         requireSelfOrAdmin(actor, employeeId);
-        return jdbc.sql("SELECT id, start_on, planned_end_on, actual_end_on, reason, created_at FROM employee_absences WHERE company_id = :company AND employee_id = :employee ORDER BY start_on DESC")
+        return jpa.sql("SELECT id, start_on, planned_end_on, actual_end_on, reason, created_at FROM employee_absences WHERE company_id = :company AND employee_id = :employee ORDER BY start_on DESC")
                 .param("company", actor.companyId()).param("employee", employeeId).query(Absence.class).list();
     }
 
     private StoredDocument document(String companyId, String id) {
-        return jdbc.sql("SELECT id, employee_id, file_name, category, content_type, retention_until, uploaded_at, content_base64 FROM employee_documents WHERE id = :id AND company_id = :company")
-                .param("id", id).param("company", companyId).query((row, index) -> new StoredDocument(
-                        new EmployeeDocument(row.getString("id"), row.getString("employee_id"), row.getString("file_name"),
-                                DocumentCategory.valueOf(row.getString("category")), row.getString("content_type"),
-                                row.getObject("retention_until", LocalDate.class), row.getObject("uploaded_at", OffsetDateTime.class)),
-                        row.getString("content_base64"))).optional().orElseThrow(() -> notFound("Document not found."));
+        DocumentProjection projection = jpa.sql("SELECT id, employee_id, file_name, category, content_type, retention_until, uploaded_at, content_base64 FROM employee_documents WHERE id = :id AND company_id = :company")
+                .param("id", id).param("company", companyId).query(DocumentProjection.class).optional()
+                .orElseThrow(() -> notFound("Document not found."));
+        return storedDocument(projection);
+    }
+
+    private StoredDocument storedDocument(DocumentProjection projection) {
+        return new StoredDocument(new EmployeeDocument(projection.id(), projection.employeeId(), projection.fileName(),
+                projection.category(), projection.contentType(), projection.retentionUntil(), projection.uploadedAt()),
+                projection.contentBase64());
     }
 
     private void history(String companyId, String employeeId, String event, LocalDate date,
                          String previous, String next, String notes) {
-        jdbc.sql("INSERT INTO employee_history (id, company_id, employee_id, event_type, effective_on, previous_value, new_value, notes) VALUES (:id, :company, :employee, :event, :date, :previous, :next, :notes)")
+        jpa.sql("INSERT INTO employee_history (id, company_id, employee_id, event_type, effective_on, previous_value, new_value, notes) VALUES (:id, :company, :employee, :event, :date, :previous, :next, :notes)")
                 .param("id", id()).param("company", companyId).param("employee", employeeId).param("event", event)
                 .param("date", date).param("previous", previous).param("next", next).param("notes", notes).update();
     }
 
     private String organizationName(String companyId, String id, String table) {
         if (id == null) return null;
-        return jdbc.sql("SELECT name FROM " + table + " WHERE id = :id AND company_id = :company")
+        return jpa.sql("SELECT name FROM " + table + " WHERE id = :id AND company_id = :company")
                 .param("id", id).param("company", companyId).query(String.class).optional().orElse(null);
     }
 
     private void validateOrgLink(String companyId, String id, String table, String label) {
         if (id == null || id.isBlank()) return;
-        Long count = jdbc.sql("SELECT COUNT(*) FROM " + table + " WHERE id = :id AND company_id = :company")
+        Long count = jpa.sql("SELECT COUNT(*) FROM " + table + " WHERE id = :id AND company_id = :company")
                 .param("id", id).param("company", companyId).query(Long.class).single();
         if (count == 0) throw badRequest("Choose a " + label.toLowerCase() + " from your company.");
     }
 
     private void ensureEmployeeRecord(String companyId, String employeeId) {
-        Long count = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role IN ('EMPLOYEE', 'MANAGER')")
+        Long count = jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role IN ('EMPLOYEE', 'MANAGER')")
                 .param("id", employeeId).param("company", companyId).query(Long.class).single();
         if (count == 0) throw notFound("Employee not found.");
     }
@@ -639,7 +644,7 @@ class EmployeeService {
     }
 
     private void requireDirectManager(HrService.Person actor, String employeeId) {
-        Long count = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND manager_id = :manager AND role = 'EMPLOYEE'")
+        Long count = jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND manager_id = :manager AND role = 'EMPLOYEE'")
                 .param("employee", employeeId).param("company", actor.companyId()).param("manager", actor.id())
                 .query(Long.class).single();
         if (count == 0) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only access your own records or those of your direct reports.");

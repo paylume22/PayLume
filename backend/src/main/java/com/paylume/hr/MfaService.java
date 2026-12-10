@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,16 +29,16 @@ class MfaService {
     private static final String SESSION_USER = "paylume.mfa.user";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
     private final MfaRecoveryCodeRepository recoveryCodes;
     private final byte[] encryptionKey;
 
-    MfaService(JdbcClient jdbc, MfaRecoveryCodeRepository recoveryCodes,
+    MfaService(JpaQueryExecutor jpa, MfaRecoveryCodeRepository recoveryCodes,
             @Value("${app.mfa.encryption-key:}") String configuredKey) {
         if (configuredKey != null && !configuredKey.isBlank() && configuredKey.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("PAYLUME_MFA_ENCRYPTION_KEY must be at least 32 bytes.");
         }
-        this.jdbc = jdbc;
+        this.jpa = jpa;
         this.recoveryCodes = recoveryCodes;
         try { this.encryptionKey = configuredKey == null || configuredKey.isBlank() ? null
                 : MessageDigest.getInstance("SHA-256").digest(configuredKey.getBytes(StandardCharsets.UTF_8)); }
@@ -57,7 +57,7 @@ class MfaService {
         requireEligible(account);
         if (account.enabled()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Multi-factor authentication is already enabled.");
         String secret = newSecret();
-        jdbc.sql("UPDATE accounts SET mfa_pending_secret_encrypted = :secret WHERE email = :email")
+        jpa.sql("UPDATE accounts SET mfa_pending_secret_encrypted = :secret WHERE email = :email")
                 .param("secret", encrypt(secret)).param("email", email).update();
         String label = java.net.URLEncoder.encode("PayLume:" + email, StandardCharsets.UTF_8).replace("+", "%20");
         String url = "otpauth://totp/" + label + "?secret=" + secret + "&issuer=PayLume&algorithm=SHA1&digits=6&period=30";
@@ -73,7 +73,7 @@ class MfaService {
             registerFailure(email);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter the current six-digit code from your authenticator app.");
         }
-        jdbc.sql("UPDATE accounts SET mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_enabled = TRUE WHERE email = :email")
+        jpa.sql("UPDATE accounts SET mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_enabled = TRUE WHERE email = :email")
                 .param("email", email).update();
         resetFailures(email);
         recoveryCodes.deleteByAccountId(account.id());
@@ -109,7 +109,7 @@ class MfaService {
     }
 
     private Account account(String email) {
-        return jdbc.sql("SELECT id, role, mfa_enabled AS enabled, mfa_secret_encrypted AS secret, mfa_pending_secret_encrypted AS pending, mfa_failed_attempts AS failed_attempts, mfa_locked_until AS locked_until FROM accounts WHERE email = :email")
+        return jpa.sql("SELECT id, role, mfa_enabled AS enabled, mfa_secret_encrypted AS secret, mfa_pending_secret_encrypted AS pending, mfa_failed_attempts AS failed_attempts, mfa_locked_until AS locked_until FROM accounts WHERE email = :email")
                 .param("email", email).query(Account.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }
@@ -126,11 +126,11 @@ class MfaService {
     }
     private void registerFailure(String email) {
         OffsetDateTime now = OffsetDateTime.now();
-        jdbc.sql("UPDATE accounts SET mfa_failed_attempts = mfa_failed_attempts + 1, mfa_locked_until = CASE WHEN mfa_failed_attempts + 1 >= 5 THEN :lockedUntil ELSE mfa_locked_until END WHERE email = :email")
+        jpa.sql("UPDATE accounts SET mfa_failed_attempts = mfa_failed_attempts + 1, mfa_locked_until = CASE WHEN mfa_failed_attempts + 1 >= 5 THEN :lockedUntil ELSE mfa_locked_until END WHERE email = :email")
                 .param("lockedUntil", now.plusMinutes(15)).param("email", email).update();
     }
     private void resetFailures(String email) {
-        jdbc.sql("UPDATE accounts SET mfa_failed_attempts = 0, mfa_locked_until = NULL WHERE email = :email").param("email", email).update();
+        jpa.sql("UPDATE accounts SET mfa_failed_attempts = 0, mfa_locked_until = NULL WHERE email = :email").param("email", email).update();
     }
     private String recoveryCode() {
         byte[] bytes = new byte[9]; RANDOM.nextBytes(bytes);

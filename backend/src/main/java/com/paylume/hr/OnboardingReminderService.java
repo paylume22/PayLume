@@ -6,7 +6,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,19 +18,19 @@ class OnboardingReminderService {
     record Reminder(String id, String title, LocalDate dueDate, LocalDate lastRemindedOn,
                     String email, String name, String companyName, String timezone) {}
 
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
     private final JavaMailSender mail;
     private final String sender;
 
-    OnboardingReminderService(JdbcClient jdbc, JavaMailSender mail, @Value("${app.mail.from}") String sender) {
-        this.jdbc = jdbc;
+    OnboardingReminderService(JpaQueryExecutor jpa, JavaMailSender mail, @Value("${app.mail.from}") String sender) {
+        this.jpa = jpa;
         this.mail = mail;
         this.sender = sender;
     }
 
     @Scheduled(cron = "0 0 * * * *")
     void sendDueReminders() {
-        List<Reminder> reminders = jdbc.sql("""
+        List<Reminder> reminders = jpa.sql("""
                 SELECT t.id, t.title, t.due_date, t.last_reminded_on, a.email, a.name,
                        c.name AS company_name, COALESCE(c.timezone, 'UTC') AS timezone
                 FROM onboarding_tasks t
@@ -53,10 +53,10 @@ class OnboardingReminderService {
                         + " is due " + reminder.dueDate() + ":\n\n" + reminder.title()
                         + "\n\nSign in to PayLume to review and complete it.\n");
                 mail.send(message);
-                jdbc.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
+                jpa.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
                         .param("today", today).param("id", reminder.id()).update();
             } catch (RuntimeException failure) {
-                jdbc.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
+                jpa.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
                         .param("today", today).param("id", reminder.id()).update();
                 log.warn("Could not send an onboarding reminder to {}. Check SMTP settings.", reminder.email());
             }

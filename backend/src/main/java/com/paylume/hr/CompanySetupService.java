@@ -5,7 +5,7 @@ import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Locale;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,13 +20,13 @@ class CompanySetupService {
     record Logo(String contentType, String data) {}
 
     private static final long MAX_LOGO_BYTES = 5L * 1024 * 1024;
-    private final JdbcClient jdbc;
+    private final JpaQueryExecutor jpa;
 
-    CompanySetupService(JdbcClient jdbc) { this.jdbc = jdbc; }
+    CompanySetupService(JpaQueryExecutor jpa) { this.jpa = jpa; }
 
     Profile profile(HrService.Person actor) {
         requireOwner(actor);
-        return jdbc.sql("""
+        return jpa.sql("""
                 SELECT name AS company_name, country, timezone, industry, company_size,
                        business_address, website, (logo_data IS NOT NULL) AS has_logo,
                        setup_completed AS setup_complete, setup_step
@@ -60,7 +60,7 @@ class CompanySetupService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a complete website address, including https://.");
             }
         }
-        jdbc.sql("""
+        jpa.sql("""
                 UPDATE companies SET name = :name, country = :country, timezone = :timezone,
                     industry = :industry, company_size = :size, business_address = :address, website = :website
                 WHERE id = :company
@@ -87,7 +87,7 @@ class CompanySetupService {
             if (!matchesImageSignature(bytes, contentType) || !hasSafeImageDimensions(bytes, contentType)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid image with dimensions no larger than 8,192 × 8,192 pixels.");
             }
-            jdbc.sql("UPDATE companies SET logo_content_type = :type, logo_data = :data WHERE id = :company")
+            jpa.sql("UPDATE companies SET logo_content_type = :type, logo_data = :data WHERE id = :company")
                     .param("type", contentType).param("data", Base64.getEncoder().encodeToString(bytes))
                     .param("company", actor.companyId()).update();
             audit(actor, "COMPANY_LOGO_UPLOADED", "Company logo");
@@ -98,7 +98,7 @@ class CompanySetupService {
 
     Logo logo(HrService.Person actor) {
         if (actor.companyId() == null) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Company access is required.");
-        return jdbc.sql("SELECT logo_content_type AS content_type, logo_data AS data FROM companies WHERE id = :company AND logo_data IS NOT NULL")
+        return jpa.sql("SELECT logo_content_type AS content_type, logo_data AS data FROM companies WHERE id = :company AND logo_data IS NOT NULL")
                 .param("company", actor.companyId()).query(Logo.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No company logo has been uploaded."));
     }
@@ -106,7 +106,7 @@ class CompanySetupService {
     @Transactional
     void deleteLogo(HrService.Person actor) {
         requireOwner(actor);
-        jdbc.sql("UPDATE companies SET logo_content_type = NULL, logo_data = NULL WHERE id = :company")
+        jpa.sql("UPDATE companies SET logo_content_type = NULL, logo_data = NULL WHERE id = :company")
                 .param("company", actor.companyId()).update();
         audit(actor, "COMPANY_LOGO_REMOVED", "Company logo");
     }
@@ -118,7 +118,7 @@ class CompanySetupService {
         if (company.country() == null || company.timezone() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Save the company country and time zone before finishing setup.");
         }
-        jdbc.sql("UPDATE companies SET setup_completed = TRUE, setup_step = 5 WHERE id = :company")
+        jpa.sql("UPDATE companies SET setup_completed = TRUE, setup_step = 5 WHERE id = :company")
                 .param("company", actor.companyId()).update();
     }
 
@@ -126,7 +126,7 @@ class CompanySetupService {
     void saveProgress(HrService.Person actor, int step) {
         requireOwner(actor);
         if (step < 0 || step > 4) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid setup step.");
-        jdbc.sql("UPDATE companies SET setup_step = :step WHERE id = :company AND setup_completed = FALSE")
+        jpa.sql("UPDATE companies SET setup_step = :step WHERE id = :company AND setup_completed = FALSE")
                 .param("step", step).param("company", actor.companyId()).update();
     }
 
@@ -137,7 +137,7 @@ class CompanySetupService {
     }
 
     private void audit(HrService.Person actor, String action, String targetLabel) {
-        jdbc.sql("""
+        jpa.sql("""
                 INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label)
                 VALUES (:id, :company, :actor, :action, :target, :label)
                 """).param("id", java.util.UUID.randomUUID().toString()).param("company", actor.companyId())

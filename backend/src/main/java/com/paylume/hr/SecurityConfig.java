@@ -5,7 +5,6 @@ import java.util.Locale;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.core.userdetails.User;
@@ -20,6 +19,8 @@ import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 @Configuration
 class SecurityConfig {
+    record LoginAccount(String email, String passwordHash, String role, String employmentStatus, boolean emailVerified) {}
+
     @Bean
     SessionRegistry sessionRegistry() {
         return new SessionRegistryImpl();
@@ -36,14 +37,15 @@ class SecurityConfig {
     }
 
     @Bean
-    UserDetailsService users(JdbcClient jdbc) {
-        return email -> jdbc.sql("SELECT email, password_hash, role, employment_status, email_verified FROM accounts WHERE email = :email")
+    UserDetailsService users(JpaQueryExecutor jpa) {
+        return email -> jpa.sql("SELECT email, password_hash, role, employment_status, email_verified FROM accounts WHERE email = :email")
                 .param("email", email.strip().toLowerCase(Locale.ROOT))
-                .query((row, index) -> User.withUsername(row.getString("email"))
-                        .password(row.getString("password_hash"))
-                        .disabled("OFFBOARDED".equals(row.getString("employment_status")) || !row.getBoolean("email_verified"))
-                        .roles(row.getString("role")).build())
-                .optional().orElseThrow(() -> new UsernameNotFoundException("Account not found"));
+                .query(LoginAccount.class).optional()
+                .map(account -> User.withUsername(account.email())
+                        .password(account.passwordHash())
+                        .disabled("OFFBOARDED".equals(account.employmentStatus()) || !account.emailVerified())
+                        .roles(account.role()).build())
+                .orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
 
     @Bean

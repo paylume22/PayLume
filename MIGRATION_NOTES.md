@@ -1,15 +1,16 @@
 # Database access inventory
 
-The database-access inventory was captured in task 1a for the incremental Spring Data JPA migration. The migration is underway: `mfa_recovery_codes` and `email_verification_tokens` now use JPA entities and Spring Data repositories; the other tables still use `JdbcClient`. No schema migration framework is used. Each table must move as a complete transactional access boundary; do not access one table through both `JdbcClient` and JPA in the same transaction.
+The application uses Spring Data JPA for persistence. Token tables use JPA entities and repositories; complex projections and existing business queries use parameterized native SQL through `JpaQueryExecutor` and the JPA `EntityManager`. No application service uses `JdbcClient`, and no schema migration framework is used.
 
 ## Runtime database setup
 
 - `backend/src/main/resources/schema.sql` is the canonical idempotent schema definition. It creates missing tables and adds supported missing columns with `IF NOT EXISTS` when the application starts.
 - Spring Boot SQL script initialization runs on every startup. There is no migration history table or versioned schema migration tool; the schema script must remain safe to re-run and must not drop or rewrite existing data.
 - `application.properties` defaults to file-backed H2 (`jdbc:h2:file:./data/paylume`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is a runtime dependency.
-- The PostgreSQL integration test uses Testcontainers with PostgreSQL 18 to match the current Neon database major version.
-- Spring Data JPA is enabled alongside Spring JDBC while the table-by-table conversion is in progress. The `mfa_recovery_codes` and `email_verification_tokens` entities/repositories use JPA; remaining application queries use `JdbcClient`. There is no `JdbcTemplate` or direct `java.sql.Connection` in production code.
-- Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. Both persistence paths use the Spring-managed datasource transaction.
+- PostgreSQL integration tests connect to the Neon development database using `PAYLUME_TEST_DATABASE_JDBC_URL`, `PAYLUME_TEST_DATABASE_USER`, and `PAYLUME_TEST_DATABASE_PASSWORD`. Each test run creates a unique schema and drops only that schema afterward.
+- Run those integration tests with `mvn -f backend/pom.xml test` after setting all three `PAYLUME_TEST_DATABASE_*` variables. The container image build compiles test sources but skips test execution because its build environment does not receive the isolated Neon test credentials.
+- Spring Data JPA is the application persistence layer. `mfa_recovery_codes` and `email_verification_tokens` use JPA repositories; parameterized native queries run through `JpaQueryExecutor`. There is no direct JDBC client or `java.sql.Connection` in production code.
+- Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. JPA queries participate in the Spring-managed datasource transaction.
 - IDs are UUID strings. Multi-tenant tables generally carry `company_id`; account email and reset/verification token hashes are globally unique lookup keys.
 
 ## Application access inventory
@@ -19,18 +20,18 @@ Company scoping below describes the predicates/joins used by the service for ten
 | File | Access purpose | Tables touched | Company-scope pattern |
 | --- | --- | --- | --- |
 | `CompanySetupService.java` | Company profile and logo read/write; setup changes and audit records | `companies`, `company_audit_events`, `accounts` | Company reads/writes use the authenticated `company_id`; audit events carry company and actor IDs. |
-| `EmailVerificationService.java` | Create and consume email verification tokens; set account verification state | `accounts`, `email_verification_tokens` | Token rows use JPA and globally unique token hashes; account changes still use JDBC with token account ID and require a company account. |
+| `EmailVerificationService.java` | Create and consume email verification tokens; set account verification state | `accounts`, `email_verification_tokens` | Token rows use JPA and globally unique token hashes; account changes use company-account checks and the token’s account ID. |
 | `EmployeeService.java` | Employee profiles, org links, tasks/templates, documents, leave policies and balances, goals, reviews, development, history, absences | `accounts`, `employee_profiles`, `org_departments`, `org_teams`, `org_locations`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks`, `employee_documents`, `leave_policies`, `company_leave_types`, `leave_requests`, `employee_leave_adjustments`, `employee_goals`, `performance_reviews`, `employee_development`, `employee_history`, `employee_absences`, `company_audit_events` | Employee reads and writes use authenticated company plus employee ID; organization and template lookups use company plus ID. Profile helper guards self/Owner access. Some shared account lookups use globally unique account ID and should retain explicit tenant verification during migration. |
 | `HrService.java` | Registration, identity/role/member records, lifecycle, org assignments, leave requests/reviews, holidays, audit, onboarding | `accounts`, `companies`, `employee_profiles`, `employee_absences`, `employee_history`, `leave_requests`, `company_leave_types`, `holidays`, `company_audit_events`, `org_departments`, `org_teams`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks` | Tenant lists and mutations use `company_id`; person queries use authenticated company plus ID. Registration and account-email collision checks are global by unique email/name/domain by design. The Platform Owner’s company list is platform-scoped. |
 | `InvitationController.java` | List and resend team invitations | `account_invitations`, `accounts` | Invitation list/resend is scoped to the Owner’s `company_id`; account join also includes company. |
-| `MfaService.java` | MFA enrollment, verification, recovery-code state | `accounts`, `mfa_recovery_codes` | Account MFA settings still use `JdbcClient`; recovery codes use `MfaRecoveryCodeRepository`. Recovery-code access is keyed by the authenticated account ID; company data is not returned. |
+| `MfaService.java` | MFA enrollment, verification, recovery-code state | `accounts`, `mfa_recovery_codes` | Recovery codes use `MfaRecoveryCodeRepository`; account MFA settings and recovery-code lookups are keyed by the authenticated account. Company data is not returned. |
 | `OnboardingReminderService.java` | Find due tasks and send reminder email | `onboarding_tasks`, `accounts`, `companies` | Scheduler selects company/task relationships and task/account joins include company IDs. |
 | `PasswordResetService.java` | Issue, resend, and consume password-reset/setup links; update invitations | `accounts`, `password_reset_tokens`, `account_invitations` | Token hash is globally unique; account update requires a company account and uses the token’s account ID. Invitation writes include company and account IDs. Rate limit is currently per account, not per IP. |
 | `PayrollService.java` | Attendance, recurring pay components, settings, monthly runs/items, totals, and payslips | `attendance_records`, `accounts`, `employee_pay_components`, `payroll_settings`, `payroll_runs`, `payroll_run_items`, `employee_profiles`, `companies` | Payroll run/item queries and writes include company ID; employee and component queries combine company and employee IDs. Payslip access filters by company and employee unless the actor is the Company Owner. |
 | `SecurityConfig.java` | Load login credentials and role state | `accounts` | Lookup uses the globally unique normalized email. Only credentials and account state are returned; tenant data is not loaded. |
 | `SecuritySessionController.java` | List company account sessions and revoke sessions | `accounts` plus Spring Security `SessionRegistry` | Account list and lookup use the authenticated Owner’s company ID; session registry operations then use that account principal. |
 
-Most controllers delegate to these services; `SecurityConfig` and `InvitationController` still contain direct `JdbcClient` access. `MfaRecoveryCodeRepository` and `EmailVerificationTokenRepository` are the first Spring Data repositories in the conversion.
+Most controllers delegate to these services. `SecurityConfig` and `InvitationController` use `JpaQueryExecutor`. `MfaRecoveryCodeRepository` and `EmailVerificationTokenRepository` are Spring Data repositories; the other complex service queries use JPA native SQL.
 
 ## Characterization and isolation tests in task 1a
 
@@ -46,12 +47,12 @@ The PostgreSQL integration suite is intended to preserve existing behavior befor
 8. Company A vs Company B profile, attendance, pay component, run/item, and payslip read/write isolation.
 9. Idempotent PostgreSQL schema initialization: run `schema.sql` on a fresh schema and again after inserting legacy data, confirming the existing row remains.
 
-Workflow characterization tests use public API requests. The schema initialization test uses SQL against an isolated PostgreSQL schema. Testcontainers uses PostgreSQL 18 to match the current Neon database major version.
+Workflow characterization tests use public API requests against the isolated test schema. The schema initialization test uses a second isolated schema within the same Neon `PayLume` database.
 
 ## Schema update cautions
 
 - Preserve table and column names. Schema changes must be additive and idempotent so the startup script can update the single configured database without dropping existing data.
 - Keep legacy payroll totals and payslip fields readable when separate named payroll lines are introduced. Paid historical runs are immutable snapshots.
 - Keep every tenant repository/query company-scoped. For each migrated API, characterize both the allowed same-company operation and a cross-company denied/not-found operation.
-- Do not combine JDBC and JPA writes/reads for a migrated table inside one transaction. Move the table’s full transactional access boundary together and retain PostgreSQL tests before committing.
+- Keep all writes within JPA-managed transactions and retain PostgreSQL tests before committing.
 - Before deploying schema changes to the hosted database, verify the datasource target and take a backup. Keep the database URL and credentials out of source control and logs.
