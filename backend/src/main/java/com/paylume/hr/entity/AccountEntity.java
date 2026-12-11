@@ -41,8 +41,6 @@ public class AccountEntity {
     private String offboardingReason;
     @Column(name = "leave_until", nullable = true)
     private LocalDate leaveUntil;
-    @Column(name = "email_verified", nullable = false)
-    private Boolean emailVerified;
     @Column(name = "mfa_enabled", nullable = false)
     private Boolean mfaEnabled;
     @Column(name = "mfa_secret_encrypted", nullable = true)
@@ -84,8 +82,6 @@ public class AccountEntity {
     public void setOffboardingReason(String offboardingReason) { this.offboardingReason = offboardingReason; }
     public LocalDate getLeaveUntil() { return leaveUntil; }
     public void setLeaveUntil(LocalDate leaveUntil) { this.leaveUntil = leaveUntil; }
-    public Boolean getEmailVerified() { return emailVerified; }
-    public void setEmailVerified(Boolean emailVerified) { this.emailVerified = emailVerified; }
     public Boolean getMfaEnabled() { return mfaEnabled; }
     public void setMfaEnabled(Boolean mfaEnabled) { this.mfaEnabled = mfaEnabled; }
     public String getMfaSecretEncrypted() { return mfaSecretEncrypted; }

@@ -36,9 +36,7 @@ class HrController {
                         @NotBlank @Size(min = 12, max = 72) String passwordConfirmation,
                         @AssertTrue boolean termsAccepted, @AssertTrue boolean privacyAccepted) {}
     record RegistrationCheckInput(@NotBlank @Size(max = 120) String company, @NotBlank @Email @Size(max = 254) String email) {}
-    record VerifyEmail(@NotBlank @Size(max = 128) String token) {}
-    record ResendVerification(@NotBlank @Email @Size(max = 254) String email) {}
-    record RegistrationResult(boolean verificationEmailSent) {}
+    record RegistrationResult(String accountId) {}
     record NewPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
                      @NotNull HrService.Role role,
                      @Size(max = 36) String managerId, LocalDate startDate,
@@ -74,13 +72,11 @@ class HrController {
 
     private final HrService hr;
     private final PasswordResetService passwordResets;
-    private final EmailVerificationService emailVerifications;
     private final SessionRegistry sessions;
 
-    HrController(HrService hr, PasswordResetService passwordResets, EmailVerificationService emailVerifications, SessionRegistry sessions) {
+    HrController(HrService hr, PasswordResetService passwordResets, SessionRegistry sessions) {
         this.hr = hr;
         this.passwordResets = passwordResets;
-        this.emailVerifications = emailVerifications;
         this.sessions = sessions;
     }
 
@@ -99,21 +95,12 @@ class HrController {
     @ResponseStatus(CREATED)
     RegistrationResult register(@Valid @RequestBody Registration input) {
         String accountId = hr.register(input.company(), input.name(), input.email(), input.password(), input.passwordConfirmation());
-        return new RegistrationResult(emailVerifications.send(accountId));
+        return new RegistrationResult(accountId);
     }
 
     @PostMapping("/registration/check")
     HrService.RegistrationCheck checkRegistration(@Valid @RequestBody RegistrationCheckInput input) {
         return hr.checkRegistration(input.company(), input.email());
-    }
-
-    @PostMapping("/email/verification/confirm")
-    @ResponseStatus(NO_CONTENT)
-    void verifyEmail(@Valid @RequestBody VerifyEmail input) { emailVerifications.verify(input.token()); }
-
-    @PostMapping("/email/verification/resend")
-    Map<String, String> resendVerification(@Valid @RequestBody ResendVerification input) {
-        return Map.of("message", emailVerifications.resend(input.email()));
     }
 
     @GetMapping("/me")

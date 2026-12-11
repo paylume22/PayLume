@@ -23,7 +23,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -63,7 +62,7 @@ import org.springframework.test.web.servlet.MvcResult;
 @AutoConfigureMockMvc
 class RegistrationAndSetupIntegrationTest {
     private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
-    private static final Pattern LINK_TOKEN = Pattern.compile("\\?(?:verify|reset)=([A-Za-z0-9_-]+)");
+    private static final Pattern LINK_TOKEN = Pattern.compile("\\?reset=([A-Za-z0-9_-]+)");
 
     private static final TestDatabase TEST_DATABASE = TestDatabase.create();
 
@@ -163,7 +162,7 @@ class RegistrationAndSetupIntegrationTest {
     }
 
     @Test
-    void registrationVerificationMfaSetupInvitationsAndManagerAuthorizationWorkTogether() throws Exception {
+    void registrationMfaSetupInvitationsAndManagerAuthorizationWorkTogether() throws Exception {
         String ownerEmail = "owner@paylume.test";
         String ownerPassword = "CompanyOwnerPassword-123";
 
@@ -174,17 +173,10 @@ class RegistrationAndSetupIntegrationTest {
         MvcResult registered = mvc.perform(post("/api/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new Registration("Northwind Studio", "Ari Owner", ownerEmail,
                                 ownerPassword, ownerPassword, true, true))))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.verificationEmailSent").value(true)).andReturn();
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.accountId").isNotEmpty()).andReturn();
         assertNotNull(registered.getResponse().getContentAsString());
-        List<SimpleMailMessage> delivered = new ArrayList<>();
+        verify(mail, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any(SimpleMailMessage.class));
         org.mockito.ArgumentCaptor<SimpleMailMessage> mailCapture = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mail).send(mailCapture.capture());
-        delivered.add(mailCapture.getValue());
-
-        String ownerVerificationToken = tokenFrom(delivered.get(0).getText());
-        mvc.perform(post("/api/email/verification/confirm").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new TokenBody(ownerVerificationToken))))
-                .andExpect(status().isNoContent());
 
         MockHttpSession ownerSession = login(ownerEmail, ownerPassword);
         mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().is(428));
@@ -225,8 +217,8 @@ class RegistrationAndSetupIntegrationTest {
 
         mvc.perform(post("/api/invitations/" + invitationId(ownerSession) + "/resend").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string("true"));
-        verify(mail, atLeast(3)).send(mailCapture.capture());
-        delivered = mailCapture.getAllValues();
+        verify(mail, atLeast(2)).send(mailCapture.capture());
+        List<SimpleMailMessage> delivered = mailCapture.getAllValues();
         String managerSetupToken = tokenFrom(delivered.get(delivered.size() - 1).getText());
 
         mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -309,7 +301,7 @@ class RegistrationAndSetupIntegrationTest {
         String employeeInvitationId = findAccount(invitations, "employee@paylume.test");
         mvc.perform(post("/api/invitations/" + employeeInvitationId + "/resend").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk());
-        verify(mail, atLeast(5)).send(mailCapture.capture());
+        verify(mail, atLeast(4)).send(mailCapture.capture());
         delivered = mailCapture.getAllValues();
         String employeeSetupToken = tokenFrom(delivered.get(delivered.size() - 1).getText());
         mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -377,15 +369,6 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new Registration("Isolation Workspace B", "Owner B", ownerBEmail,
                                 ownerPassword, ownerPassword, true, true))))
                 .andExpect(status().isCreated());
-        org.mockito.ArgumentCaptor<SimpleMailMessage> registrations = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
-        verify(mail, atLeast(2)).send(registrations.capture());
-        List<SimpleMailMessage> messages = registrations.getAllValues();
-        mvc.perform(post("/api/email/verification/confirm").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new TokenBody(tokenFrom(messages.get(0).getText())))))
-                .andExpect(status().isNoContent());
-        mvc.perform(post("/api/email/verification/confirm").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new TokenBody(tokenFrom(messages.get(messages.size() - 1).getText())))))
-                .andExpect(status().isNoContent());
         MockHttpSession ownerASession = login(ownerAEmail, ownerPassword);
         MockHttpSession ownerBSession = login(ownerBEmail, ownerPassword);
         confirmMfa(ownerAEmail, ownerASession, beginMfa(ownerASession));
@@ -508,7 +491,6 @@ class RegistrationAndSetupIntegrationTest {
     private record RegistrationCheck(String company, String email) {}
     private record Registration(String company, String name, String email, String password, String passwordConfirmation,
                                 boolean termsAccepted, boolean privacyAccepted) {}
-    private record TokenBody(String token) {}
     private record NewPerson(String name, String email, String role, String managerId,
                              java.time.LocalDate startDate, String jobTitle, String department,
                              String departmentId, String teamId, String locationId) {

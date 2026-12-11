@@ -150,7 +150,6 @@ class PasswordResetService {
         String passwordHash = passwords.encode(validatePassword(replacement));
         AccountEntity account = accounts.findById(stored.getAccountId()).filter(this::isActiveCompanyAccount).orElseThrow(this::invalidToken);
         account.setPasswordHash(passwordHash);
-        account.setEmailVerified(true);
         accounts.save(account);
         stored.setUsedAt(now);
         resetTokens.save(stored);

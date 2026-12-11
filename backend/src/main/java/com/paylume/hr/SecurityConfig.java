@@ -20,8 +20,6 @@ import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 @Configuration
 class SecurityConfig {
-    record LoginAccount(String email, String passwordHash, String role, String employmentStatus, boolean emailVerified) {}
-
     @Bean
     SessionRegistry sessionRegistry() {
         return new SessionRegistryImpl();
@@ -42,7 +40,7 @@ class SecurityConfig {
         return email -> accounts.findByEmailIgnoreCase(email.strip().toLowerCase(Locale.ROOT))
                 .map(account -> User.withUsername(account.getEmail())
                         .password(account.getPasswordHash())
-                        .disabled("OFFBOARDED".equals(account.getEmploymentStatus()) || !Boolean.TRUE.equals(account.getEmailVerified()))
+                        .disabled("OFFBOARDED".equals(account.getEmploymentStatus()))
                         .roles(account.getRole()).build())
                 .orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
@@ -54,7 +52,7 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/terms.html", "/privacy.html", "/swagger.html", "/assets/**",
                                 "/api/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/registration/check", "/api/email/verification/confirm", "/api/email/verification/resend").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/registration/check").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/company-profile/logo")
                                 .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")

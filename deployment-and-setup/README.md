@@ -67,7 +67,7 @@ docker run --rm -p 8080:8080 -e PAYLUME_OWNER_EMAIL -e PAYLUME_OWNER_PASSWORD -v
 | `DATABASE_PASSWORD` | Neon database password |
 | `PAYLUME_OWNER_EMAIL` | Your platform owner email for first startup |
 | `PAYLUME_OWNER_PASSWORD` | Your first owner password |
-| `SMTP_HOST` | SMTP server host used to deliver email verification, invitations, password resets, and onboarding reminders |
+| `SMTP_HOST` | SMTP server host for email invitations, password resets, and onboarding reminders; setup is deferred during feature development |
 | `SMTP_PORT` | SMTP submission port, usually `587` |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | SMTP credentials from your email provider |
 | `PAYLUME_MAIL_FROM` | Verified sender address for PayLume emails |
@@ -78,7 +78,7 @@ docker run --rm -p 8080:8080 -e PAYLUME_OWNER_EMAIL -e PAYLUME_OWNER_PASSWORD -v
 
 Render free web services sleep after 15 minutes of inactivity, use a monthly allowance, and have an ephemeral filesystem. Neon keeps business data outside that filesystem and has its own free-tier quotas. Confirm quotas in the provider dashboards before using the pilot. [Render free tier](https://render.com/docs/free) · [Render Blueprints](https://render.com/docs/blueprint-spec) · [Neon free plan](https://neon.com/blog/neon-free-plan-1-gb-per-project)
 
-The Terms of Service and Privacy Policy shown during registration are draft pages for review. Complete and approve them, along with operator contact and privacy details, before opening registration to production users. SMTP must be configured for email verification and team invitation/password setup links. Generate a long random `PAYLUME_MFA_ENCRYPTION_KEY` (for example, `openssl rand -base64 48`) and configure it before Owners or Managers sign in; MFA secrets are encrypted using this key, so losing or rotating it prevents users from verifying their existing authenticator.
+The Terms of Service and Privacy Policy shown during registration are draft pages for review. Complete and approve them, along with operator contact and privacy details, before opening registration to production users. Company registration works without email verification or SMTP. SMTP configuration for team invitations, password reset, and onboarding reminders is deferred during feature development. Generate a long random `PAYLUME_MFA_ENCRYPTION_KEY` (for example, `openssl rand -base64 48`) and configure it before Owners or Managers sign in; MFA secrets are encrypted using this key, so losing or rotating it prevents users from verifying their existing authenticator.
 
 The JDBC URL verifies Neon’s server identity with Java’s trust store. [pgJDBC TLS settings](https://jdbc.postgresql.org/documentation/use/) · [Java SSL factory](https://jdbc.postgresql.org/documentation/publicapi/org/postgresql/ssl/DefaultJavaSSLFactory.html)
 

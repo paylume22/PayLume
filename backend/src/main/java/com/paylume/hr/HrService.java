@@ -150,7 +150,6 @@ class HrService {
                 .param("domain", domain).param("id", companyId).update();
         String adminId = id();
         createAccount(adminId, companyId, null, name, normalizedEmail, password, Role.COMPANY_ADMIN);
-        jpa.sql("UPDATE accounts SET email_verified = FALSE WHERE id = :id").param("id", adminId).update();
         audit(companyId, adminId, AuditAction.COMPANY_REGISTERED, companyId, company.strip());
         return adminId;
     }
@@ -220,7 +219,6 @@ class HrService {
         };
         String accountId = id();
         createAccount(accountId, admin.companyId(), reviewer, name, email, randomPassword(), role);
-        jpa.sql("UPDATE accounts SET email_verified = FALSE WHERE id = :id").param("id", accountId).update();
         if (role == Role.EMPLOYEE) {
             jpa.sql("""
                     UPDATE accounts SET employment_status = 'ONBOARDING', start_date = :startDate,

@@ -46,7 +46,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     )
 );
 
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_secret_encrypted TEXT;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_pending_secret_encrypted TEXT;
@@ -61,16 +60,6 @@ CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
     used_at TIMESTAMP WITH TIME ZONE,
     UNIQUE (account_id, code_hash)
 );
-
-CREATE TABLE IF NOT EXISTS email_verification_tokens (
-    id VARCHAR(36) PRIMARY KEY,
-    account_id VARCHAR(36) NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    token_hash VARCHAR(64) NOT NULL UNIQUE,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    used_at TIMESTAMP WITH TIME ZONE
-);
-CREATE INDEX IF NOT EXISTS email_verification_by_account ON email_verification_tokens(account_id, created_at);
 
 CREATE TABLE IF NOT EXISTS account_invitations (
     id VARCHAR(36) PRIMARY KEY,

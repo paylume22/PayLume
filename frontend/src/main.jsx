@@ -143,30 +143,20 @@ function ActionForm({ children, onSave, button, className = '', onSuccess, succe
 function Auth({ onLogin, onMfaRequired }) {
   const [mode, setMode] = useState(() => {
     const params = new URLSearchParams(window.location.search)
-    return params.has('verify') ? 'verify' : params.has('reset') ? 'reset' : 'login'
+    if (params.has('verify')) window.history.replaceState({}, '', window.location.pathname)
+    return params.has('reset') ? 'reset' : 'login'
   })
   const [notice, setNotice] = useState('')
-  const [pendingVerificationEmail, setPendingVerificationEmail] = useState('')
   const register = mode === 'register'
   const resetToken = new URLSearchParams(window.location.search).get('reset') || ''
-  const verifyToken = new URLSearchParams(window.location.search).get('verify') || ''
-  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : mode === 'verify' ? 'Verify your email' : 'Sign in'
+  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Sign in'
   const description = register ? 'Create your company workspace and become its Company Owner.'
     : mode === 'forgot' ? 'Enter your work email and we’ll send a reset link if an active company account matches it.'
-      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : mode === 'verify' ? 'Confirming your email address…' : 'Use your work email to access your workspace.'
-
-  useEffect(() => {
-    if (mode !== 'verify' || !verifyToken) return
-    api('/email/verification/confirm', { method: 'POST', body: { token: verifyToken } })
-      .then(() => { setMode('login'); setNotice('Email verified. Sign in to continue setting up PayLume.') })
-      .catch((failure) => { setMode('login'); setNotice(failure.message) })
-      .finally(() => window.history.replaceState({}, '', window.location.pathname))
-  }, [mode, verifyToken])
+      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : 'Use your work email to access your workspace.'
 
   function backToLogin() {
     setMode('login')
     setNotice('')
-    setPendingVerificationEmail('')
     if (window.location.search) window.history.replaceState({}, '', window.location.pathname)
   }
 
@@ -186,24 +176,11 @@ function Auth({ onLogin, onMfaRequired }) {
     </section>
     <section className="auth-form">
       <div className="auth-card">
-        {mode === 'verification-pending' ? <>
-          <span className="auth-card-eyebrow">COMPANY WORKSPACE</span>
-          <h2>Check your email</h2>
-          <p className="muted">We sent a verification link to activate your workspace. Open the link in that email before signing in.</p>
-          <div className="verification-address">{pendingVerificationEmail}</div>
-          {notice && <p className="feedback success" role="status">{notice}</p>}
-          <ActionForm className="verification-resend-form" button="Resend verification email"
-            successMessage="If this workspace still needs verification, a fresh link will be sent when email delivery is available."
-            onSave={(values) => api('/email/verification/resend', { method: 'POST', body: { email: values.email } })}>
-            <input type="hidden" name="email" value={pendingVerificationEmail} />
-          </ActionForm>
-          <div className="auth-links"><button className="text-button" onClick={backToLogin}>Back to sign in</button></div>
-        </> : <>
-          <span className="auth-card-eyebrow">{register ? 'COMPANY SETUP' : mode === 'login' ? 'YOUR SECURE WORKSPACE' : 'ACCOUNT SUPPORT'}</span>
+        <span className="auth-card-eyebrow">{register ? 'COMPANY SETUP' : mode === 'login' ? 'YOUR SECURE WORKSPACE' : 'ACCOUNT SUPPORT'}</span>
           <h2>{title}</h2>
           <p className="muted">{description}</p>
           {notice && <p className="feedback success" role="status">{notice}</p>}
-          {mode !== 'verify' && <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : 'Sign in'}
+          <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : 'Sign in'}
             successMessage={mode === 'forgot' ? 'If an active company account matches that email, a password reset link will be sent.' : 'Saved.'}
             onSuccess={mode === 'reset' ? () => { backToLogin(); setNotice('Your password was reset. Sign in with the new password.') } : undefined}
             onSave={async (values) => {
@@ -218,18 +195,21 @@ function Auth({ onLogin, onMfaRequired }) {
               if (register) {
                 const matches = await api('/registration/check', { method: 'POST', body: { company: values.company, email: values.email.trim() } })
                 if (matches.duplicateName) throw new Error('A workspace with this company name already exists. Ask its Company Owner to invite you, or sign in.')
-                const registration = await api('/register', { method: 'POST', body: {
+                await api('/register', { method: 'POST', body: {
                   ...values,
                   termsAccepted: values.termsAccepted === 'on',
                   privacyAccepted: values.privacyAccepted === 'on',
                 } })
-                setPendingVerificationEmail(values.email.trim())
-                setMode('verification-pending')
-                setNotice(matches.matchingDomain
-                  ? `${registration.verificationEmailSent ? 'Workspace created. Check your inbox to verify your email.' : 'Workspace created, but the verification email could not be delivered. You can retry below.'} A workspace may already use this email domain; if you meant to join it, ask its Company Owner for an invitation.`
-                  : registration.verificationEmailSent
-                    ? 'Workspace created. Check your inbox and spam folder to verify your email.'
-                    : 'Workspace created, but the verification email could not be delivered. You can retry below.')
+                try {
+                  const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
+                  await api('/login', { method: 'POST', body })
+                  const mfa = await api('/mfa/status')
+                  if (mfa.mfaRequired && !mfa.verified) { onMfaRequired(); return }
+                  onLogin(await api('/me'))
+                } catch {
+                  setMode('login')
+                  setNotice('Your workspace is ready. Sign in with the email and password you just registered.')
+                }
                 return
               }
               const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
@@ -251,7 +231,7 @@ function Auth({ onLogin, onMfaRequired }) {
                 <label><input type="checkbox" name="privacyAccepted" required /><span>I have read the <a href="/privacy.html" target="_blank" rel="noreferrer">draft Privacy Policy</a>.</span></label>
               </div>
             </>}
-          </ActionForm>}
+          </ActionForm>
           <div className="auth-links">
             {mode === 'login' && <div className="auth-help-links">
               <button className="text-button" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>
@@ -266,7 +246,6 @@ function Auth({ onLogin, onMfaRequired }) {
               </button>
             </div>
           </div>
-        </>}
       </div>
     </section>
   </main>

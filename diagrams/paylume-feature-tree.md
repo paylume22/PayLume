@@ -4,7 +4,7 @@ This is the detailed feature inventory. For a step-by-step view, start at the [d
 
 ## 1. Company registration and user setup
 
-Registering a company checks for a duplicate workspace, records acceptance of the draft Terms of Service and Privacy Policy, creates the Company Owner, and emails a verification link. The Owner must verify their email before sign-in. Guided setup saves progress across the company profile and logo, organization structure, and first team members. The Platform Owner is a separate platform-level account.
+Registering a company checks for a duplicate workspace, records acceptance of the draft Terms of Service and Privacy Policy, creates the Company Owner, and signs them in without waiting for email verification. Guided setup saves progress across the company profile and logo, organization structure, and first team members. The Platform Owner is a separate platform-level account.
 
 ```mermaid
 flowchart TD
@@ -100,7 +100,7 @@ PayLume
 │   ├── Multi-company accounts and role-based access
 │   ├── Session authentication, CSRF protection, password change
 │   ├── Email-based forgot-password and one-time reset links
-│   ├── Owner email verification and matching-workspace checks
+│   ├── Matching-workspace checks; registration does not require email verification
 │   ├── TOTP MFA with one-time recovery codes for Owners and Managers
 │   ├── Email invitations with delivery status and resend
 │   ├── Company Owner session review and account-wide session revocation

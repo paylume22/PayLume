@@ -43,8 +43,6 @@ button.primary, button.secondary { padding: .72rem 1rem; border-radius: 8px; fon
 .auth-card h2 { font-size: 2rem; letter-spacing: -.045em; margin-bottom: .6rem; }
 .auth-card .field { margin: .9rem 0; }
 .auth-card .primary { width: 100%; }
-.verification-address { overflow-wrap: anywhere; margin: 1rem 0; padding: .8rem .9rem; color: #264c39; background: #f2f6ef; border: 1px solid #e2eade; border-radius: 8px; font-weight: 650; }
-.verification-resend-form { margin-top: 1rem; }
 .mfa-shell { min-height: 100svh; display: grid; justify-items: center; align-content: center; gap: 1.5rem; padding: 1.5rem; }
 .mfa-shell > .panel { width: min(100%, 34rem); margin: 0; }
 .mfa-secret { background: #edf3e8; border: 1px dashed #91a786; border-radius: 8px; padding: 1rem; overflow-wrap: anywhere; font-size: 1.1rem; letter-spacing: .08em; }

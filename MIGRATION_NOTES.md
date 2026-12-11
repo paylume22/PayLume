@@ -9,9 +9,9 @@ The application uses Spring Data JPA for persistence. Token tables use JPA entit
 - `application.properties` defaults to file-backed H2 (`jdbc:h2:file:./data/paylume`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is a runtime dependency.
 - PostgreSQL integration tests connect to the Neon development database using `PAYLUME_TEST_DATABASE_JDBC_URL`, `PAYLUME_TEST_DATABASE_USER`, and `PAYLUME_TEST_DATABASE_PASSWORD`. Each test run creates a unique schema and drops only that schema afterward.
 - Run those integration tests with `mvn -f backend/pom.xml test` after setting all three `PAYLUME_TEST_DATABASE_*` variables. The container image build compiles test sources but skips test execution because its build environment does not receive the isolated Neon test credentials.
-- Spring Data JPA is the application persistence layer. `mfa_recovery_codes` and `email_verification_tokens` use JPA repositories; parameterized native queries run through `JpaQueryExecutor`. There is no direct JDBC client or `java.sql.Connection` in production code.
+- Spring Data JPA is the application persistence layer. `mfa_recovery_codes` and `password_reset_tokens` use JPA repositories; parameterized native queries run through `JpaQueryExecutor`. Company registration does not use email-verification tokens. There is no direct JDBC client or `java.sql.Connection` in production code.
 - Services generally mark writes `@Transactional`; reads are not consistently marked `readOnly = true`. JPA queries participate in the Spring-managed datasource transaction.
-- IDs are UUID strings. Multi-tenant tables generally carry `company_id`; account email and reset/verification token hashes are globally unique lookup keys.
+- IDs are UUID strings. Multi-tenant tables generally carry `company_id`; account email and password-reset token hashes are globally unique lookup keys.
 
 ## Application access inventory
 
@@ -20,7 +20,6 @@ Company scoping below describes the predicates/joins used by the service for ten
 | File | Access purpose | Tables touched | Company-scope pattern |
 | --- | --- | --- | --- |
 | `CompanySetupService.java` | Company profile and logo read/write; setup changes and audit records | `companies`, `company_audit_events`, `accounts` | Company reads/writes use the authenticated `company_id`; audit events carry company and actor IDs. |
-| `EmailVerificationService.java` | Create and consume email verification tokens; set account verification state | `accounts`, `email_verification_tokens` | Token rows use JPA and globally unique token hashes; account changes use company-account checks and the token’s account ID. |
 | `EmployeeService.java` | Employee profiles, org links, tasks/templates, documents, leave policies and balances, goals, reviews, development, history, absences | `accounts`, `employee_profiles`, `org_departments`, `org_teams`, `org_locations`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks`, `employee_documents`, `leave_policies`, `company_leave_types`, `leave_requests`, `employee_leave_adjustments`, `employee_goals`, `performance_reviews`, `employee_development`, `employee_history`, `employee_absences`, `company_audit_events` | Employee reads and writes use authenticated company plus employee ID; organization and template lookups use company plus ID. Profile helper guards self/Owner access. Some shared account lookups use globally unique account ID and should retain explicit tenant verification during migration. |
 | `HrService.java` | Registration, identity/role/member records, lifecycle, org assignments, leave requests/reviews, holidays, audit, onboarding | `accounts`, `companies`, `employee_profiles`, `employee_absences`, `employee_history`, `leave_requests`, `company_leave_types`, `holidays`, `company_audit_events`, `org_departments`, `org_teams`, `onboarding_templates`, `onboarding_template_items`, `onboarding_tasks` | Tenant lists and mutations use `company_id`; person queries use authenticated company plus ID. Registration and account-email collision checks are global by unique email/name/domain by design. The Platform Owner’s company list is platform-scoped. |
 | `InvitationController.java` | List and resend team invitations | `account_invitations`, `accounts` | Invitation list/resend is scoped to the Owner’s `company_id`; account join also includes company. |
@@ -31,13 +30,13 @@ Company scoping below describes the predicates/joins used by the service for ten
 | `SecurityConfig.java` | Load login credentials and role state | `accounts` | Lookup uses the globally unique normalized email. Only credentials and account state are returned; tenant data is not loaded. |
 | `SecuritySessionController.java` | List company account sessions and revoke sessions | `accounts` plus Spring Security `SessionRegistry` | Account list and lookup use the authenticated Owner’s company ID; session registry operations then use that account principal. |
 
-Most controllers delegate to these services. `SecurityConfig` and `InvitationController` use `JpaQueryExecutor`. `MfaRecoveryCodeRepository` and `EmailVerificationTokenRepository` are Spring Data repositories; the other complex service queries use JPA native SQL.
+Most controllers delegate to these services. `SecurityConfig` and `InvitationController` use `JpaQueryExecutor`. `MfaRecoveryCodeRepository` and `PasswordResetTokenRepository` are Spring Data repositories; the other complex service queries use JPA native SQL.
 
 ## Characterization and isolation tests in task 1a
 
 The PostgreSQL integration suite is intended to preserve existing behavior before schema or persistence changes:
 
-1. Registration, email verification, MFA enrollment, guided setup, invitations, and Manager authorization.
+1. Registration without email verification, MFA enrollment, guided setup, invitations, and Manager authorization.
 2. Employee profile compensation persistence and activation.
 3. Attendance creation and Manager/team visibility, including half-day LOP calculation.
 4. Monthly payroll totals, configured Karnataka professional tax and LWF, recurring earning/deduction totals, draft adjustment, approval, and paid state.

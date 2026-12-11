@@ -63,7 +63,15 @@ paths:
                     termsAccepted: { type: boolean, enum: [true] }
                     privacyAccepted: { type: boolean, enum: [true] }
       responses:
-        '201': { description: Company workspace created; owner must verify their email before sign-in }
+        '201':
+          description: Company workspace and Company Owner created; sign-in does not require email verification
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountId]
+                properties:
+                  accountId: { type: string, format: uuid }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -85,33 +93,6 @@ paths:
                 email: { type: string, format: email, maxLength: 254 }
       responses:
         '200': { description: Duplicate name and matching business-domain indicators; no company details are disclosed }
-  /api/email/verification/confirm:
-    post:
-      tags: [Session]
-      summary: Verify a Company Owner email using a one-time link token
-      security: []
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [token], properties: { token: { type: string, maxLength: 128 } } }
-      responses:
-        '204': { description: Email verified }
-        '400': { $ref: '#/components/responses/BadRequest' }
-  /api/email/verification/resend:
-    post:
-      tags: [Session]
-      summary: Resend a Company Owner email verification link
-      security: []
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [email], properties: { email: { type: string, format: email } } }
-      responses:
-        '200': { description: Generic response that does not reveal account existence }
   /api/company-profile:
     get:
       tags: [Company setup]
