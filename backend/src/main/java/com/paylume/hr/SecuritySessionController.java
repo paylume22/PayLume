@@ -6,6 +6,8 @@ import java.security.Principal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.repository.AccountRepository;
 
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.session.SessionRegistry;
@@ -26,12 +28,12 @@ class SecuritySessionController {
                           int activeSessions, OffsetDateTime lastActiveAt) {}
 
     private final HrService hr;
-    private final JpaQueryExecutor jpa;
+    private final AccountRepository accounts;
     private final SessionRegistry sessions;
 
-    SecuritySessionController(HrService hr, JpaQueryExecutor jpa, SessionRegistry sessions) {
+    SecuritySessionController(HrService hr, AccountRepository accounts, SessionRegistry sessions) {
         this.hr = hr;
-        this.jpa = jpa;
+        this.accounts = accounts;
         this.sessions = sessions;
     }
 
@@ -39,8 +41,8 @@ class SecuritySessionController {
     List<SessionSummary> list(Principal principal) {
         HrService.Person actor = hr.person(principal.getName());
         requireOwner(actor);
-        List<Member> members = jpa.sql("SELECT id, name, email, role FROM accounts WHERE company_id = :company ORDER BY name, id")
-                .param("company", actor.companyId()).query(Member.class).list();
+        List<Member> members = accounts.findAllByCompanyIdOrderByNameAscIdAsc(actor.companyId()).stream()
+                .map(this::member).toList();
         return members.stream().map(member -> {
             List<org.springframework.security.core.session.SessionInformation> active = sessionsFor(member.email());
             OffsetDateTime last = active.stream().map(session -> OffsetDateTime.ofInstant(
@@ -57,8 +59,7 @@ class SecuritySessionController {
         if (actor.id().equals(accountId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use Sign out to end your own session.");
         }
-        Member member = jpa.sql("SELECT id, name, email, role FROM accounts WHERE id = :id AND company_id = :company")
-                .param("id", accountId).param("company", actor.companyId()).query(Member.class).optional()
+        Member member = accounts.findByIdAndCompanyId(accountId, actor.companyId()).map(this::member)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company account not found."));
         sessionsFor(member.email()).forEach(org.springframework.security.core.session.SessionInformation::expireNow);
     }
@@ -68,6 +69,10 @@ class SecuritySessionController {
                 .filter(user -> user instanceof UserDetails details && details.getUsername().equalsIgnoreCase(email))
                 .flatMap(user -> sessions.getAllSessions(user, false).stream())
                 .filter(session -> !session.isExpired()).toList();
+    }
+
+    private Member member(AccountEntity account) {
+        return new Member(account.getId(), account.getName(), account.getEmail(), account.getRole());
     }
 
     private void requireOwner(HrService.Person actor) {

@@ -2,6 +2,7 @@ package com.paylume.hr;
 
 import jakarta.servlet.DispatcherType;
 import java.util.Locale;
+import com.paylume.hr.repository.AccountRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -37,14 +38,12 @@ class SecurityConfig {
     }
 
     @Bean
-    UserDetailsService users(JpaQueryExecutor jpa) {
-        return email -> jpa.sql("SELECT email, password_hash, role, employment_status, email_verified FROM accounts WHERE email = :email")
-                .param("email", email.strip().toLowerCase(Locale.ROOT))
-                .query(LoginAccount.class).optional()
-                .map(account -> User.withUsername(account.email())
-                        .password(account.passwordHash())
-                        .disabled("OFFBOARDED".equals(account.employmentStatus()) || !account.emailVerified())
-                        .roles(account.role()).build())
+    UserDetailsService users(AccountRepository accounts) {
+        return email -> accounts.findByEmailIgnoreCase(email.strip().toLowerCase(Locale.ROOT))
+                .map(account -> User.withUsername(account.getEmail())
+                        .password(account.getPasswordHash())
+                        .disabled("OFFBOARDED".equals(account.getEmploymentStatus()) || !Boolean.TRUE.equals(account.getEmailVerified()))
+                        .roles(account.getRole()).build())
                 .orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
 
@@ -75,11 +74,16 @@ class SecurityConfig {
                         .requestMatchers("/api/mfa", "/api/mfa/**").hasAnyRole("COMPANY_ADMIN", "MANAGER", "OWNER")
                         .requestMatchers("/api/invitations", "/api/invitations/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/attendance").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers(HttpMethod.GET, "/api/attendance/month", "/api/attendance/history").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers(HttpMethod.GET, "/api/attendance/readiness").hasAnyRole("COMPANY_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/attendance/confirm").hasAnyRole("COMPANY_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/attendance/reopen").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/attendance/my").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers(HttpMethod.PUT, "/api/people/*/attendance").hasAnyRole("COMPANY_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.GET, "/api/people/*/pay-components").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers(HttpMethod.POST, "/api/people/*/pay-components").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/pay-components/*").hasRole("COMPANY_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/attendance-readiness").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/settings", "/api/payroll/runs", "/api/payroll/runs/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/my-payslips", "/api/payroll/payslips/*").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/my-tasks").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")

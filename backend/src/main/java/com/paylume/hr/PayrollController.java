@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 class PayrollController {
     record AttendanceRequest(@NotNull LocalDate workDate, LocalTime checkIn, LocalTime checkOut,
                              String status, @Size(max = 500) String note) {}
+    record ReopenAttendanceRequest(@Size(max = 500) String reason) {}
     record SettingsRequest(@Size(max = 160) String legalName, String stateCode, String currency,
                            @NotNull @DecimalMin("0.01") BigDecimal lopDayDivisor, Boolean ptEnabled,
                            @NotNull @DecimalMin("0.0") BigDecimal ptSalaryThreshold,
@@ -53,6 +54,32 @@ class PayrollController {
     List<PayrollService.AttendanceRecord> attendance(Principal principal,
             @RequestParam(defaultValue = "2026") int year, @RequestParam(defaultValue = "1") int month) {
         return payroll.attendance(me(principal), year, month);
+    }
+
+    @GetMapping("/attendance/month")
+    PayrollService.AttendanceMonth attendanceMonth(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.attendanceMonth(me(principal), year, month);
+    }
+
+    @GetMapping("/attendance/history")
+    List<PayrollService.AttendanceEdit> attendanceHistory(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.attendanceHistory(me(principal), year, month);
+    }
+
+    @GetMapping("/attendance/readiness")
+    PayrollService.AttendanceReadiness attendanceTeamReadiness(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.attendanceTeamReadiness(me(principal), year, month);
+    }
+
+    @PostMapping("/attendance/confirm")
+    PayrollService.AttendanceMonth confirmAttendance(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.confirmAttendance(me(principal), year, month);
+    }
+
+    @PostMapping("/attendance/reopen")
+    PayrollService.AttendanceMonth reopenAttendance(Principal principal, @RequestParam int year, @RequestParam int month,
+            @Valid @RequestBody ReopenAttendanceRequest request) {
+        return payroll.reopenAttendance(me(principal), year, month, request.reason());
     }
 
     @PutMapping("/attendance/my")
@@ -95,13 +122,18 @@ class PayrollController {
     @GetMapping("/payroll/runs")
     List<PayrollService.PayrollRun> runs(Principal principal) { return payroll.runs(me(principal)); }
 
+    @GetMapping("/payroll/attendance-readiness")
+    PayrollService.AttendanceReadiness attendanceReadiness(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.attendanceReadiness(me(principal), year, month);
+    }
+
     @PostMapping("/payroll/runs")
     @ResponseStatus(HttpStatus.CREATED)
     PayrollService.PayrollRun createRun(Principal principal, @RequestBody RunRequest input) {
-        return payroll.createRun(me(principal), input.year(), input.month());
+        return payroll.createRun(me(principal), input.year(), input.month(), Boolean.TRUE.equals(input.acknowledgeUnconfirmedAttendance()));
     }
 
-    record RunRequest(int year, int month) {}
+    record RunRequest(int year, int month, Boolean acknowledgeUnconfirmedAttendance) {}
 
     @GetMapping("/payroll/runs/{runId}/items")
     List<PayrollService.PayrollItem> items(Principal principal, @PathVariable String runId) {
@@ -117,6 +149,9 @@ class PayrollController {
 
     @PostMapping("/payroll/runs/{runId}/approve")
     PayrollService.PayrollRun approve(Principal principal, @PathVariable String runId) { return payroll.approve(me(principal), runId); }
+
+    @PostMapping("/payroll/runs/{runId}/recalculate")
+    PayrollService.PayrollRun recalculate(Principal principal, @PathVariable String runId) { return payroll.recalculateRun(me(principal), runId); }
 
     @PostMapping("/payroll/runs/{runId}/paid")
     PayrollService.PayrollRun markPaid(Principal principal, @PathVariable String runId) { return payroll.markPaid(me(principal), runId); }

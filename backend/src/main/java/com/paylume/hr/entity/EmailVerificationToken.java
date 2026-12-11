@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -8,7 +8,7 @@ import java.time.OffsetDateTime;
 
 @Entity
 @Table(name = "email_verification_tokens")
-class EmailVerificationToken {
+public class EmailVerificationToken {
     @Id
     @Column(length = 36)
     private String id;
@@ -30,7 +30,7 @@ class EmailVerificationToken {
 
     protected EmailVerificationToken() {}
 
-    EmailVerificationToken(String id, String accountId, String tokenHash, OffsetDateTime createdAt, OffsetDateTime expiresAt) {
+    public EmailVerificationToken(String id, String accountId, String tokenHash, OffsetDateTime createdAt, OffsetDateTime expiresAt) {
         this.id = id;
         this.accountId = accountId;
         this.tokenHash = tokenHash;
@@ -38,9 +38,10 @@ class EmailVerificationToken {
         this.expiresAt = expiresAt;
     }
 
-    String getId() { return id; }
-    String getAccountId() { return accountId; }
-    OffsetDateTime getExpiresAt() { return expiresAt; }
-    OffsetDateTime getUsedAt() { return usedAt; }
-    void setUsedAt(OffsetDateTime usedAt) { this.usedAt = usedAt; }
+    public String getId() { return id; }
+    public String getAccountId() { return accountId; }
+    public String getTokenHash() { return tokenHash; }
+    public OffsetDateTime getExpiresAt() { return expiresAt; }
+    public OffsetDateTime getUsedAt() { return usedAt; }
+    public void setUsedAt(OffsetDateTime usedAt) { this.usedAt = usedAt; }
 }

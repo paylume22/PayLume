@@ -1,0 +1,75 @@
+package com.paylume.hr.entity;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import org.hibernate.annotations.DynamicInsert;
+
+@Entity
+@DynamicInsert
+@Table(name = "payroll_settings")
+public class PayrollSettingsEntity {
+    @Column(name = "company_id", nullable = true)
+    @Id
+    private String companyId;
+    @Column(name = "legal_name", nullable = true)
+    private String legalName;
+    @Column(name = "state_code", nullable = false)
+    private String stateCode;
+    @Column(name = "currency", nullable = false)
+    private String currency;
+    @Column(name = "lop_day_divisor", nullable = false)
+    private BigDecimal lopDayDivisor;
+    @Column(name = "pt_enabled", nullable = false)
+    private Boolean ptEnabled;
+    @Column(name = "pt_salary_threshold", nullable = false)
+    private BigDecimal ptSalaryThreshold;
+    @Column(name = "pt_monthly_amount", nullable = false)
+    private BigDecimal ptMonthlyAmount;
+    @Column(name = "pt_february_amount", nullable = false)
+    private BigDecimal ptFebruaryAmount;
+    @Column(name = "lwf_enabled", nullable = false)
+    private Boolean lwfEnabled;
+    @Column(name = "lwf_employee_amount", nullable = false)
+    private BigDecimal lwfEmployeeAmount;
+    @Column(name = "lwf_employer_amount", nullable = false)
+    private BigDecimal lwfEmployerAmount;
+    @Column(name = "lwf_deduction_month", nullable = false)
+    private Integer lwfDeductionMonth;
+    @Column(name = "updated_at", nullable = false)
+    private OffsetDateTime updatedAt;
+
+    public PayrollSettingsEntity() {}
+
+    public String getCompanyId() { return companyId; }
+    public void setCompanyId(String companyId) { this.companyId = companyId; }
+    public String getLegalName() { return legalName; }
+    public void setLegalName(String legalName) { this.legalName = legalName; }
+    public String getStateCode() { return stateCode; }
+    public void setStateCode(String stateCode) { this.stateCode = stateCode; }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
+    public BigDecimal getLopDayDivisor() { return lopDayDivisor; }
+    public void setLopDayDivisor(BigDecimal lopDayDivisor) { this.lopDayDivisor = lopDayDivisor; }
+    public Boolean getPtEnabled() { return ptEnabled; }
+    public void setPtEnabled(Boolean ptEnabled) { this.ptEnabled = ptEnabled; }
+    public BigDecimal getPtSalaryThreshold() { return ptSalaryThreshold; }
+    public void setPtSalaryThreshold(BigDecimal ptSalaryThreshold) { this.ptSalaryThreshold = ptSalaryThreshold; }
+    public BigDecimal getPtMonthlyAmount() { return ptMonthlyAmount; }
+    public void setPtMonthlyAmount(BigDecimal ptMonthlyAmount) { this.ptMonthlyAmount = ptMonthlyAmount; }
+    public BigDecimal getPtFebruaryAmount() { return ptFebruaryAmount; }
+    public void setPtFebruaryAmount(BigDecimal ptFebruaryAmount) { this.ptFebruaryAmount = ptFebruaryAmount; }
+    public Boolean getLwfEnabled() { return lwfEnabled; }
+    public void setLwfEnabled(Boolean lwfEnabled) { this.lwfEnabled = lwfEnabled; }
+    public BigDecimal getLwfEmployeeAmount() { return lwfEmployeeAmount; }
+    public void setLwfEmployeeAmount(BigDecimal lwfEmployeeAmount) { this.lwfEmployeeAmount = lwfEmployeeAmount; }
+    public BigDecimal getLwfEmployerAmount() { return lwfEmployerAmount; }
+    public void setLwfEmployerAmount(BigDecimal lwfEmployerAmount) { this.lwfEmployerAmount = lwfEmployerAmount; }
+    public Integer getLwfDeductionMonth() { return lwfDeductionMonth; }
+    public void setLwfDeductionMonth(Integer lwfDeductionMonth) { this.lwfDeductionMonth = lwfDeductionMonth; }
+    public OffsetDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
+}

@@ -22,13 +22,17 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.CompanyAuditEventRepository;
 
 @Service
 class HrService {
     enum Role { OWNER, COMPANY_ADMIN, MANAGER, EMPLOYEE }
     enum Decision { APPROVED, REJECTED }
     enum EmploymentStatus { ONBOARDING, ACTIVE, ON_LEAVE, OFFBOARDED }
-    enum AuditAction { COMPANY_REGISTERED, COMPANY_PROFILE_UPDATED, COMPANY_LOGO_UPLOADED, COMPANY_LOGO_REMOVED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, ONBOARDING_TEMPLATE_UPDATED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED }
+    enum AuditAction { COMPANY_REGISTERED, COMPANY_PROFILE_UPDATED, COMPANY_LOGO_UPLOADED, COMPANY_LOGO_REMOVED, ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED, EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, ONBOARDING_TEMPLATE_UPDATED, HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED, ATTENDANCE_WARNING_ACKNOWLEDGED, ATTENDANCE_MONTH_REOPENED }
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record BulkPerson(String name, String email, Role role, String managerEmail, LocalDate startDate,
@@ -41,7 +45,7 @@ class HrService {
                   String jobTitle, String department, LocalDate endDate, String offboardingReason,
                   boolean companySetupComplete) {}
     record Holiday(String id, String name, LocalDate date) {}
-    record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, OffsetDateTime createdAt) {}
+    record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, String details, OffsetDateTime createdAt) {}
     record LeaveType(String id, String name, boolean paid, boolean builtIn) {}
     record Leave(String id, String employeeName, String reviewerName, String type, String typeName, boolean paid,
                  LocalDate start, LocalDate end, String status, String reviewNote) {}
@@ -81,10 +85,15 @@ class HrService {
 
     private final JpaQueryExecutor jpa;
     private final PasswordEncoder passwords;
+    private final CompanyAuditEventRepository companyAuditRepository;
+    private final AccountRepository accountRepository;
 
-    HrService(JpaQueryExecutor jpa, PasswordEncoder passwords) {
+    HrService(JpaQueryExecutor jpa, PasswordEncoder passwords, CompanyAuditEventRepository companyAuditRepository,
+              AccountRepository accountRepository) {
         this.jpa = jpa;
         this.passwords = passwords;
+        this.companyAuditRepository = companyAuditRepository;
+        this.accountRepository = accountRepository;
     }
 
     @org.springframework.context.annotation.Bean
@@ -682,21 +691,19 @@ class HrService {
     }
 
     List<AuditEvent> auditEvents(Person admin) {
-        return jpa.sql("""
-                SELECT e.id, a.name AS actor_name, e.action, e.target_id, e.target_label, e.created_at
-                FROM company_audit_events e
-                JOIN accounts a ON a.id = e.actor_id AND a.company_id = e.company_id
-                WHERE e.company_id = :company
-                ORDER BY e.created_at DESC, e.id DESC LIMIT 100
-                """).param("company", admin.companyId()).query(AuditEvent.class).list();
+        Map<String, String> names = accountRepository.findAllByCompanyId(admin.companyId()).stream()
+                .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, AccountEntity::getName));
+        return companyAuditRepository.findTop100ByCompanyIdOrderByCreatedAtDescIdDesc(admin.companyId()).stream()
+                .map(event -> new AuditEvent(event.getId(), names.getOrDefault(event.getActorId(), "Unknown user"),
+                        AuditAction.valueOf(event.getAction()), event.getTargetId(), event.getTargetLabel(), event.getDetails(), event.getCreatedAt()))
+                .toList();
     }
 
     private void audit(String companyId, String actorId, AuditAction action, String targetId, String targetLabel) {
-        jpa.sql("""
-                INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label)
-                VALUES (:id, :company, :actor, :action, :target, :label)
-                """).param("id", id()).param("company", companyId).param("actor", actorId)
-                .param("action", action.name()).param("target", targetId).param("label", targetLabel).update();
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(id()); event.setCompanyId(companyId); event.setActorId(actorId); event.setAction(action.name());
+        event.setTargetId(targetId); event.setTargetLabel(targetLabel); event.setCreatedAt(OffsetDateTime.now());
+        companyAuditRepository.save(event);
     }
 
     List<Leave> leave(Person person) {

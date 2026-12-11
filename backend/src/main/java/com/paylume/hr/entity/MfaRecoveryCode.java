@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -8,7 +8,7 @@ import java.time.OffsetDateTime;
 
 @Entity
 @Table(name = "mfa_recovery_codes")
-class MfaRecoveryCode {
+public class MfaRecoveryCode {
     @Id
     @Column(length = 36)
     private String id;
@@ -27,7 +27,7 @@ class MfaRecoveryCode {
 
     protected MfaRecoveryCode() {}
 
-    MfaRecoveryCode(String id, String accountId, String codeHash, OffsetDateTime createdAt) {
+    public MfaRecoveryCode(String id, String accountId, String codeHash, OffsetDateTime createdAt) {
         this.id = id;
         this.accountId = accountId;
         this.codeHash = codeHash;

@@ -6,6 +6,7 @@ import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.entity.AccountInvitationEntity;
+import com.paylume.hr.entity.PasswordResetTokenEntity;
+import com.paylume.hr.repository.AccountInvitationRepository;
+import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.PasswordResetTokenRepository;
 
 @Service
 class PasswordResetService {
@@ -28,16 +35,21 @@ class PasswordResetService {
     record ResetAccount(String id, String email, String name, String role, String companyId) {}
     record ResetToken(String id, String accountId, OffsetDateTime expiresAt, OffsetDateTime usedAt) {}
 
-    private final JpaQueryExecutor jpa;
+    private final AccountRepository accounts;
+    private final AccountInvitationRepository invitations;
+    private final PasswordResetTokenRepository resetTokens;
     private final JavaMailSender mail;
     private final PasswordEncoder passwords;
     private final String sender;
     private final String publicUrl;
 
-    PasswordResetService(JpaQueryExecutor jpa, JavaMailSender mail, PasswordEncoder passwords,
+    PasswordResetService(AccountRepository accounts, AccountInvitationRepository invitations,
+                         PasswordResetTokenRepository resetTokens, JavaMailSender mail, PasswordEncoder passwords,
                          @Value("${app.mail.from}") String sender,
                          @Value("${app.public-url}") String publicUrl) {
-        this.jpa = jpa;
+        this.accounts = accounts;
+        this.invitations = invitations;
+        this.resetTokens = resetTokens;
         this.mail = mail;
         this.passwords = passwords;
         this.sender = sender;
@@ -46,48 +58,46 @@ class PasswordResetService {
 
     @Transactional
     boolean sendAccountSetupLink(String accountId, String invitedById) {
-        ResetAccount account = jpa.sql("SELECT id, email, name, role, company_id FROM accounts WHERE id = :id AND company_id IS NOT NULL AND employment_status <> 'OFFBOARDED'")
-                .param("id", accountId).query(ResetAccount.class).optional().orElse(null);
+        AccountEntity account = accounts.findById(accountId).filter(this::isActiveCompanyAccount).orElse(null);
         if (account == null) return false;
         OffsetDateTime now = OffsetDateTime.now();
         byte[] tokenBytes = new byte[32];
         RANDOM.nextBytes(tokenBytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
         String tokenHash = hashToken(token);
-        jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE account_id = :account AND used_at IS NULL")
-                .param("now", now).param("account", account.id()).update();
-        jpa.sql("INSERT INTO password_reset_tokens (id, account_id, token_hash, created_at, expires_at) VALUES (:id, :account, :hash, :created, :expires)")
-                .param("id", UUID.randomUUID().toString()).param("account", account.id()).param("hash", tokenHash)
-                .param("created", now).param("expires", now.plusMinutes(30)).update();
-        int invitationUpdated = jpa.sql("""
-                UPDATE account_invitations SET invited_by = :invitedBy, invited_email = :email, role = :role,
-                    status = 'DELIVERY_FAILED', sent_at = NULL, accepted_at = NULL
-                WHERE company_id = :company AND account_id = :account
-                """).param("invitedBy", invitedById).param("email", account.email()).param("role", account.role())
-                .param("company", account.companyId()).param("account", account.id()).update();
-        if (invitationUpdated == 0) {
-            jpa.sql("""
-                    INSERT INTO account_invitations (id, company_id, account_id, invited_by, invited_email, role, status)
-                    VALUES (:id, :company, :account, :invitedBy, :email, :role, 'DELIVERY_FAILED')
-                    """).param("id", UUID.randomUUID().toString()).param("company", account.companyId()).param("account", account.id())
-                    .param("invitedBy", invitedById).param("email", account.email()).param("role", account.role()).update();
+        invalidateActiveTokens(account.getId(), now);
+        resetTokens.save(newResetToken(account.getId(), tokenHash, now));
+        AccountInvitationEntity invitation = invitations.findByCompanyIdAndAccountId(account.getCompanyId(), account.getId())
+                .orElseGet(AccountInvitationEntity::new);
+        if (invitation.getId() == null) {
+            invitation.setId(UUID.randomUUID().toString());
+            invitation.setCompanyId(account.getCompanyId());
+            invitation.setAccountId(account.getId());
         }
+        invitation.setInvitedBy(invitedById);
+        invitation.setInvitedEmail(account.getEmail());
+        invitation.setRole(account.getRole());
+        invitation.setStatus("DELIVERY_FAILED");
+        invitation.setSentAt(null);
+        invitation.setAcceptedAt(null);
+        invitations.save(invitation);
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(sender);
-            message.setTo(account.email());
+            message.setTo(account.getEmail());
             message.setSubject("Set up your PayLume account");
-            message.setText("Hello " + account.name() + ",\n\nYour company added you to PayLume. Use this secure link to set your password:\n\n"
+            message.setText("Hello " + account.getName() + ",\n\nYour company added you to PayLume. Use this secure link to set your password:\n\n"
                     + publicUrl + "/?reset=" + token + "\n\nThe link expires in 30 minutes and can only be used once.\n");
             mail.send(message);
-            jpa.sql("UPDATE account_invitations SET status = 'PENDING', sent_at = :now WHERE company_id = :company AND account_id = :account")
-                    .param("now", now).param("company", account.companyId()).param("account", account.id()).update();
+            invitation.setStatus("PENDING");
+            invitation.setSentAt(now);
+            invitations.save(invitation);
             return true;
         } catch (RuntimeException error) {
-            jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE token_hash = :hash")
-                    .param("now", now).param("hash", tokenHash).update();
-            jpa.sql("UPDATE account_invitations SET status = 'DELIVERY_FAILED', sent_at = NULL WHERE company_id = :company AND account_id = :account")
-                    .param("company", account.companyId()).param("account", account.id()).update();
+            markTokenUsed(tokenHash, now);
+            invitation.setStatus("DELIVERY_FAILED");
+            invitation.setSentAt(null);
+            invitations.save(invitation);
             log.warn("Could not deliver an account setup email. Check SMTP configuration.");
             return false;
         }
@@ -96,47 +106,34 @@ class PasswordResetService {
     @Transactional
     String requestReset(String email) {
         String normalizedEmail = email.strip().toLowerCase(java.util.Locale.ROOT);
-        ResetAccount account = jpa.sql("""
-                SELECT id, email, name, role, company_id FROM accounts
-                WHERE email = :email AND company_id IS NOT NULL AND role IN ('COMPANY_ADMIN', 'MANAGER', 'EMPLOYEE')
-                    AND employment_status <> 'OFFBOARDED'
-                """).param("email", normalizedEmail).query(ResetAccount.class).optional().orElse(null);
+        AccountEntity account = accounts.findByEmailIgnoreCase(normalizedEmail)
+                .filter(value -> isActiveCompanyAccount(value) && java.util.Set.of("COMPANY_ADMIN", "MANAGER", "EMPLOYEE").contains(value.getRole()))
+                .orElse(null);
         if (account == null) return GENERIC_RESPONSE;
 
         OffsetDateTime now = OffsetDateTime.now();
-        jpa.sql("DELETE FROM password_reset_tokens WHERE account_id = :account AND created_at < :cutoff")
-                .param("account", account.id()).param("cutoff", now.minusDays(30)).update();
-        long recentRequests = jpa.sql("""
-                SELECT COUNT(*) FROM password_reset_tokens
-                WHERE account_id = :account AND created_at >= :cutoff
-                """).param("account", account.id()).param("cutoff", now.minusMinutes(15))
-                .query(Long.class).single();
+        resetTokens.deleteAllByAccountIdAndCreatedAtBefore(account.getId(), now.minusDays(30));
+        long recentRequests = resetTokens.countByAccountIdAndCreatedAtGreaterThanEqual(account.getId(), now.minusMinutes(15));
         if (recentRequests >= 3) return GENERIC_RESPONSE;
 
         byte[] tokenBytes = new byte[32];
         RANDOM.nextBytes(tokenBytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
         String tokenHash = hashToken(token);
-        jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE account_id = :account AND used_at IS NULL")
-                .param("now", now).param("account", account.id()).update();
-        jpa.sql("""
-                INSERT INTO password_reset_tokens (id, account_id, token_hash, created_at, expires_at)
-                VALUES (:id, :account, :hash, :created, :expires)
-                """).param("id", UUID.randomUUID().toString()).param("account", account.id()).param("hash", tokenHash)
-                .param("created", now).param("expires", now.plusMinutes(30)).update();
+        invalidateActiveTokens(account.getId(), now);
+        resetTokens.save(newResetToken(account.getId(), tokenHash, now));
 
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(sender);
-            message.setTo(account.email());
+            message.setTo(account.getEmail());
             message.setSubject("Reset your PayLume password");
-            message.setText("Hello " + account.name() + ",\n\nUse this secure link to choose a new PayLume password:\n\n"
+            message.setText("Hello " + account.getName() + ",\n\nUse this secure link to choose a new PayLume password:\n\n"
                     + publicUrl + "/?reset=" + token + "\n\nThis link expires in 30 minutes and can only be used once. "
                     + "If you did not request a reset, you can ignore this email.\n");
             mail.send(message);
         } catch (RuntimeException error) {
-            jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE token_hash = :hash")
-                    .param("now", now).param("hash", tokenHash).update();
+            markTokenUsed(tokenHash, now);
             log.warn("Could not deliver a password reset email. Check SMTP configuration.");
         }
         return GENERIC_RESPONSE;
@@ -145,24 +142,29 @@ class PasswordResetService {
     @Transactional
     void resetPassword(String token, String replacement) {
         String tokenHash = hashToken(token);
-        ResetToken stored = jpa.sql("""
-                SELECT id, account_id, expires_at, used_at FROM password_reset_tokens
-                WHERE token_hash = :hash FOR UPDATE
-                """).param("hash", tokenHash).query(ResetToken.class).optional()
+        PasswordResetTokenEntity stored = resetTokens.findForUpdateByTokenHash(tokenHash)
                 .orElseThrow(this::invalidToken);
         OffsetDateTime now = OffsetDateTime.now();
-        if (stored.usedAt() != null || !stored.expiresAt().isAfter(now)) throw invalidToken();
+        if (stored.getUsedAt() != null || !stored.getExpiresAt().isAfter(now)) throw invalidToken();
 
         String passwordHash = passwords.encode(validatePassword(replacement));
-        int changed = jpa.sql("UPDATE accounts SET password_hash = :hash, email_verified = TRUE WHERE id = :id AND company_id IS NOT NULL AND employment_status <> 'OFFBOARDED'")
-                .param("hash", passwordHash).param("id", stored.accountId()).update();
-        if (changed != 1) throw invalidToken();
-        jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE id = :id")
-                .param("now", now).param("id", stored.id()).update();
-        jpa.sql("UPDATE password_reset_tokens SET used_at = :now WHERE account_id = :account AND id <> :id AND used_at IS NULL")
-                .param("now", now).param("account", stored.accountId()).param("id", stored.id()).update();
-        jpa.sql("UPDATE account_invitations SET status = 'ACCEPTED', accepted_at = :now WHERE account_id = :account")
-                .param("now", now).param("account", stored.accountId()).update();
+        AccountEntity account = accounts.findById(stored.getAccountId()).filter(this::isActiveCompanyAccount).orElseThrow(this::invalidToken);
+        account.setPasswordHash(passwordHash);
+        account.setEmailVerified(true);
+        accounts.save(account);
+        stored.setUsedAt(now);
+        resetTokens.save(stored);
+        List<PasswordResetTokenEntity> otherTokens = resetTokens.findAllByAccountIdAndIdNotAndUsedAtIsNull(stored.getAccountId(), stored.getId());
+        for (PasswordResetTokenEntity other : otherTokens) {
+            other.setUsedAt(now);
+        }
+        resetTokens.saveAll(otherTokens);
+        List<AccountInvitationEntity> accountInvitations = invitations.findAllByAccountId(stored.getAccountId());
+        for (AccountInvitationEntity invitation : accountInvitations) {
+            invitation.setStatus("ACCEPTED");
+            invitation.setAcceptedAt(now);
+        }
+        invitations.saveAll(accountInvitations);
     }
 
     private String validatePassword(String password) {
@@ -172,6 +174,30 @@ class PasswordResetService {
                     "Use at least 12 characters and no more than 72 UTF-8 bytes.");
         }
         return password;
+    }
+
+    private boolean isActiveCompanyAccount(AccountEntity account) {
+        return account.getCompanyId() != null && !"OFFBOARDED".equals(account.getEmploymentStatus());
+    }
+
+    private PasswordResetTokenEntity newResetToken(String accountId, String tokenHash, OffsetDateTime now) {
+        PasswordResetTokenEntity token = new PasswordResetTokenEntity();
+        token.setId(UUID.randomUUID().toString());
+        token.setAccountId(accountId);
+        token.setTokenHash(tokenHash);
+        token.setCreatedAt(now);
+        token.setExpiresAt(now.plusMinutes(30));
+        return token;
+    }
+
+    private void invalidateActiveTokens(String accountId, OffsetDateTime now) {
+        List<PasswordResetTokenEntity> active = resetTokens.findAllByAccountIdAndUsedAtIsNull(accountId);
+        active.forEach(token -> token.setUsedAt(now));
+        resetTokens.saveAll(active);
+    }
+
+    private void markTokenUsed(String hash, OffsetDateTime now) {
+        resetTokens.findByTokenHash(hash).ifPresent(token -> { token.setUsedAt(now); resetTokens.save(token); });
     }
 
     private String hashToken(String token) {

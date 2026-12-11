@@ -1,12 +1,13 @@
-package com.paylume.hr;
+package com.paylume.hr.repository;
 
+import com.paylume.hr.entity.MfaRecoveryCode;
 import java.time.OffsetDateTime;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-interface MfaRecoveryCodeRepository extends JpaRepository<MfaRecoveryCode, String> {
+public interface MfaRecoveryCodeRepository extends JpaRepository<MfaRecoveryCode, String> {
     void deleteByAccountId(String accountId);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)

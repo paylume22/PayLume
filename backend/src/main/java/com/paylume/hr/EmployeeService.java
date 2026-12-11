@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.repository.CompanyAuditEventRepository;
 
 @Service
 class EmployeeService {
@@ -81,10 +83,12 @@ class EmployeeService {
 
     private final JpaQueryExecutor jpa;
     private final HrService hr;
+    private final CompanyAuditEventRepository companyAuditRepository;
 
-    EmployeeService(JpaQueryExecutor jpa, HrService hr) {
+    EmployeeService(JpaQueryExecutor jpa, HrService hr, CompanyAuditEventRepository companyAuditRepository) {
         this.jpa = jpa;
         this.hr = hr;
+        this.companyAuditRepository = companyAuditRepository;
     }
 
     EmployeeProfile profile(HrService.Person actor, String employeeId) {
@@ -344,9 +348,11 @@ class EmployeeService {
     }
 
     private void auditTemplate(HrService.Person actor, String targetId, String label) {
-        jpa.sql("INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label) VALUES (:id, :company, :actor, 'ONBOARDING_TEMPLATE_UPDATED', :target, :label)")
-                .param("id", id()).param("company", actor.companyId()).param("actor", actor.id())
-                .param("target", targetId).param("label", label.length() > 120 ? label.substring(0, 120) : label).update();
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(id()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
+        event.setAction(HrService.AuditAction.ONBOARDING_TEMPLATE_UPDATED.name()); event.setTargetId(targetId);
+        event.setTargetLabel(label.length() > 120 ? label.substring(0, 120) : label); event.setCreatedAt(OffsetDateTime.now());
+        companyAuditRepository.save(event);
     }
 
     List<EmployeeDocument> documents(HrService.Person actor, String employeeId) {

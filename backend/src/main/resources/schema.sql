@@ -147,11 +147,13 @@ CREATE TABLE IF NOT EXISTS company_audit_events (
     action VARCHAR(32) NOT NULL,
     target_id VARCHAR(36) NOT NULL,
     target_label VARCHAR(120) NOT NULL,
+    details VARCHAR(1000),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     FOREIGN KEY (company_id, actor_id) REFERENCES accounts(company_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS audit_by_company ON company_audit_events(company_id, created_at, id);
+ALTER TABLE company_audit_events ADD COLUMN IF NOT EXISTS details VARCHAR(1000);
 
 CREATE TABLE IF NOT EXISTS attendance_records (
     id VARCHAR(36) PRIMARY KEY,
@@ -160,9 +162,12 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     work_date DATE NOT NULL,
     check_in TIME,
     check_out TIME,
-    status VARCHAR(20) NOT NULL DEFAULT 'PRESENT' CHECK (status IN ('PRESENT', 'ABSENT', 'HALF_DAY')),
+    status VARCHAR(20) NOT NULL DEFAULT 'PRESENT',
     note VARCHAR(500),
     updated_by VARCHAR(36) NOT NULL,
+    source VARCHAR(20) NOT NULL DEFAULT 'OWNER',
+    confirmed_by VARCHAR(36),
+    confirmed_at TIMESTAMP WITH TIME ZONE,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     UNIQUE (company_id, employee_id, work_date),
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
@@ -170,6 +175,59 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     CHECK (check_in IS NULL OR check_out IS NULL OR check_out >= check_in)
 );
 CREATE INDEX IF NOT EXISTS attendance_by_company_date ON attendance_records(company_id, work_date, employee_id);
+ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'OWNER';
+ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS confirmed_by VARCHAR(36);
+ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS attendance_records_status_check;
+ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS CONSTRAINT_F;
+ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS attendance_status_values;
+ALTER TABLE attendance_records ADD CONSTRAINT attendance_status_values
+    CHECK (status IN ('PRESENT', 'ABSENT', 'HALF_DAY', 'ON_PAID_LEAVE', 'ON_UNPAID_LEAVE', 'HOLIDAY', 'WEEKLY_OFF'));
+
+CREATE TABLE IF NOT EXISTS attendance_months (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    period_year INTEGER NOT NULL,
+    period_month INTEGER NOT NULL CHECK (period_month BETWEEN 1 AND 12),
+    status VARCHAR(20) NOT NULL CHECK (status IN ('OPEN', 'CONFIRMED', 'LOCKED')),
+    confirmed_by VARCHAR(36),
+    confirmed_at TIMESTAMP WITH TIME ZONE,
+    locked_at TIMESTAMP WITH TIME ZONE,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    UNIQUE (company_id, period_year, period_month)
+);
+CREATE INDEX IF NOT EXISTS attendance_months_by_company ON attendance_months(company_id, period_year, period_month);
+
+CREATE TABLE IF NOT EXISTS attendance_edit_history (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    attendance_record_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    work_date DATE NOT NULL,
+    old_status VARCHAR(20),
+    new_status VARCHAR(20) NOT NULL,
+    old_check_in TIME,
+    new_check_in TIME,
+    old_check_out TIME,
+    new_check_out TIME,
+    old_note VARCHAR(500),
+    new_note VARCHAR(500),
+    old_source VARCHAR(20),
+    new_source VARCHAR(20) NOT NULL,
+    old_confirmed_by VARCHAR(36),
+    new_confirmed_by VARCHAR(36),
+    old_confirmed_at TIMESTAMP WITH TIME ZONE,
+    new_confirmed_at TIMESTAMP WITH TIME ZONE,
+    edited_by VARCHAR(36) NOT NULL,
+    edited_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, edited_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS attendance_history_by_company_date ON attendance_edit_history(company_id, work_date, edited_at);
+ALTER TABLE attendance_edit_history ADD COLUMN IF NOT EXISTS old_confirmed_by VARCHAR(36);
+ALTER TABLE attendance_edit_history ADD COLUMN IF NOT EXISTS new_confirmed_by VARCHAR(36);
+ALTER TABLE attendance_edit_history ADD COLUMN IF NOT EXISTS old_confirmed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE attendance_edit_history ADD COLUMN IF NOT EXISTS new_confirmed_at TIMESTAMP WITH TIME ZONE;
 
 CREATE TABLE IF NOT EXISTS employee_pay_components (
     id VARCHAR(36) PRIMARY KEY,
@@ -214,11 +272,13 @@ CREATE TABLE IF NOT EXISTS payroll_runs (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     approved_at TIMESTAMP WITH TIME ZONE,
     paid_at TIMESTAMP WITH TIME ZONE,
+    needs_recalculation BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE (company_id, period_year, period_month),
     UNIQUE (company_id, id),
     FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id),
     FOREIGN KEY (company_id, approved_by) REFERENCES accounts(company_id, id)
 );
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS needs_recalculation BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS payroll_runs_by_company ON payroll_runs(company_id, period_year, period_month);
 
 CREATE TABLE IF NOT EXISTS payroll_run_items (

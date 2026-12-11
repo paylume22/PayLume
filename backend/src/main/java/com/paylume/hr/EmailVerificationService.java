@@ -18,21 +18,25 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.entity.EmailVerificationToken;
+import com.paylume.hr.repository.EmailVerificationTokenRepository;
+import com.paylume.hr.repository.AccountRepository;
 
 @Service
 class EmailVerificationService {
     private static final Logger log = LoggerFactory.getLogger(EmailVerificationService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     record Account(String id, String email, String name, boolean verified) {}
-    private final JpaQueryExecutor jpa;
+    private final AccountRepository accounts;
     private final EmailVerificationTokenRepository tokens;
     private final JavaMailSender mail;
     private final String sender;
     private final String publicUrl;
 
-    EmailVerificationService(JpaQueryExecutor jpa, EmailVerificationTokenRepository tokens, JavaMailSender mail,
+    EmailVerificationService(AccountRepository accounts, EmailVerificationTokenRepository tokens, JavaMailSender mail,
             @Value("${app.mail.from}") String sender, @Value("${app.public-url}") String publicUrl) {
-        this.jpa = jpa;
+        this.accounts = accounts;
         this.tokens = tokens;
         this.mail = mail;
         this.sender = sender;
@@ -41,8 +45,8 @@ class EmailVerificationService {
 
     @Transactional
     boolean send(String accountId) {
-        Account account = jpa.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE id = :id AND company_id IS NOT NULL")
-                .param("id", accountId).query(Account.class).optional().orElse(null);
+        Account account = accounts.findById(accountId).filter(value -> value.getCompanyId() != null)
+                .map(this::accountDto).orElse(null);
         if (account == null || account.verified()) return false;
         OffsetDateTime now = OffsetDateTime.now();
         long recent = tokens.countByAccountIdAndCreatedAtGreaterThanEqual(accountId, now.minusHours(1));
@@ -72,9 +76,10 @@ class EmailVerificationService {
         EmailVerificationToken stored = tokens.findForUpdateByTokenHash(hash(token)).orElseThrow(this::invalidToken);
         OffsetDateTime now = OffsetDateTime.now();
         if (stored.getUsedAt() != null || !stored.getExpiresAt().isAfter(now)) throw invalidToken();
-        int changed = jpa.sql("UPDATE accounts SET email_verified = TRUE WHERE id = :id AND company_id IS NOT NULL")
-                .param("id", stored.getAccountId()).update();
-        if (changed != 1) throw invalidToken();
+        AccountEntity account = accounts.findById(stored.getAccountId()).filter(value -> value.getCompanyId() != null)
+                .orElseThrow(this::invalidToken);
+        account.setEmailVerified(true);
+        accounts.save(account);
         stored.setUsedAt(now);
         tokens.save(stored);
     }
@@ -82,8 +87,9 @@ class EmailVerificationService {
     @Transactional
     String resend(String email) {
         String normalized = email.strip().toLowerCase(Locale.ROOT);
-        Account account = jpa.sql("SELECT id, email, name, email_verified AS verified FROM accounts WHERE email = :email AND company_id IS NOT NULL AND role = 'COMPANY_ADMIN'")
-                .param("email", normalized).query(Account.class).optional().orElse(null);
+        Account account = accounts.findByEmailIgnoreCase(normalized)
+                .filter(value -> value.getCompanyId() != null && "COMPANY_ADMIN".equals(value.getRole()))
+                .map(this::accountDto).orElse(null);
         if (account != null && !account.verified()) send(account.id());
         return "If the account needs verification, a new link will be sent when delivery is available.";
     }
@@ -91,6 +97,10 @@ class EmailVerificationService {
     private String randomToken() {
         byte[] bytes = new byte[32]; RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private Account accountDto(AccountEntity account) {
+        return new Account(account.getId(), account.getEmail(), account.getName(), Boolean.TRUE.equals(account.getEmailVerified()));
     }
     private String hash(String token) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8))); }

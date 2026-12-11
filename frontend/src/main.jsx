@@ -56,9 +56,16 @@ const auditActions = {
   HOLIDAY_UPDATED: 'Holiday edited',
   HOLIDAY_REMOVED: 'Holiday removed',
   LEAVE_TYPE_ADDED: 'Leave type added',
+  ATTENDANCE_WARNING_ACKNOWLEDGED: 'Payroll created with unconfirmed attendance',
+  ATTENDANCE_MONTH_REOPENED: 'Attendance month reopened',
 }
 const formatDate = (value) => dateFormat.format(new Date(`${value}T00:00:00Z`))
 const statusLabel = (value) => value[0] + value.slice(1).toLowerCase()
+const attendanceLabel = (value) => ({
+  ON_PAID_LEAVE: 'On paid leave', ON_UNPAID_LEAVE: 'On unpaid leave', HALF_DAY: 'Half day',
+  WEEKLY_OFF: 'Weekly off', PRESENT: 'Present', ABSENT: 'Absent', HOLIDAY: 'Holiday',
+  SELF: 'Self', MANAGER: 'Manager', OWNER: 'Owner', LEAVE_APPROVAL: 'Leave approval', NEW: 'New record',
+}[value] || statusLabel(value))
 const formValues = (event) => Object.fromEntries(new FormData(event.currentTarget))
 function parseCsv(text) {
   const rows = []
@@ -1307,9 +1314,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'leave-policies': return <LeavePoliciesPage policies={data.policies} types={data['leave-types']} refresh={refresh} />
     case 'leave': return <MyLeave user={data.me} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
     case 'audit': return <Panel title="Company audit log" description="Showing the latest 100 administrative events.">
-      <Table headings={['When', 'Performed by', 'Action', 'Record']} empty="No events have been recorded yet."
+      <Table headings={['When', 'Performed by', 'Action', 'Record', 'Details']} empty="No events have been recorded yet."
         rows={data.audit.map((event) => ({ id: event.id, cells: [
-          auditTime.format(new Date(event.createdAt)), event.actorName, auditActions[event.action] || event.action, event.targetLabel,
+          auditTime.format(new Date(event.createdAt)), event.actorName, auditActions[event.action] || event.action, event.targetLabel, event.details || '—',
         ] }))} />
     </Panel>
     case 'security': return <SecuritySessions list={data.sessions} refresh={refresh} />
@@ -1334,7 +1341,27 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
 
 function AttendancePage({ records, people, user, refresh }) {
   const [error, setError] = useState('')
+  const today = new Date()
+  const [year, setYear] = useState(today.getFullYear())
+  const [month, setMonth] = useState(today.getMonth() + 1)
+  const [monthState, setMonthState] = useState({ status: 'OPEN' })
+  const [monthRecords, setMonthRecords] = useState(records)
+  const [history, setHistory] = useState([])
+  const [teamReadiness, setTeamReadiness] = useState(null)
   const canManage = ['COMPANY_ADMIN', 'MANAGER'].includes(user.role)
+  const owner = user.role === 'COMPANY_ADMIN'
+  const locked = monthState.status === 'LOCKED'
+  const monthQuery = `year=${year}&month=${month}`
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      api(`/attendance?${monthQuery}`), api(`/attendance/month?${monthQuery}`), api(`/attendance/history?${monthQuery}`),
+      canManage ? api(`/attendance/readiness?${monthQuery}`) : Promise.resolve(null),
+    ]).then(([rows, state, changes, readiness]) => {
+      if (active) { setMonthRecords(rows); setMonthState(state); setHistory(changes); setTeamReadiness(readiness); setError('') }
+    }).catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [monthQuery, records, canManage])
   async function save(event) {
     event.preventDefault()
     const form = event.currentTarget
@@ -1350,21 +1377,44 @@ function AttendancePage({ records, people, user, refresh }) {
       refresh()
     } catch (failure) { setError(failure.message) }
   }
+  async function confirmTeam() {
+    try { await api(`/attendance/confirm?${monthQuery}`, { method: 'POST', body: {} }); setError(''); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  async function reopen(event) {
+    event.preventDefault()
+    const reason = new FormData(event.currentTarget).get('reason')
+    try { await api(`/attendance/reopen?${monthQuery}`, { method: 'POST', body: { reason } }); event.currentTarget.reset(); setError(''); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`
+  const maxMonth = year === today.getFullYear() && month === today.getMonth() + 1 ? localToday() :
+    year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth() + 1) ? localToday() : undefined
+  const monthTitle = new Date(year, month - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })
   return <>
-    <Panel title="Record attendance" description="Record today’s attendance. Managers can update attendance for their direct reports; employees can update their own record.">
+    <Panel title={`${monthTitle} attendance`} description="Keep each month open while attendance is being entered and confirmed. A payroll draft locks the month.">
+      <div className="inline-form attendance-period"><Field label="Month"><select value={month} onChange={(event) => setMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => index + 1).filter((value) => year < today.getFullYear() || value <= today.getMonth() + 1).map((value) => <option key={value} value={value}>{new Date(2020, value - 1).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); setYear(nextYear); if (nextYear === today.getFullYear()) setMonth((value) => Math.min(value, today.getMonth() + 1)) }}>{[today.getFullYear() - 2, today.getFullYear() - 1, today.getFullYear()].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field><span className={`status ${monthState.status.toLowerCase()}`}>{statusLabel(monthState.status)}</span>{['MANAGER', 'COMPANY_ADMIN'].includes(user.role) && !locked && <button className="secondary" onClick={confirmTeam}>{user.role === 'MANAGER' ? 'Confirm team attendance' : 'Confirm company attendance'}</button>}</div>
+      {locked && <p className="feedback warning" role="status">This month is locked because a payroll draft exists. No attendance edits are allowed.</p>}
+      {monthState.status === 'CONFIRMED' && !locked && <p className="feedback success" role="status">Attendance has been confirmed for this month.</p>}
+      {owner && locked && <form className="panel-form reopen-form" onSubmit={reopen}><Field label="Reason to reopen attendance"><input name="reason" maxLength="500" required placeholder="Explain the correction needed" /></Field><button className="secondary" type="submit">Reopen month</button></form>}
       {error && <p className="feedback error" role="alert">{error}</p>}
+      {canManage && teamReadiness?.unconfirmed?.length > 0 && <div className="panel-inset"><h3>{user.role === 'MANAGER' ? 'Team attendance to review' : 'Company attendance to review'}</h3><Table headings={['Employee','Reporting manager','Issue']} empty="Everyone has attendance recorded and confirmed." rows={teamReadiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} /></div>}
       <form className="panel-form" onSubmit={save}><div className="form-grid">
-        <Field label="Work date"><input name="workDate" type="date" max={localToday()} defaultValue={localToday()} required /></Field>
+        <Field label="Work date"><input name="workDate" type="date" min={monthStart} max={maxMonth} defaultValue={month === today.getMonth() + 1 && year === today.getFullYear() ? localToday() : monthStart} required /></Field>
         {canManage && <Field label="Team member"><select name="employeeId" defaultValue=""><option value="">My own record</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name} · {roleNames[person.role]}</option>)}</select></Field>}
-        <Field label="Status"><select name="status" defaultValue="PRESENT"><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="HALF_DAY">Half day</option></select></Field>
+        <Field label="Status"><select name="status" defaultValue="PRESENT"><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="HALF_DAY">Half day</option><option value="ON_PAID_LEAVE">On paid leave</option><option value="ON_UNPAID_LEAVE">On unpaid leave</option><option value="HOLIDAY">Holiday</option><option value="WEEKLY_OFF">Weekly off</option></select></Field>
         <Field label="Check-in (optional)"><input name="checkIn" type="time" /></Field>
         <Field label="Check-out (optional)"><input name="checkOut" type="time" /></Field>
         <Field label="Note (optional)"><input name="note" maxLength="500" /></Field>
-      </div><button className="primary" type="submit">Save attendance</button></form>
+      </div><button className="primary" type="submit" disabled={locked || (!canManage && monthState.status !== 'OPEN')}>Save attendance</button></form>
     </Panel>
-    <Panel title={canManage ? 'Attendance records' : 'My attendance'} description="Monthly attendance records. Recorded absent and half days feed into loss-of-pay calculations in a draft payroll run.">
-      <Table headings={['Date','Team member','Status','Check-in','Check-out','Note']} empty="No attendance has been recorded for this month."
-        rows={records.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, statusLabel(item.status), item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
+    <Panel title={canManage ? 'Attendance records' : 'My attendance'} description="Absent and unpaid-leave days count toward loss of pay; half days count as half a day. Attendance history is retained for review.">
+      <Table headings={['Date','Team member','Status','Source','Confirmation','Check-in','Check-out','Note']} empty="No attendance has been recorded for this month."
+        rows={monthRecords.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, attendanceLabel(item.status), attendanceLabel(item.source || 'OWNER'), item.confirmedAt ? `Confirmed ${auditTime.format(new Date(item.confirmedAt))}` : 'Unconfirmed', item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
+    </Panel>
+    <Panel title="Attendance edit history" description="Shows old and new values, who made each change, and when it was made.">
+      <Table headings={['When','Employee','Date','Old status','New status','Old times','New times','Old note','New note','Old source','New source','Old confirmation','New confirmation','Edited by']} empty="No attendance edits have been recorded for this month."
+        rows={history.map((item) => ({ id: item.id, cells: [auditTime.format(new Date(item.editedAt)), item.employeeName, formatDate(item.workDate), attendanceLabel(item.oldStatus || 'NEW'), attendanceLabel(item.newStatus), `${item.oldCheckIn || '—'}–${item.oldCheckOut || '—'}`, `${item.newCheckIn || '—'}–${item.newCheckOut || '—'}`, item.oldNote || '—', item.newNote || '—', item.oldSource ? attendanceLabel(item.oldSource) : '—', attendanceLabel(item.newSource), item.oldConfirmedBy ? `${item.oldConfirmedBy} · ${item.oldConfirmedAt ? auditTime.format(new Date(item.oldConfirmedAt)) : 'time unavailable'}` : '—', item.newConfirmedBy ? `${item.newConfirmedBy} · ${item.newConfirmedAt ? auditTime.format(new Date(item.newConfirmedAt)) : 'time unavailable'}` : 'Unconfirmed', item.editedBy] }))} />
     </Panel>
   </>
 }
@@ -1375,7 +1425,19 @@ function PayrollPage({ settings, runs, people, refresh }) {
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState('')
+  const [payPeriod, setPayPeriod] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 })
+  const [readiness, setReadiness] = useState(null)
+  const [acknowledgeUnconfirmed, setAcknowledgeUnconfirmed] = useState(false)
   useEffect(() => { setConfig(settings) }, [settings])
+  useEffect(() => {
+    let active = true
+    setReadiness(null)
+    setAcknowledgeUnconfirmed(false)
+    api(`/payroll/attendance-readiness?year=${payPeriod.year}&month=${payPeriod.month}`)
+      .then((result) => { if (active) setReadiness(result) })
+      .catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [payPeriod.year, payPeriod.month])
   useEffect(() => {
     if (!selectedRun) { setItems([]); return }
     let active = true
@@ -1392,8 +1454,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
   }
   async function createRun(event) {
     event.preventDefault()
-    const values = Object.fromEntries(new FormData(event.currentTarget))
-    try { const run = await api('/payroll/runs', { method: 'POST', body: { year: Number(values.year), month: Number(values.month) } }); setSelectedRun(run.id); setError(''); refresh() }
+    try { const run = await api('/payroll/runs', { method: 'POST', body: { ...payPeriod, acknowledgeUnconfirmedAttendance: acknowledgeUnconfirmed } }); setSelectedRun(run.id); setError(''); refresh() }
     catch (failure) { setError(failure.message) }
   }
   async function transition(run, action) {
@@ -1433,10 +1494,14 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="Reference code (optional)"><input name="statutoryCode" maxLength="20" /></Field>
       </div><button className="secondary" type="submit" disabled={!selectedEmployee}>Add component</button></form>
     </Panel>
-    <Panel title="Create payroll run" description="Creates a draft for active employees and managers with monthly salaries. Review each row before approving it.">
-      <form className="panel-form inline-form" onSubmit={createRun}><Field label="Month"><select name="month" defaultValue={String(new Date().getMonth() + 1)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input name="year" type="number" min="2020" max="2100" defaultValue={new Date().getFullYear()} /></Field><button className="primary" type="submit">Prepare draft</button></form>
+    <Panel title="Create payroll run" description="Review attendance first. Creating a draft locks that month until the Owner reopens it with a reason.">
+      <form className="panel-form" onSubmit={createRun}><div className="inline-form"><Field label="Month"><select value={payPeriod.month} onChange={(event) => setPayPeriod((period) => ({ ...period, month: Number(event.target.value) }))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input type="number" min="2020" max="2100" value={payPeriod.year} onChange={(event) => setPayPeriod((period) => ({ ...period, year: Number(event.target.value) }))} /></Field></div>
+        {readiness && readiness.unconfirmed.length > 0 && <div className="panel-inset attendance-warning"><h3>Attendance needs attention</h3><p>{readiness.unconfirmed.length} employee(s) have no attendance recorded or have unconfirmed entries for this month.</p><Table headings={['Employee','Reporting manager','Issue']} empty="All attendance is confirmed." rows={readiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} />
+          <label className="checkbox-line"><input type="checkbox" checked={acknowledgeUnconfirmed} onChange={(event) => setAcknowledgeUnconfirmed(event.target.checked)} /> I reviewed this list and want to create the draft anyway.</label></div>}
+        {readiness && readiness.unconfirmed.length === 0 && <p className="feedback success">All active employees and managers with attendance records for this month are confirmed.</p>}
+        <button className="primary" type="submit" disabled={!readiness || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
     </Panel>
-    <Panel title="Payroll history"><Table headings={['Period','Employees','Gross','Net','Status','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
+    <Panel title="Payroll history"><Table headings={['Period','Employees','Gross','Net','Status','Attendance','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
     {selectedRun && <Panel title="Review payroll details" description="Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.">
       {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
         <ActionForm className="panel-form" button="Save payroll row" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}`, { method: 'PATCH', body: { variableEarnings: Number(body.variableEarnings), lopDays: Number(body.lopDays), taxWithheld: Number(body.taxWithheld), otherDeductions: Number(body.otherDeductions), notes: body.notes } })}>

@@ -4,6 +4,10 @@ import java.net.URI;
 import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Locale;
+import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.entity.CompanyEntity;
+import com.paylume.hr.repository.CompanyAuditEventRepository;
+import com.paylume.hr.repository.CompanyRepository;
 import org.springframework.http.HttpStatus;
 
 import org.springframework.stereotype.Service;
@@ -20,19 +24,17 @@ class CompanySetupService {
     record Logo(String contentType, String data) {}
 
     private static final long MAX_LOGO_BYTES = 5L * 1024 * 1024;
-    private final JpaQueryExecutor jpa;
+    private final CompanyRepository companies;
+    private final CompanyAuditEventRepository auditEvents;
 
-    CompanySetupService(JpaQueryExecutor jpa) { this.jpa = jpa; }
+    CompanySetupService(CompanyRepository companies, CompanyAuditEventRepository auditEvents) {
+        this.companies = companies;
+        this.auditEvents = auditEvents;
+    }
 
     Profile profile(HrService.Person actor) {
         requireOwner(actor);
-        return jpa.sql("""
-                SELECT name AS company_name, country, timezone, industry, company_size,
-                       business_address, website, (logo_data IS NOT NULL) AS has_logo,
-                       setup_completed AS setup_complete, setup_step
-                FROM companies WHERE id = :company
-                """).param("company", actor.companyId()).query(Profile.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company not found."));
+        return toProfile(company(actor.companyId()));
     }
 
     @Transactional
@@ -60,16 +62,17 @@ class CompanySetupService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a complete website address, including https://.");
             }
         }
-        jpa.sql("""
-                UPDATE companies SET name = :name, country = :country, timezone = :timezone,
-                    industry = :industry, company_size = :size, business_address = :address, website = :website
-                WHERE id = :company
-                """).param("name", companyName).param("country", country).param("timezone", timezone)
-                .param("industry", clean(input.industry())).param("size", size)
-                .param("address", clean(input.businessAddress())).param("website", website)
-                .param("company", actor.companyId()).update();
+        CompanyEntity company = company(actor.companyId());
+        company.setName(companyName);
+        company.setCountry(country);
+        company.setTimezone(timezone);
+        company.setIndustry(clean(input.industry()));
+        company.setCompanySize(size);
+        company.setBusinessAddress(clean(input.businessAddress()));
+        company.setWebsite(website);
+        companies.save(company);
         audit(actor, "COMPANY_PROFILE_UPDATED", companyName);
-        return profile(actor);
+        return toProfile(company);
     }
 
     @Transactional
@@ -87,9 +90,10 @@ class CompanySetupService {
             if (!matchesImageSignature(bytes, contentType) || !hasSafeImageDimensions(bytes, contentType)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid image with dimensions no larger than 8,192 × 8,192 pixels.");
             }
-            jpa.sql("UPDATE companies SET logo_content_type = :type, logo_data = :data WHERE id = :company")
-                    .param("type", contentType).param("data", Base64.getEncoder().encodeToString(bytes))
-                    .param("company", actor.companyId()).update();
+            CompanyEntity company = company(actor.companyId());
+            company.setLogoContentType(contentType);
+            company.setLogoData(Base64.getEncoder().encodeToString(bytes));
+            companies.save(company);
             audit(actor, "COMPANY_LOGO_UPLOADED", "Company logo");
         } catch (java.io.IOException error) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The logo file could not be read.");
@@ -98,36 +102,42 @@ class CompanySetupService {
 
     Logo logo(HrService.Person actor) {
         if (actor.companyId() == null) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Company access is required.");
-        return jpa.sql("SELECT logo_content_type AS content_type, logo_data AS data FROM companies WHERE id = :company AND logo_data IS NOT NULL")
-                .param("company", actor.companyId()).query(Logo.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No company logo has been uploaded."));
+        CompanyEntity company = company(actor.companyId());
+        if (company.getLogoData() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No company logo has been uploaded.");
+        return new Logo(company.getLogoContentType(), company.getLogoData());
     }
 
     @Transactional
     void deleteLogo(HrService.Person actor) {
         requireOwner(actor);
-        jpa.sql("UPDATE companies SET logo_content_type = NULL, logo_data = NULL WHERE id = :company")
-                .param("company", actor.companyId()).update();
+        CompanyEntity company = company(actor.companyId());
+        company.setLogoContentType(null);
+        company.setLogoData(null);
+        companies.save(company);
         audit(actor, "COMPANY_LOGO_REMOVED", "Company logo");
     }
 
     @Transactional
     void complete(HrService.Person actor) {
         requireOwner(actor);
-        Profile company = profile(actor);
-        if (company.country() == null || company.timezone() == null) {
+        CompanyEntity company = company(actor.companyId());
+        if (company.getCountry() == null || company.getTimezone() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Save the company country and time zone before finishing setup.");
         }
-        jpa.sql("UPDATE companies SET setup_completed = TRUE, setup_step = 5 WHERE id = :company")
-                .param("company", actor.companyId()).update();
+        company.setSetupCompleted(true);
+        company.setSetupStep(5);
+        companies.save(company);
     }
 
     @Transactional
     void saveProgress(HrService.Person actor, int step) {
         requireOwner(actor);
         if (step < 0 || step > 4) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid setup step.");
-        jpa.sql("UPDATE companies SET setup_step = :step WHERE id = :company AND setup_completed = FALSE")
-                .param("step", step).param("company", actor.companyId()).update();
+        CompanyEntity company = company(actor.companyId());
+        if (!Boolean.TRUE.equals(company.getSetupCompleted())) {
+            company.setSetupStep(step);
+            companies.save(company);
+        }
     }
 
     private void requireOwner(HrService.Person actor) {
@@ -137,12 +147,24 @@ class CompanySetupService {
     }
 
     private void audit(HrService.Person actor, String action, String targetLabel) {
-        jpa.sql("""
-                INSERT INTO company_audit_events (id, company_id, actor_id, action, target_id, target_label)
-                VALUES (:id, :company, :actor, :action, :target, :label)
-                """).param("id", java.util.UUID.randomUUID().toString()).param("company", actor.companyId())
-                .param("actor", actor.id()).param("action", action).param("target", actor.companyId())
-                .param("label", targetLabel).update();
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(java.util.UUID.randomUUID().toString());
+        event.setCompanyId(actor.companyId());
+        event.setActorId(actor.id());
+        event.setAction(action);
+        event.setTargetId(actor.companyId());
+        event.setTargetLabel(targetLabel);
+        auditEvents.save(event);
+    }
+
+    private CompanyEntity company(String id) {
+        return companies.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company not found."));
+    }
+
+    private Profile toProfile(CompanyEntity company) {
+        return new Profile(company.getName(), company.getCountry(), company.getTimezone(), company.getIndustry(),
+                company.getCompanySize(), company.getBusinessAddress(), company.getWebsite(), company.getLogoData() != null,
+                Boolean.TRUE.equals(company.getSetupCompleted()), company.getSetupStep() == null ? 0 : company.getSetupStep());
     }
 
     private String clean(String value) { return value == null || value.isBlank() ? null : value.strip(); }

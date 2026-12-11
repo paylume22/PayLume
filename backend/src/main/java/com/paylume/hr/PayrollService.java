@@ -9,12 +9,35 @@ import java.time.ZoneId;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.entity.AttendanceRecordEntity;
+import com.paylume.hr.entity.AttendanceMonthEntity;
+import com.paylume.hr.entity.AttendanceEditHistoryEntity;
+import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.entity.CompanyEntity;
+import com.paylume.hr.entity.EmployeePayComponentEntity;
+import com.paylume.hr.entity.EmployeeProfileEntity;
+import com.paylume.hr.entity.PayrollRunEntity;
+import com.paylume.hr.entity.PayrollRunItemEntity;
+import com.paylume.hr.entity.PayrollSettingsEntity;
+import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.AttendanceRecordRepository;
+import com.paylume.hr.repository.AttendanceMonthRepository;
+import com.paylume.hr.repository.AttendanceEditHistoryRepository;
+import com.paylume.hr.repository.CompanyAuditEventRepository;
+import com.paylume.hr.repository.CompanyRepository;
+import com.paylume.hr.repository.EmployeePayComponentRepository;
+import com.paylume.hr.repository.EmployeeProfileRepository;
+import com.paylume.hr.repository.PayrollRunItemRepository;
+import com.paylume.hr.repository.PayrollRunRepository;
+import com.paylume.hr.repository.PayrollSettingsRepository;
 
 @Service
 class PayrollService {
@@ -28,14 +51,23 @@ class PayrollService {
                          BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth) {}
     record AttendanceRecord(String id, String employeeId, String employeeName, LocalDate workDate,
                             LocalTime checkIn, LocalTime checkOut, String status, String note,
-                            OffsetDateTime updatedAt) {}
+                            OffsetDateTime updatedAt, String source, String confirmedBy, OffsetDateTime confirmedAt) {}
+    record AttendanceMonth(int year, int month, String status, String confirmedBy, OffsetDateTime confirmedAt, OffsetDateTime lockedAt) {}
+    record UnconfirmedEmployee(String employeeId, String employeeName, String managerName, String reason) {}
+    record AttendanceReadiness(int year, int month, String status, List<UnconfirmedEmployee> unconfirmed, boolean canLock) {}
+    record AttendanceEdit(String id, String employeeName, LocalDate workDate, String oldStatus, String newStatus,
+                         String oldCheckIn, String newCheckIn, String oldCheckOut, String newCheckOut,
+                         String oldNote, String newNote, String oldSource, String newSource,
+                         String oldConfirmedBy, String newConfirmedBy, OffsetDateTime oldConfirmedAt,
+                         OffsetDateTime newConfirmedAt, String editedBy, OffsetDateTime editedAt) {}
     record AttendanceInput(LocalDate workDate, LocalTime checkIn, LocalTime checkOut, String status, String note) {}
     record PayComponent(String id, String employeeId, String name, String componentType,
                         BigDecimal monthlyAmount, String statutoryCode, boolean active) {}
     record PayComponentInput(String name, String componentType, BigDecimal monthlyAmount, String statutoryCode) {}
     record PayrollRun(String id, int periodYear, int periodMonth, String currency, String status,
                       int employeeCount, BigDecimal grossTotal, BigDecimal netTotal,
-                      OffsetDateTime createdAt, OffsetDateTime approvedAt, OffsetDateTime paidAt) {}
+                      OffsetDateTime createdAt, OffsetDateTime approvedAt, OffsetDateTime paidAt,
+                      boolean needsRecalculation) {}
     record PayrollItem(String id, String employeeId, String employeeName, String workEmail,
                        BigDecimal baseSalary, BigDecimal recurringEarnings, BigDecimal variableEarnings,
                        BigDecimal lopDays, BigDecimal lopDeduction, BigDecimal professionalTax,
@@ -54,48 +86,74 @@ class PayrollService {
 
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
-    private final JpaQueryExecutor jpa;
+    private final AccountRepository accounts;
+    private final AttendanceRecordRepository attendanceRecords;
+    private final AttendanceMonthRepository attendanceMonths;
+    private final AttendanceEditHistoryRepository attendanceHistory;
+    private final CompanyAuditEventRepository auditEvents;
+    private final EmployeePayComponentRepository payComponents;
+    private final EmployeeProfileRepository employeeProfiles;
+    private final PayrollRunRepository payrollRuns;
+    private final PayrollRunItemRepository payrollRunItems;
+    private final PayrollSettingsRepository payrollSettings;
+    private final CompanyRepository companies;
     private final HrService hr;
 
-    PayrollService(JpaQueryExecutor jpa, HrService hr) {
-        this.jpa = jpa;
+    PayrollService(AccountRepository accounts, AttendanceRecordRepository attendanceRecords,
+                   AttendanceMonthRepository attendanceMonths, AttendanceEditHistoryRepository attendanceHistory,
+                   CompanyAuditEventRepository auditEvents,
+                   EmployeePayComponentRepository payComponents, EmployeeProfileRepository employeeProfiles,
+                   PayrollRunRepository payrollRuns, PayrollRunItemRepository payrollRunItems,
+                   PayrollSettingsRepository payrollSettings, CompanyRepository companies, HrService hr) {
+        this.accounts = accounts;
+        this.attendanceRecords = attendanceRecords;
+        this.attendanceMonths = attendanceMonths;
+        this.attendanceHistory = attendanceHistory;
+        this.auditEvents = auditEvents;
+        this.payComponents = payComponents;
+        this.employeeProfiles = employeeProfiles;
+        this.payrollRuns = payrollRuns;
+        this.payrollRunItems = payrollRunItems;
+        this.payrollSettings = payrollSettings;
+        this.companies = companies;
         this.hr = hr;
     }
 
     List<AttendanceRecord> attendance(HrService.Person actor, int year, int month) {
         YearMonth period = period(year, month);
-        String scope = switch (actor.role()) {
-            case COMPANY_ADMIN -> "";
-            case MANAGER -> "AND (a.id = :actor OR a.manager_id = :actor)";
-            case EMPLOYEE -> "AND a.id = :actor";
+        switch (actor.role()) {
+            case COMPANY_ADMIN, MANAGER, EMPLOYEE -> { }
             default -> throw forbidden("Platform Owner cannot access company attendance.");
-        };
-        var query = jpa.sql("""
-                SELECT r.id, r.employee_id, a.name AS employee_name, r.work_date,
-                       r.check_in, r.check_out, r.status, r.note, r.updated_at
-                FROM attendance_records r JOIN accounts a ON a.id = r.employee_id AND a.company_id = r.company_id
-                WHERE r.company_id = :company AND r.work_date BETWEEN :start AND :end
-                """ + scope + " ORDER BY a.name, r.work_date")
-                .param("company", actor.companyId()).param("start", period.atDay(1)).param("end", period.atEndOfMonth());
-        if (!actor.role().equals(HrService.Role.COMPANY_ADMIN)) query = query.param("actor", actor.id());
-        return query.query(AttendanceRecord.class).list();
+        }
+        Map<String, AccountEntity> people = accounts.findAllByCompanyId(actor.companyId()).stream()
+                .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, account -> account));
+        return attendanceRecords.findAllByCompanyIdAndWorkDateBetween(actor.companyId(), period.atDay(1), period.atEndOfMonth()).stream()
+                .filter(record -> visibleAttendance(actor, record, people))
+                .filter(record -> people.containsKey(record.getEmployeeId()))
+                .map(record -> toAttendance(record, people.get(record.getEmployeeId())))
+                .sorted(java.util.Comparator.comparing(AttendanceRecord::employeeName).thenComparing(AttendanceRecord::workDate))
+                .toList();
     }
 
     @Transactional
     AttendanceRecord saveAttendance(HrService.Person actor, String employeeId, AttendanceInput input) {
         if (actor.role() == HrService.Role.OWNER) throw forbidden("Platform Owner cannot access company attendance.");
         if (input.workDate() == null || input.workDate().isAfter(LocalDate.now(BUSINESS_ZONE))) throw badRequest("Attendance date must be today or earlier.");
+        YearMonth period = YearMonth.from(input.workDate());
+        AttendanceMonthEntity month = writableMonth(actor.companyId(), period);
         String status = input.status() == null ? "PRESENT" : input.status().strip().toUpperCase(Locale.ROOT);
-        if (!List.of("PRESENT", "ABSENT", "HALF_DAY").contains(status)) throw badRequest("Choose present, absent, or half day.");
+        if (!List.of("PRESENT", "ABSENT", "HALF_DAY", "ON_PAID_LEAVE", "ON_UNPAID_LEAVE", "HOLIDAY", "WEEKLY_OFF").contains(status))
+            throw badRequest("Choose a supported attendance status.");
         boolean self = actor.id().equals(employeeId);
         if (!self) {
             if (actor.role() == HrService.Role.EMPLOYEE) throw forbidden("Employees can only update their own attendance.");
-            String sql = "SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND role IN ('MANAGER','EMPLOYEE')";
-            if (actor.role() == HrService.Role.MANAGER) sql += " AND manager_id = :actor";
-            var check = jpa.sql(sql).param("employee", employeeId).param("company", actor.companyId());
-            if (actor.role() == HrService.Role.MANAGER) check = check.param("actor", actor.id());
-            if (check.query(Long.class).single() != 1) throw forbidden("You can update attendance only for your own direct reports.");
+            AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
+            if (employee == null || !List.of("MANAGER", "EMPLOYEE").contains(employee.getRole())
+                    || (actor.role() == HrService.Role.MANAGER && !actor.id().equals(employee.getManagerId()))) {
+                throw forbidden("You can update attendance only for your own direct reports.");
+            }
         }
+        if (self && !"OPEN".equals(month.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "You can edit your attendance only while the month is open.");
         if ("PRESENT".equals(status) && input.checkIn() != null && input.checkOut() != null && input.checkOut().isBefore(input.checkIn())) {
             throw badRequest("Check-out time must be after check-in time.");
         }
@@ -103,35 +161,152 @@ class PayrollService {
             throw badRequest("Check-in times are only used for a present day.");
         }
         if (self && actor.employmentStatus() != HrService.EmploymentStatus.ACTIVE) throw forbidden("Only active employees can record attendance.");
-        long existing = jpa.sql("SELECT COUNT(*) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
-                .param("company", actor.companyId()).param("employee", employeeId).param("date", input.workDate()).query(Long.class).single();
-        if (existing == 0) {
-            jpa.sql("INSERT INTO attendance_records (id, company_id, employee_id, work_date, check_in, check_out, status, note, updated_by) VALUES (:id,:company,:employee,:date,:checkIn,:checkOut,:status,:note,:actor)")
-                    .param("id", UUID.randomUUID().toString()).param("company", actor.companyId()).param("employee", employeeId)
-                    .param("date", input.workDate()).param("checkIn", input.checkIn()).param("checkOut", input.checkOut())
-                    .param("status", status).param("note", clean(input.note(), 500)).param("actor", actor.id()).update();
-        } else {
-            jpa.sql("UPDATE attendance_records SET check_in = :checkIn, check_out = :checkOut, status = :status, note = :note, updated_by = :actor, updated_at = CURRENT_TIMESTAMP WHERE company_id = :company AND employee_id = :employee AND work_date = :date")
-                    .param("checkIn", input.checkIn()).param("checkOut", input.checkOut()).param("status", status)
-                    .param("note", clean(input.note(), 500)).param("actor", actor.id()).param("company", actor.companyId())
-                    .param("employee", employeeId).param("date", input.workDate()).update();
+        AttendanceRecordEntity record = attendanceRecords.findByCompanyIdAndEmployeeIdAndWorkDate(actor.companyId(), employeeId, input.workDate())
+                .orElseGet(AttendanceRecordEntity::new);
+        if (record.getId() == null) {
+            record.setId(UUID.randomUUID().toString());
+            record.setCompanyId(actor.companyId());
+            record.setEmployeeId(employeeId);
+            record.setWorkDate(input.workDate());
         }
-        return jpa.sql("""
-                SELECT r.id, r.employee_id, a.name AS employee_name, r.work_date,
-                       r.check_in, r.check_out, r.status, r.note, r.updated_at
-                FROM attendance_records r JOIN accounts a ON a.id = r.employee_id AND a.company_id = r.company_id
-                WHERE r.company_id = :company AND r.employee_id = :employee AND r.work_date = :date
-                """).param("company", actor.companyId()).param("employee", employeeId).param("date", input.workDate())
-                .query(AttendanceRecord.class).single();
+        rememberAttendanceEdit(actor, record, status, input);
+        record.setCheckIn(input.checkIn()); record.setCheckOut(input.checkOut()); record.setStatus(status);
+        record.setNote(clean(input.note(), 500)); record.setUpdatedBy(actor.id()); record.setUpdatedAt(OffsetDateTime.now());
+        record.setSource(self ? "SELF" : actor.role() == HrService.Role.MANAGER ? "MANAGER" : "OWNER");
+        record.setConfirmedBy(null); record.setConfirmedAt(null);
+        attendanceRecords.save(record);
+        month.setStatus("OPEN"); month.setConfirmedBy(null); month.setConfirmedAt(null); month.setUpdatedAt(OffsetDateTime.now());
+        attendanceMonths.save(month);
+        AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElseThrow(() -> notFound("Employee not found."));
+        return toAttendance(record, employee);
+    }
+
+    @Transactional
+    AttendanceMonth attendanceMonth(HrService.Person actor, int year, int month) {
+        rejectPlatformOwner(actor);
+        YearMonth period = period(year, month);
+        return monthDto(loadOrCreateMonth(actor.companyId(), period), period);
+    }
+
+    @Transactional
+    AttendanceReadiness attendanceReadiness(HrService.Person actor, int year, int month) {
+        requireCompanyOwner(actor);
+        YearMonth period = period(year, month);
+        return readiness(actor.companyId(), period);
+    }
+
+    @Transactional
+    AttendanceReadiness attendanceTeamReadiness(HrService.Person actor, int year, int month) {
+        if (actor.role() != HrService.Role.MANAGER && actor.role() != HrService.Role.COMPANY_ADMIN)
+            throw forbidden("Only a Manager or Company Owner can view the attendance confirmation list.");
+        YearMonth period = period(year, month);
+        AttendanceReadiness companyReadiness = readiness(actor.companyId(), period);
+        if (actor.role() == HrService.Role.COMPANY_ADMIN) return companyReadiness;
+        List<UnconfirmedEmployee> team = companyReadiness.unconfirmed().stream()
+                .filter(person -> accounts.findByIdAndCompanyId(person.employeeId(), actor.companyId())
+                        .map(employee -> actor.id().equals(employee.getManagerId())).orElse(false))
+                .toList();
+        return new AttendanceReadiness(year, month, companyReadiness.status(), team, team.isEmpty());
+    }
+
+    @Transactional
+    AttendanceMonth confirmAttendance(HrService.Person actor, int year, int month) {
+        rejectPlatformOwner(actor);
+        if (actor.role() != HrService.Role.MANAGER && actor.role() != HrService.Role.COMPANY_ADMIN)
+            throw forbidden("Only a Manager can confirm their team’s attendance.");
+        YearMonth period = period(year, month);
+        AttendanceMonthEntity state = writableMonth(actor.companyId(), period);
+        List<AccountEntity> people = accounts.findAllByCompanyId(actor.companyId());
+        Map<String, AccountEntity> byId = people.stream().collect(java.util.stream.Collectors.toMap(AccountEntity::getId, p -> p));
+        List<AttendanceRecordEntity> rows = attendanceRecords.findAllByCompanyIdAndWorkDateBetween(actor.companyId(), period.atDay(1), period.atEndOfMonth());
+        OffsetDateTime now = OffsetDateTime.now();
+        List<AttendanceRecordEntity> scopedRows = new java.util.ArrayList<>();
+        for (AttendanceRecordEntity row : rows) {
+            AccountEntity employee = byId.get(row.getEmployeeId());
+            if (employee == null || (actor.role() == HrService.Role.MANAGER && !actor.id().equals(employee.getManagerId()))) continue;
+            row.setConfirmedBy(actor.id()); row.setConfirmedAt(now);
+            scopedRows.add(row);
+        }
+        attendanceRecords.saveAll(scopedRows);
+        AttendanceReadiness readiness = readiness(actor.companyId(), period);
+        state.setStatus(readiness.unconfirmed().isEmpty() ? "CONFIRMED" : "OPEN");
+        state.setConfirmedBy(readiness.unconfirmed().isEmpty() ? actor.id() : null);
+        state.setConfirmedAt(readiness.unconfirmed().isEmpty() ? now : null);
+        state.setUpdatedAt(now);
+        attendanceMonths.save(state);
+        return monthDto(state, period);
+    }
+
+    List<AttendanceEdit> attendanceHistory(HrService.Person actor, int year, int month) {
+        rejectPlatformOwner(actor);
+        YearMonth period = period(year, month);
+        Map<String, AccountEntity> people = accounts.findAllByCompanyId(actor.companyId()).stream()
+                .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, person -> person));
+        return attendanceHistory.findTop200ByCompanyIdAndWorkDateBetweenOrderByEditedAtDesc(actor.companyId(), period.atDay(1), period.atEndOfMonth())
+                .stream().filter(change -> {
+                    AccountEntity employee = people.get(change.getEmployeeId());
+                    return employee != null && (actor.role() == HrService.Role.COMPANY_ADMIN
+                            || (actor.role() == HrService.Role.MANAGER && (actor.id().equals(employee.getManagerId()) || actor.id().equals(employee.getId())))
+                            || actor.id().equals(employee.getId()));
+                }).map(change -> new AttendanceEdit(change.getId(), people.get(change.getEmployeeId()).getName(), change.getWorkDate(),
+                        change.getOldStatus(), change.getNewStatus(), text(change.getOldCheckIn()), text(change.getNewCheckIn()),
+                        text(change.getOldCheckOut()), text(change.getNewCheckOut()), change.getOldNote(), change.getNewNote(),
+                        change.getOldSource(), change.getNewSource(),
+                        people.containsKey(change.getOldConfirmedBy()) ? people.get(change.getOldConfirmedBy()).getName() : null,
+                        people.containsKey(change.getNewConfirmedBy()) ? people.get(change.getNewConfirmedBy()).getName() : null,
+                        change.getOldConfirmedAt(), change.getNewConfirmedAt(),
+                        people.containsKey(change.getEditedBy()) ? people.get(change.getEditedBy()).getName() : "Unknown user",
+                        change.getEditedAt())).toList();
+    }
+
+    @Transactional
+    AttendanceMonth reopenAttendance(HrService.Person actor, int year, int month, String reason) {
+        requireCompanyOwner(actor);
+        String cleanReason = clean(reason, 500);
+        if (cleanReason == null) throw badRequest("Enter a reason to reopen attendance.");
+        YearMonth period = period(year, month);
+        AttendanceMonthEntity state = loadOrCreateMonth(actor.companyId(), period);
+        PayrollRunEntity run = payrollRuns.findByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month).orElse(null);
+        if (!"LOCKED".equals(state.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only locked attendance can be reopened.");
+        if (run != null && !"DRAFT".equals(run.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll month can be reopened and recalculated.");
+        if (run != null) { run.setNeedsRecalculation(true); payrollRuns.save(run); }
+        state.setStatus("OPEN"); state.setConfirmedBy(null); state.setConfirmedAt(null); state.setLockedAt(null); state.setUpdatedAt(OffsetDateTime.now());
+        attendanceMonths.save(state);
+        audit(actor, HrService.AuditAction.ATTENDANCE_MONTH_REOPENED, state.getId(), period.toString(), cleanReason);
+        return monthDto(state, period);
+    }
+
+    @Transactional
+    PayrollRun recalculateRun(HrService.Person actor, String runId) {
+        requireCompanyOwner(actor);
+        PayrollRunEntity run = storedRun(actor.companyId(), runId);
+        if (!"DRAFT".equals(run.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be recalculated.");
+        if (!Boolean.TRUE.equals(run.getNeedsRecalculation())) return run(actor.companyId(), runId);
+        YearMonth period = YearMonth.of(run.getPeriodYear(), run.getPeriodMonth());
+        AttendanceReadiness readiness = readiness(actor.companyId(), period);
+        if (!readiness.unconfirmed().isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Confirm the attendance warning list before recalculating this payroll draft.");
+        Settings config = loadSettings(actor.companyId());
+        for (PayrollRunItemEntity item : payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), runId)) {
+            BigDecimal lop = attendanceLop(actor.companyId(), item.getEmployeeId(), period);
+            BigDecimal gross = money(item.getBaseSalary().add(item.getRecurringEarnings()).add(item.getVariableEarnings()));
+            BigDecimal lopDeduction = lopAmount(gross, lop, config.lopDayDivisor());
+            BigDecimal pt = professionalTax(config, period, gross.subtract(lopDeduction));
+            BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(item.getLwfEmployee())
+                    .subtract(item.getRecurringDeductions()).subtract(item.getTaxWithheld()).subtract(item.getOtherDeductions()));
+            if (net.signum() < 0) throw badRequest("Recalculation creates a negative net pay for " + item.getEmployeeName() + ". Review the payroll row.");
+            item.setLopDays(lop); item.setLopDeduction(lopDeduction); item.setProfessionalTax(pt); item.setGrossPay(gross); item.setNetPay(net);
+        }
+        run.setNeedsRecalculation(false); payrollRuns.save(run);
+        AttendanceMonthEntity state = writableMonth(actor.companyId(), period);
+        state.setStatus("LOCKED"); state.setLockedAt(OffsetDateTime.now()); state.setUpdatedAt(OffsetDateTime.now()); attendanceMonths.save(state);
+        return run(actor.companyId(), runId);
     }
 
     List<PayComponent> components(HrService.Person actor, String employeeId) {
         assertOwnerOrSelfOrManager(actor, employeeId);
-        return jpa.sql("""
-                SELECT id, employee_id, name, component_type, monthly_amount, statutory_code, active
-                FROM employee_pay_components WHERE company_id = :company AND employee_id = :employee
-                ORDER BY component_type, name
-                """).param("company", actor.companyId()).param("employee", employeeId).query(PayComponent.class).list();
+        return payComponents.findAllByCompanyIdAndEmployeeIdOrderByComponentTypeAscNameAsc(actor.companyId(), employeeId).stream()
+                .map(this::toComponent).toList();
     }
 
     @Transactional
@@ -144,19 +319,19 @@ class PayrollService {
         requireCompanyEmployee(actor, employeeId);
         String id = UUID.randomUUID().toString();
         String code = clean(input.statutoryCode(), 20);
-        jpa.sql("INSERT INTO employee_pay_components (id, company_id, employee_id, name, component_type, monthly_amount, statutory_code) VALUES (:id,:company,:employee,:name,:type,:amount,:code)")
-                .param("id", id).param("company", actor.companyId()).param("employee", employeeId)
-                .param("name", clean(input.name(), 100)).param("type", type).param("amount", money(input.monthlyAmount()))
-                .param("code", code).update();
-        return jpa.sql("SELECT id, employee_id, name, component_type, monthly_amount, statutory_code, active FROM employee_pay_components WHERE id = :id")
-                .param("id", id).query(PayComponent.class).single();
+        EmployeePayComponentEntity component = new EmployeePayComponentEntity();
+        component.setId(id); component.setCompanyId(actor.companyId()); component.setEmployeeId(employeeId);
+        component.setName(clean(input.name(), 100)); component.setComponentType(type); component.setMonthlyAmount(money(input.monthlyAmount()));
+        component.setStatutoryCode(code); component.setActive(true);
+        return toComponent(payComponents.save(component));
     }
 
     @Transactional
     void removeComponent(HrService.Person actor, String componentId) {
         requireCompanyOwner(actor);
-        jpa.sql("UPDATE employee_pay_components SET active = FALSE WHERE company_id = :company AND id = :id")
-                .param("company", actor.companyId()).param("id", componentId).update();
+        payComponents.findByIdAndCompanyId(componentId, actor.companyId()).ifPresent(component -> {
+            component.setActive(false); payComponents.save(component);
+        });
     }
 
     @Transactional
@@ -178,53 +353,55 @@ class PayrollService {
         int lwfMonth = input.lwfDeductionMonth() == null ? 12 : input.lwfDeductionMonth();
         if (lwfMonth < 1 || lwfMonth > 12) throw badRequest("Choose a valid Labour Welfare Fund deduction month.");
         ensureSettings(actor.companyId());
-        jpa.sql("""
-                UPDATE payroll_settings SET legal_name = :legal, state_code = :state, currency = :currency,
-                    lop_day_divisor = :divisor, pt_enabled = :ptEnabled, pt_salary_threshold = :ptThreshold,
-                    pt_monthly_amount = :ptMonthly, pt_february_amount = :ptFebruary, lwf_enabled = :lwfEnabled,
-                    lwf_employee_amount = :lwfEmployee, lwf_employer_amount = :lwfEmployer,
-                    lwf_deduction_month = :lwfMonth, updated_at = CURRENT_TIMESTAMP WHERE company_id = :company
-                """).param("legal", clean(input.legalName(), 160)).param("state", state).param("currency", currency)
-                .param("divisor", input.lopDayDivisor()).param("ptEnabled", Boolean.TRUE.equals(input.ptEnabled()))
-                .param("ptThreshold", nonNegative(input.ptSalaryThreshold(), "PT salary threshold"))
-                .param("ptMonthly", nonNegative(input.ptMonthlyAmount(), "Monthly PT amount"))
-                .param("ptFebruary", nonNegative(input.ptFebruaryAmount(), "February PT amount"))
-                .param("lwfEnabled", Boolean.TRUE.equals(input.lwfEnabled()))
-                .param("lwfEmployee", nonNegative(input.lwfEmployeeAmount(), "Employee LWF contribution"))
-                .param("lwfEmployer", nonNegative(input.lwfEmployerAmount(), "Employer LWF contribution"))
-                .param("lwfMonth", lwfMonth).param("company", actor.companyId()).update();
+        PayrollSettingsEntity settings = payrollSettings.findById(actor.companyId()).orElseThrow(() -> notFound("Payroll settings not found."));
+        settings.setLegalName(clean(input.legalName(), 160)); settings.setStateCode(state); settings.setCurrency(currency);
+        settings.setLopDayDivisor(input.lopDayDivisor()); settings.setPtEnabled(Boolean.TRUE.equals(input.ptEnabled()));
+        settings.setPtSalaryThreshold(nonNegative(input.ptSalaryThreshold(), "PT salary threshold"));
+        settings.setPtMonthlyAmount(nonNegative(input.ptMonthlyAmount(), "Monthly PT amount"));
+        settings.setPtFebruaryAmount(nonNegative(input.ptFebruaryAmount(), "February PT amount"));
+        settings.setLwfEnabled(Boolean.TRUE.equals(input.lwfEnabled()));
+        settings.setLwfEmployeeAmount(nonNegative(input.lwfEmployeeAmount(), "Employee LWF contribution"));
+        settings.setLwfEmployerAmount(nonNegative(input.lwfEmployerAmount(), "Employer LWF contribution"));
+        settings.setLwfDeductionMonth(lwfMonth); settings.setUpdatedAt(OffsetDateTime.now());
+        payrollSettings.save(settings);
         return loadSettings(actor.companyId());
     }
 
     @Transactional
-    PayrollRun createRun(HrService.Person actor, int year, int month) {
+    PayrollRun createRun(HrService.Person actor, int year, int month, boolean acknowledgeUnconfirmedAttendance) {
         requireCompanyOwner(actor);
         YearMonth period = period(year, month);
         if (period.isAfter(YearMonth.now(BUSINESS_ZONE))) throw badRequest("A payroll run cannot be created for a future month.");
+        AttendanceReadiness readiness = readiness(actor.companyId(), period);
+        if (!readiness.unconfirmed().isEmpty() && !acknowledgeUnconfirmedAttendance)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Attendance is not fully confirmed. Review the warning and acknowledge it before continuing.");
         ensureSettings(actor.companyId());
-        if (jpa.sql("SELECT COUNT(*) FROM payroll_runs WHERE company_id = :company AND period_year = :year AND period_month = :month")
-                .param("company", actor.companyId()).param("year", year).param("month", month).query(Long.class).single() > 0)
+        if (payrollRuns.existsByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll run already exists for this month.");
-        List<PayEmployee> employees = jpa.sql("""
-                SELECT a.id, a.name, a.email, a.employment_status, a.start_date, a.end_date,
-                       p.salary_amount, p.pay_frequency
-                FROM accounts a LEFT JOIN employee_profiles p ON p.employee_id = a.id AND p.company_id = a.company_id
-                WHERE a.company_id = :company AND a.role IN ('MANAGER','EMPLOYEE')
-                  AND a.employment_status IN ('ACTIVE','ON_LEAVE')
-                  AND (a.start_date IS NULL OR a.start_date <= :periodEnd)
-                  AND (a.end_date IS NULL OR a.end_date >= :periodStart)
-                ORDER BY a.name
-                """).param("company", actor.companyId()).param("periodStart", period.atDay(1)).param("periodEnd", period.atEndOfMonth())
-                .query(PayEmployee.class).list();
+        Map<String, EmployeeProfileEntity> profiles = employeeProfiles.findAllByCompanyId(actor.companyId()).stream()
+                .collect(java.util.stream.Collectors.toMap(EmployeeProfileEntity::getEmployeeId, profile -> profile));
+        List<PayEmployee> employees = accounts.findAllByCompanyId(actor.companyId()).stream()
+                .filter(employee -> List.of("MANAGER", "EMPLOYEE").contains(employee.getRole()))
+                .filter(employee -> List.of("ACTIVE", "ON_LEAVE").contains(employee.getEmploymentStatus()))
+                .filter(employee -> employee.getStartDate() == null || !employee.getStartDate().isAfter(period.atEndOfMonth()))
+                .filter(employee -> employee.getEndDate() == null || !employee.getEndDate().isBefore(period.atDay(1)))
+                .map(employee -> {
+                    EmployeeProfileEntity profile = profiles.get(employee.getId());
+                    return new PayEmployee(employee.getId(), employee.getName(), employee.getEmail(), employee.getEmploymentStatus(),
+                            employee.getStartDate(), employee.getEndDate(), profile == null ? null : profile.getSalaryAmount(),
+                            profile == null ? null : profile.getPayFrequency());
+                }).sorted(java.util.Comparator.comparing(PayEmployee::name)).toList();
         List<PayEmployee> configured = employees.stream().filter(employee -> employee.salaryAmount() != null
                 && employee.salaryAmount().signum() > 0 && employee.payFrequency() != null
                 && employee.payFrequency().toUpperCase(Locale.ROOT).startsWith("MONTH")).toList();
         if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee or Manager before creating a payroll run.");
         Settings config = loadSettings(actor.companyId());
         String runId = UUID.randomUUID().toString();
-        jpa.sql("INSERT INTO payroll_runs (id, company_id, period_year, period_month, currency, created_by) VALUES (:id,:company,:year,:month,:currency,:actor)")
-                .param("id", runId).param("company", actor.companyId()).param("year", year).param("month", month)
-                .param("currency", config.currency()).param("actor", actor.id()).update();
+        PayrollRunEntity payrollRun = new PayrollRunEntity();
+        payrollRun.setId(runId); payrollRun.setCompanyId(actor.companyId()); payrollRun.setPeriodYear(year);
+        payrollRun.setPeriodMonth(month); payrollRun.setCurrency(config.currency()); payrollRun.setStatus("DRAFT");
+        payrollRun.setCreatedBy(actor.id()); payrollRun.setCreatedAt(OffsetDateTime.now()); payrollRun.setNeedsRecalculation(false);
+        payrollRuns.save(payrollRun);
         for (PayEmployee employee : configured) {
             BigDecimal earning = componentTotal(actor.companyId(), employee.id(), "EARNING");
             BigDecimal employeeDeduction = componentTotal(actor.companyId(), employee.id(), "EMPLOYEE_DEDUCTION");
@@ -238,18 +415,22 @@ class PayrollService {
             BigDecimal lwfEmployer = lwfEmployee.signum() > 0 ? config.lwfEmployerAmount() : ZERO;
             BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(lwfEmployee).subtract(employeeDeduction));
             if (net.signum() < 0) throw badRequest("A payroll deduction exceeds gross pay for " + employee.name() + ". Review the employee’s monthly components.");
-            jpa.sql("""
-                    INSERT INTO payroll_run_items (id, company_id, run_id, employee_id, employee_name, work_email,
-                        base_salary, recurring_earnings, lop_days, lop_deduction, professional_tax, lwf_employee,
-                        recurring_deductions, employer_contributions, gross_pay, net_pay)
-                    VALUES (:id,:company,:run,:employee,:name,:email,:base,:earnings,:lop,:lopDeduction,:pt,:lwf,
-                        :deductions,:employer,:gross,:net)
-                    """).param("id", UUID.randomUUID().toString()).param("company", actor.companyId()).param("run", runId)
-                    .param("employee", employee.id()).param("name", employee.name()).param("email", employee.email())
-                    .param("base", money(employee.salaryAmount())).param("earnings", earning).param("lop", lop)
-                    .param("lopDeduction", lopDeduction).param("pt", pt).param("lwf", lwfEmployee)
-                    .param("deductions", employeeDeduction).param("employer", money(employerContribution.add(lwfEmployer)))
-                    .param("gross", gross).param("net", net).update();
+            PayrollRunItemEntity item = new PayrollRunItemEntity();
+            item.setId(UUID.randomUUID().toString()); item.setCompanyId(actor.companyId()); item.setRunId(runId);
+            item.setEmployeeId(employee.id()); item.setEmployeeName(employee.name()); item.setWorkEmail(employee.email());
+            item.setBaseSalary(money(employee.salaryAmount())); item.setRecurringEarnings(earning); item.setVariableEarnings(ZERO);
+            item.setLopDays(lop); item.setLopDeduction(lopDeduction); item.setProfessionalTax(pt); item.setLwfEmployee(lwfEmployee);
+            item.setRecurringDeductions(employeeDeduction); item.setTaxWithheld(ZERO); item.setOtherDeductions(ZERO);
+            item.setEmployerContributions(money(employerContribution.add(lwfEmployer))); item.setGrossPay(gross); item.setNetPay(net);
+            item.setCreatedAt(OffsetDateTime.now());
+            payrollRunItems.save(item);
+        }
+        AttendanceMonthEntity monthState = loadOrCreateMonth(actor.companyId(), period);
+        monthState.setStatus("LOCKED"); monthState.setLockedAt(OffsetDateTime.now()); monthState.setUpdatedAt(OffsetDateTime.now());
+        attendanceMonths.save(monthState);
+        if (!readiness.unconfirmed().isEmpty()) {
+            audit(actor, HrService.AuditAction.ATTENDANCE_WARNING_ACKNOWLEDGED, runId, period.toString(),
+                    "Owner acknowledged " + readiness.unconfirmed().size() + " unconfirmed employees before creating payroll.");
         }
         return run(actor.companyId(), runId);
     }
@@ -274,15 +455,12 @@ class PayrollService {
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions).add(input.taxWithheld()).add(input.otherDeductions());
         BigDecimal net = money(gross.subtract(totalDeductions));
         if (net.signum() < 0) throw badRequest("Total deductions cannot exceed pay after loss-of-pay adjustment.");
-        jpa.sql("""
-                UPDATE payroll_run_items SET variable_earnings = :variable, lop_days = :lop, lop_deduction = :lopDeduction,
-                    professional_tax = :pt, tax_withheld = :tax, other_deductions = :other, gross_pay = :gross,
-                    net_pay = :net, notes = :notes
-                WHERE company_id = :company AND run_id = :run AND employee_id = :employee
-                """).param("variable", money(input.variableEarnings())).param("lop", input.lopDays())
-                .param("lopDeduction", lopDeduction).param("pt", pt).param("tax", money(input.taxWithheld()))
-                .param("other", money(input.otherDeductions())).param("gross", gross).param("net", net)
-                .param("notes", clean(input.notes(), 500)).param("company", actor.companyId()).param("run", runId).param("employee", employeeId).update();
+        PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
+        stored.setVariableEarnings(money(input.variableEarnings())); stored.setLopDays(input.lopDays());
+        stored.setLopDeduction(lopDeduction); stored.setProfessionalTax(pt); stored.setTaxWithheld(money(input.taxWithheld()));
+        stored.setOtherDeductions(money(input.otherDeductions())); stored.setGrossPay(gross); stored.setNetPay(net);
+        stored.setNotes(clean(input.notes(), 500));
+        payrollRunItems.save(stored);
         return item(actor.companyId(), runId, employeeId);
     }
 
@@ -290,9 +468,11 @@ class PayrollService {
     PayrollRun approve(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
         PayrollRun run = run(actor.companyId(), runId);
+        PayrollRunEntity stored = storedRun(actor.companyId(), runId);
         if (!"DRAFT".equals(run.status()) || run.employeeCount() == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a non-empty draft run can be approved.");
-        jpa.sql("UPDATE payroll_runs SET status = 'APPROVED', approved_by = :actor, approved_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'DRAFT'")
-                .param("actor", actor.id()).param("company", actor.companyId()).param("id", runId).update();
+        if (Boolean.TRUE.equals(stored.getNeedsRecalculation())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Recalculate this payroll draft after the attendance changes before approval.");
+        stored.setStatus("APPROVED"); stored.setApprovedBy(actor.id()); stored.setApprovedAt(OffsetDateTime.now());
+        payrollRuns.save(stored);
         return run(actor.companyId(), runId);
     }
 
@@ -301,84 +481,84 @@ class PayrollService {
         requireCompanyOwner(actor);
         PayrollRun run = run(actor.companyId(), runId);
         if (!"APPROVED".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
-        jpa.sql("UPDATE payroll_runs SET status = 'PAID', paid_at = CURRENT_TIMESTAMP WHERE company_id = :company AND id = :id AND status = 'APPROVED'")
-                .param("company", actor.companyId()).param("id", runId).update();
+        PayrollRunEntity stored = storedRun(actor.companyId(), runId);
+        stored.setStatus("PAID"); stored.setPaidAt(OffsetDateTime.now());
+        payrollRuns.save(stored);
         return run(actor.companyId(), runId);
     }
 
     List<PayrollRun> runs(HrService.Person actor) {
         requireCompanyOwner(actor);
-        return jpa.sql("""
-                SELECT r.id, r.period_year, r.period_month, r.currency, r.status, COUNT(i.id) AS employee_count,
-                       COALESCE(SUM(i.gross_pay),0) AS gross_total, COALESCE(SUM(i.net_pay),0) AS net_total,
-                       r.created_at, r.approved_at, r.paid_at
-                FROM payroll_runs r LEFT JOIN payroll_run_items i ON i.company_id = r.company_id AND i.run_id = r.id
-                WHERE r.company_id = :company GROUP BY r.id, r.period_year, r.period_month, r.currency, r.status,
-                       r.created_at, r.approved_at, r.paid_at ORDER BY r.period_year DESC, r.period_month DESC
-                """).param("company", actor.companyId()).query(PayrollRun.class).list();
+        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDesc(actor.companyId()).stream()
+                .map(run -> toRun(run, payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), run.getId()))).toList();
     }
 
     List<PayrollItem> runItems(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
         run(actor.companyId(), runId);
-        return jpa.sql("""
-                SELECT id, employee_id, employee_name, work_email, base_salary, recurring_earnings, variable_earnings,
-                       lop_days, lop_deduction, professional_tax, lwf_employee, recurring_deductions, tax_withheld,
-                       other_deductions, employer_contributions, gross_pay, net_pay, notes
-                FROM payroll_run_items WHERE company_id = :company AND run_id = :run ORDER BY employee_name
-                """).param("company", actor.companyId()).param("run", runId).query(PayrollItem.class).list();
+        return payrollRunItems.findAllByCompanyIdAndRunIdOrderByEmployeeNameAsc(actor.companyId(), runId).stream()
+                .map(this::toItem).toList();
     }
 
     List<Payslip> myPayslips(HrService.Person actor) {
-        return jpa.sql(payslipQuery() + " WHERE i.company_id = :company AND i.employee_id = :employee AND r.status = 'PAID' ORDER BY r.period_year DESC, r.period_month DESC")
-                .param("company", actor.companyId()).param("employee", actor.id()).query(Payslip.class).list();
+        if (actor.companyId() == null) return List.of();
+        CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
+        String legalName = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getLegalName).orElse(null);
+        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDesc(actor.companyId()).stream()
+                .filter(run -> "PAID".equals(run.getStatus()))
+                .flatMap(run -> payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), run.getId()).stream()
+                        .filter(item -> actor.id().equals(item.getEmployeeId())).map(item -> toPayslip(item, run, company, legalName)))
+                .toList();
     }
 
     Payslip payslip(HrService.Person actor, String itemId) {
-        var query = jpa.sql(payslipQuery() + " WHERE i.company_id = :company AND i.id = :item AND r.status = 'PAID' "
-                + (actor.role() == HrService.Role.COMPANY_ADMIN ? "" : "AND i.employee_id = :employee"))
-                .param("company", actor.companyId()).param("item", itemId);
-        if (actor.role() != HrService.Role.COMPANY_ADMIN) query = query.param("employee", actor.id());
-        return query.query(Payslip.class).optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."));
-    }
-
-    private String payslipQuery() {
-        return """
-                SELECT i.id, i.employee_id, i.employee_name, i.work_email, c.name AS company_name,
-                       COALESCE(s.legal_name,c.name) AS legal_name, r.currency, r.period_year, r.period_month,
-                       i.base_salary, i.recurring_earnings, i.variable_earnings, i.gross_pay, i.lop_days, i.lop_deduction,
-                       i.professional_tax, i.lwf_employee, i.recurring_deductions, i.tax_withheld,
-                       i.other_deductions, i.net_pay, i.employer_contributions, r.paid_at
-                FROM payroll_run_items i JOIN payroll_runs r ON r.id = i.run_id AND r.company_id = i.company_id
-                JOIN companies c ON c.id = i.company_id
-                LEFT JOIN payroll_settings s ON s.company_id = i.company_id
-                """;
+        PayrollRunItemEntity item = actor.role() == HrService.Role.COMPANY_ADMIN
+                ? payrollRunItems.findByIdAndCompanyId(itemId, actor.companyId())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."))
+                : payrollRunItems.findByIdAndCompanyIdAndEmployeeId(itemId, actor.companyId(), actor.id())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."));
+        PayrollRunEntity run = payrollRuns.findByIdAndCompanyId(item.getRunId(), actor.companyId())
+                .filter(value -> "PAID".equals(value.getStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."));
+        CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
+        String legalName = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getLegalName).orElse(null);
+        return toPayslip(item, run, company, legalName);
     }
 
     private record PayEmployee(String id, String name, String email, String employmentStatus,
                                LocalDate startDate, LocalDate endDate, BigDecimal salaryAmount, String payFrequency) {}
 
     private Settings loadSettings(String companyId) {
-        return jpa.sql("SELECT legal_name, state_code, currency, lop_day_divisor, pt_enabled, pt_salary_threshold, pt_monthly_amount, pt_february_amount, lwf_enabled, lwf_employee_amount, lwf_employer_amount, lwf_deduction_month FROM payroll_settings WHERE company_id = :company")
-                .param("company", companyId).query(Settings.class).single();
+        PayrollSettingsEntity settings = payrollSettings.findById(companyId).orElseThrow(() -> notFound("Payroll settings not found."));
+        return new Settings(settings.getLegalName(), settings.getStateCode(), settings.getCurrency(), settings.getLopDayDivisor(),
+                Boolean.TRUE.equals(settings.getPtEnabled()), settings.getPtSalaryThreshold(), settings.getPtMonthlyAmount(),
+                settings.getPtFebruaryAmount(), Boolean.TRUE.equals(settings.getLwfEnabled()), settings.getLwfEmployeeAmount(),
+                settings.getLwfEmployerAmount(), settings.getLwfDeductionMonth());
     }
 
     private void ensureSettings(String companyId) {
-        long exists = jpa.sql("SELECT COUNT(*) FROM payroll_settings WHERE company_id = :company")
-                .param("company", companyId).query(Long.class).single();
-        if (exists == 0) jpa.sql("INSERT INTO payroll_settings (company_id) VALUES (:company)").param("company", companyId).update();
+        if (!payrollSettings.existsById(companyId)) {
+            PayrollSettingsEntity settings = new PayrollSettingsEntity();
+            settings.setCompanyId(companyId);
+            payrollSettings.save(settings);
+        }
     }
 
     private BigDecimal componentTotal(String companyId, String employeeId, String type) {
-        BigDecimal amount = jpa.sql("SELECT COALESCE(SUM(monthly_amount),0) FROM employee_pay_components WHERE company_id = :company AND employee_id = :employee AND component_type = :type AND active = TRUE")
-                .param("company", companyId).param("employee", employeeId).param("type", type).query(BigDecimal.class).single();
+        BigDecimal amount = payComponents.findAllByCompanyIdAndEmployeeIdAndActiveTrueAndComponentType(companyId, employeeId, type)
+                .stream().map(EmployeePayComponentEntity::getMonthlyAmount).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         return money(amount);
     }
 
     private BigDecimal attendanceLop(String companyId, String employeeId, YearMonth period) {
-        BigDecimal days = jpa.sql("SELECT COALESCE(SUM(CASE status WHEN 'ABSENT' THEN 1.0 WHEN 'HALF_DAY' THEN 0.5 ELSE 0.0 END),0) FROM attendance_records WHERE company_id = :company AND employee_id = :employee AND work_date BETWEEN :start AND :end")
-                .param("company", companyId).param("employee", employeeId).param("start", period.atDay(1)).param("end", period.atEndOfMonth())
-                .query(BigDecimal.class).single();
+        BigDecimal days = attendanceRecords.findAllByCompanyIdAndEmployeeIdAndWorkDateBetween(companyId, employeeId,
+                        period.atDay(1), period.atEndOfMonth()).stream()
+                .map(record -> switch (record.getStatus()) {
+                    case "ABSENT", "ON_UNPAID_LEAVE" -> BigDecimal.ONE;
+                    case "HALF_DAY" -> new BigDecimal("0.5");
+                    default -> BigDecimal.ZERO;
+                }).reduce(BigDecimal.ZERO, BigDecimal::add);
         return days.setScale(2, RoundingMode.HALF_UP);
     }
 
@@ -398,36 +578,159 @@ class PayrollService {
     }
 
     private PayrollRun run(String company, String id) {
-        return jpa.sql("""
-                SELECT r.id, r.period_year, r.period_month, r.currency, r.status, COUNT(i.id) AS employee_count,
-                       COALESCE(SUM(i.gross_pay),0) AS gross_total, COALESCE(SUM(i.net_pay),0) AS net_total,
-                       r.created_at, r.approved_at, r.paid_at
-                FROM payroll_runs r LEFT JOIN payroll_run_items i ON i.company_id = r.company_id AND i.run_id = r.id
-                WHERE r.company_id = :company AND r.id = :id GROUP BY r.id, r.period_year, r.period_month, r.currency,
-                       r.status, r.created_at, r.approved_at, r.paid_at
-                """).param("company", company).param("id", id).query(PayrollRun.class).optional()
+        PayrollRunEntity stored = payrollRuns.findByIdAndCompanyId(id, company)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payroll run not found."));
+        return toRun(stored, payrollRunItems.findAllByCompanyIdAndRunId(company, id));
     }
 
     private PayrollItem item(String company, String run, String employee) {
-        return jpa.sql("SELECT id, employee_id, employee_name, work_email, base_salary, recurring_earnings, variable_earnings, lop_days, lop_deduction, professional_tax, lwf_employee, recurring_deductions, tax_withheld, other_deductions, employer_contributions, gross_pay, net_pay, notes FROM payroll_run_items WHERE company_id = :company AND run_id = :run AND employee_id = :employee")
-                .param("company", company).param("run", run).param("employee", employee).query(PayrollItem.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee payroll row not found."));
+        return toItem(storedItem(company, run, employee));
     }
 
     private void assertOwnerOrSelfOrManager(HrService.Person actor, String employeeId) {
         if (actor.role() == HrService.Role.COMPANY_ADMIN || actor.id().equals(employeeId)) return;
-        String sql = "SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND manager_id = :actor";
-        if (actor.role() == HrService.Role.MANAGER && jpa.sql(sql).param("employee", employeeId)
-                .param("company", actor.companyId()).param("actor", actor.id()).query(Long.class).single() == 1) return;
+        AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
+        if (actor.role() == HrService.Role.MANAGER && employee != null && actor.id().equals(employee.getManagerId())) return;
         throw forbidden("You can view only your own pay components or those of your direct reports.");
     }
 
     private void requireCompanyEmployee(HrService.Person actor, String employeeId) {
-        if (jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :employee AND company_id = :company AND role IN ('MANAGER','EMPLOYEE')")
-                .param("employee", employeeId).param("company", actor.companyId()).query(Long.class).single() != 1)
+        AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
+        if (employee == null || !List.of("MANAGER", "EMPLOYEE").contains(employee.getRole()))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found.");
     }
+
+    private PayrollRunEntity storedRun(String companyId, String runId) {
+        return payrollRuns.findByIdAndCompanyId(runId, companyId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payroll run not found."));
+    }
+
+    private PayrollRunItemEntity storedItem(String companyId, String runId, String employeeId) {
+        return payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(companyId, runId, employeeId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee payroll row not found."));
+    }
+
+    private boolean visibleAttendance(HrService.Person actor, AttendanceRecordEntity record, Map<String, AccountEntity> people) {
+        if (actor.role() == HrService.Role.COMPANY_ADMIN) return true;
+        AccountEntity employee = people.get(record.getEmployeeId());
+        if (employee == null) return false;
+        if (actor.role() == HrService.Role.MANAGER) return actor.id().equals(employee.getId()) || actor.id().equals(employee.getManagerId());
+        return actor.role() == HrService.Role.EMPLOYEE && actor.id().equals(employee.getId());
+    }
+
+    private AttendanceRecord toAttendance(AttendanceRecordEntity record, AccountEntity employee) {
+        return new AttendanceRecord(record.getId(), record.getEmployeeId(), employee.getName(), record.getWorkDate(),
+                record.getCheckIn(), record.getCheckOut(), record.getStatus(), record.getNote(), record.getUpdatedAt(),
+                record.getSource(), record.getConfirmedBy(), record.getConfirmedAt());
+    }
+
+    private PayComponent toComponent(EmployeePayComponentEntity component) {
+        return new PayComponent(component.getId(), component.getEmployeeId(), component.getName(), component.getComponentType(),
+                component.getMonthlyAmount(), component.getStatutoryCode(), Boolean.TRUE.equals(component.getActive()));
+    }
+
+    private PayrollItem toItem(PayrollRunItemEntity item) {
+        return new PayrollItem(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), item.getBaseSalary(),
+                item.getRecurringEarnings(), item.getVariableEarnings(), item.getLopDays(), item.getLopDeduction(),
+                item.getProfessionalTax(), item.getLwfEmployee(), item.getRecurringDeductions(), item.getTaxWithheld(),
+                item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getNetPay(), item.getNotes());
+    }
+
+    private PayrollRun toRun(PayrollRunEntity run, List<PayrollRunItemEntity> items) {
+        BigDecimal gross = items.stream().map(PayrollRunItemEntity::getGrossPay).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal net = items.stream().map(PayrollRunItemEntity::getNetPay).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new PayrollRun(run.getId(), run.getPeriodYear(), run.getPeriodMonth(), run.getCurrency(), run.getStatus(),
+                items.size(), money(gross), money(net), run.getCreatedAt(), run.getApprovedAt(), run.getPaidAt(),
+                Boolean.TRUE.equals(run.getNeedsRecalculation()));
+    }
+
+    private AttendanceReadiness readiness(String companyId, YearMonth period) {
+        List<AccountEntity> companyPeople = accounts.findAllByCompanyId(companyId);
+        Map<String, AccountEntity> byId = companyPeople.stream().collect(java.util.stream.Collectors.toMap(AccountEntity::getId, person -> person));
+        Map<String, List<AttendanceRecordEntity>> byEmployee = attendanceRecords.findAllByCompanyIdAndWorkDateBetween(
+                        companyId, period.atDay(1), period.atEndOfMonth()).stream()
+                .collect(java.util.stream.Collectors.groupingBy(AttendanceRecordEntity::getEmployeeId));
+        List<UnconfirmedEmployee> unconfirmed = companyPeople.stream()
+                .filter(person -> List.of("MANAGER", "EMPLOYEE").contains(person.getRole()))
+                .filter(person -> List.of("ACTIVE", "ON_LEAVE").contains(person.getEmploymentStatus()))
+                .filter(person -> person.getStartDate() == null || !person.getStartDate().isAfter(period.atEndOfMonth()))
+                .filter(person -> person.getEndDate() == null || !person.getEndDate().isBefore(period.atDay(1)))
+                .filter(person -> {
+                    List<AttendanceRecordEntity> rows = byEmployee.getOrDefault(person.getId(), List.of());
+                    return rows.isEmpty() || rows.stream().anyMatch(row -> row.getConfirmedAt() == null || row.getConfirmedBy() == null);
+                })
+                .map(person -> new UnconfirmedEmployee(person.getId(), person.getName(),
+                        byId.containsKey(person.getManagerId()) ? byId.get(person.getManagerId()).getName() : "—",
+                        byEmployee.getOrDefault(person.getId(), List.of()).isEmpty() ? "No attendance recorded" : "Attendance needs confirmation"))
+                .sorted(java.util.Comparator.comparing(UnconfirmedEmployee::employeeName)).toList();
+        AttendanceMonthEntity state = attendanceMonths.findByCompanyIdAndPeriodYearAndPeriodMonth(companyId, period.getYear(), period.getMonthValue()).orElse(null);
+        return new AttendanceReadiness(period.getYear(), period.getMonthValue(), state == null ? "OPEN" : state.getStatus(), unconfirmed, unconfirmed.isEmpty());
+    }
+
+    private AttendanceMonthEntity writableMonth(String companyId, YearMonth period) {
+        AttendanceMonthEntity state = loadOrCreateMonth(companyId, period);
+        if ("LOCKED".equals(state.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Attendance is locked because a payroll draft exists for this month.");
+        return state;
+    }
+
+    private AttendanceMonthEntity loadOrCreateMonth(String companyId, YearMonth period) {
+        return attendanceMonths.findByCompanyIdAndPeriodYearAndPeriodMonth(companyId, period.getYear(), period.getMonthValue())
+                .orElseGet(() -> {
+                    AttendanceMonthEntity state = new AttendanceMonthEntity();
+                    state.setId(UUID.randomUUID().toString()); state.setCompanyId(companyId);
+                    state.setPeriodYear(period.getYear()); state.setPeriodMonth(period.getMonthValue());
+                    PayrollRunEntity priorRun = payrollRuns.findByCompanyIdAndPeriodYearAndPeriodMonth(companyId, period.getYear(), period.getMonthValue()).orElse(null);
+                    state.setStatus(priorRun == null ? "OPEN" : "LOCKED");
+                    if (priorRun != null) state.setLockedAt(priorRun.getCreatedAt());
+                    state.setUpdatedAt(OffsetDateTime.now());
+                    return attendanceMonths.save(state);
+                });
+    }
+
+    private AttendanceMonth monthDto(AttendanceMonthEntity state, YearMonth period) {
+        return state == null
+                ? new AttendanceMonth(period.getYear(), period.getMonthValue(), "OPEN", null, null, null)
+                : new AttendanceMonth(period.getYear(), period.getMonthValue(), state.getStatus(), state.getConfirmedBy(), state.getConfirmedAt(), state.getLockedAt());
+    }
+
+    private void rememberAttendanceEdit(HrService.Person actor, AttendanceRecordEntity old, String newStatus, AttendanceInput input) {
+        AttendanceEditHistoryEntity change = new AttendanceEditHistoryEntity();
+        change.setId(UUID.randomUUID().toString()); change.setCompanyId(actor.companyId()); change.setAttendanceRecordId(old.getId());
+        change.setEmployeeId(old.getEmployeeId()); change.setWorkDate(old.getWorkDate()); change.setOldStatus(old.getStatus());
+        change.setNewStatus(newStatus); change.setOldCheckIn(old.getCheckIn()); change.setNewCheckIn(input.checkIn());
+        change.setOldCheckOut(old.getCheckOut()); change.setNewCheckOut(input.checkOut()); change.setOldNote(old.getNote());
+        change.setNewNote(clean(input.note(), 500)); change.setOldSource(old.getSource());
+        change.setNewSource(actor.id().equals(old.getEmployeeId()) ? "SELF" : actor.role() == HrService.Role.MANAGER ? "MANAGER" : "OWNER");
+        change.setOldConfirmedBy(old.getConfirmedBy()); change.setNewConfirmedBy(null);
+        change.setOldConfirmedAt(old.getConfirmedAt()); change.setNewConfirmedAt(null);
+        change.setEditedBy(actor.id()); change.setEditedAt(OffsetDateTime.now()); attendanceHistory.save(change);
+    }
+
+    private void audit(HrService.Person actor, HrService.AuditAction action, String targetId, String targetLabel, String details) {
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(UUID.randomUUID().toString()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
+        event.setAction(action.name()); event.setTargetId(targetId); event.setTargetLabel(targetLabel.length() > 120 ? targetLabel.substring(0, 120) : targetLabel);
+        event.setDetails(details); event.setCreatedAt(OffsetDateTime.now()); auditEvents.save(event);
+    }
+
+    private static String text(LocalTime value) { return value == null ? null : value.toString(); }
+
+    private static void rejectPlatformOwner(HrService.Person actor) {
+        if (actor.role() == HrService.Role.OWNER) throw forbidden("Platform Owner cannot access company attendance.");
+    }
+
+    private Payslip toPayslip(PayrollRunItemEntity item, PayrollRunEntity run, CompanyEntity company, String legalName) {
+        return new Payslip(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), company.getName(),
+                legalName == null ? company.getName() : legalName, run.getCurrency(), run.getPeriodYear(),
+                run.getPeriodMonth(), item.getBaseSalary(), item.getRecurringEarnings(), item.getVariableEarnings(), item.getGrossPay(),
+                item.getLopDays(), item.getLopDeduction(), item.getProfessionalTax(), item.getLwfEmployee(),
+                item.getRecurringDeductions(), item.getTaxWithheld(), item.getOtherDeductions(), item.getNetPay(),
+                item.getEmployerContributions(), run.getPaidAt());
+    }
+
+    private static ResponseStatusException notFound(String message) { return new ResponseStatusException(HttpStatus.NOT_FOUND, message); }
 
     private static YearMonth period(int year, int month) {
         try { return YearMonth.of(year, month); }

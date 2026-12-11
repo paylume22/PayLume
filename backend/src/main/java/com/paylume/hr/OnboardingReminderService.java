@@ -3,6 +3,12 @@ package com.paylume.hr;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import com.paylume.hr.entity.AccountEntity;
+import com.paylume.hr.entity.CompanyEntity;
+import com.paylume.hr.entity.OnboardingTaskEntity;
+import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.CompanyRepository;
+import com.paylume.hr.repository.OnboardingTaskRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,27 +24,27 @@ class OnboardingReminderService {
     record Reminder(String id, String title, LocalDate dueDate, LocalDate lastRemindedOn,
                     String email, String name, String companyName, String timezone) {}
 
-    private final JpaQueryExecutor jpa;
+    private final OnboardingTaskRepository tasks;
+    private final AccountRepository accounts;
+    private final CompanyRepository companies;
     private final JavaMailSender mail;
     private final String sender;
 
-    OnboardingReminderService(JpaQueryExecutor jpa, JavaMailSender mail, @Value("${app.mail.from}") String sender) {
-        this.jpa = jpa;
+    OnboardingReminderService(OnboardingTaskRepository tasks, AccountRepository accounts, CompanyRepository companies,
+            JavaMailSender mail, @Value("${app.mail.from}") String sender) {
+        this.tasks = tasks;
+        this.accounts = accounts;
+        this.companies = companies;
         this.mail = mail;
         this.sender = sender;
     }
 
     @Scheduled(cron = "0 0 * * * *")
     void sendDueReminders() {
-        List<Reminder> reminders = jpa.sql("""
-                SELECT t.id, t.title, t.due_date, t.last_reminded_on, a.email, a.name,
-                       c.name AS company_name, COALESCE(c.timezone, 'UTC') AS timezone
-                FROM onboarding_tasks t
-                JOIN accounts a ON a.id = t.assigned_to AND a.company_id = t.company_id
-                JOIN companies c ON c.id = t.company_id
-                WHERE t.completed_at IS NULL AND t.due_date IS NOT NULL AND a.employment_status <> 'OFFBOARDED'
-                ORDER BY a.email, t.due_date, t.id
-                """).query(Reminder.class).list();
+        List<Reminder> reminders = tasks.findAllByCompletedAtIsNullAndDueDateIsNotNullAndAssignedToIsNotNullOrderByDueDateAscIdAsc().stream()
+                .map(task -> reminder(task).orElse(null)).filter(java.util.Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(Reminder::email).thenComparing(Reminder::dueDate).thenComparing(Reminder::id))
+                .toList();
         for (Reminder reminder : reminders) {
             ZoneId zone;
             try { zone = ZoneId.of(reminder.timezone()); } catch (RuntimeException invalidTimezone) { zone = ZoneId.of("UTC"); }
@@ -53,13 +59,28 @@ class OnboardingReminderService {
                         + " is due " + reminder.dueDate() + ":\n\n" + reminder.title()
                         + "\n\nSign in to PayLume to review and complete it.\n");
                 mail.send(message);
-                jpa.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
-                        .param("today", today).param("id", reminder.id()).update();
+                updateReminderDate(reminder, today);
             } catch (RuntimeException failure) {
-                jpa.sql("UPDATE onboarding_tasks SET last_reminded_on = :today WHERE id = :id AND completed_at IS NULL")
-                        .param("today", today).param("id", reminder.id()).update();
+                updateReminderDate(reminder, today);
                 log.warn("Could not send an onboarding reminder to {}. Check SMTP settings.", reminder.email());
             }
         }
+    }
+
+    private java.util.Optional<Reminder> reminder(OnboardingTaskEntity task) {
+        AccountEntity assignee = accounts.findByIdAndCompanyId(task.getAssignedTo(), task.getCompanyId()).orElse(null);
+        if (assignee == null || "OFFBOARDED".equals(assignee.getEmploymentStatus())) return java.util.Optional.empty();
+        CompanyEntity company = companies.findById(task.getCompanyId()).orElse(null);
+        if (company == null) return java.util.Optional.empty();
+        return java.util.Optional.of(new Reminder(task.getId(), task.getTitle(), task.getDueDate(), task.getLastRemindedOn(),
+                assignee.getEmail(), assignee.getName(), company.getName(),
+                company.getTimezone() == null ? "UTC" : company.getTimezone()));
+    }
+
+    private void updateReminderDate(Reminder reminder, LocalDate today) {
+        tasks.findById(reminder.id()).filter(task -> task.getCompletedAt() == null).ifPresent(task -> {
+            task.setLastRemindedOn(today);
+            tasks.save(task);
+        });
     }
 }

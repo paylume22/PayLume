@@ -1,5 +1,6 @@
-package com.paylume.hr;
+package com.paylume.hr.repository;
 
+import com.paylume.hr.entity.EmailVerificationToken;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
@@ -9,7 +10,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-interface EmailVerificationTokenRepository extends JpaRepository<EmailVerificationToken, String> {
+public interface EmailVerificationTokenRepository extends JpaRepository<EmailVerificationToken, String> {
     long countByAccountIdAndCreatedAtGreaterThanEqual(String accountId, OffsetDateTime cutoff);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
