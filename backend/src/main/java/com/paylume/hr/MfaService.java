@@ -37,16 +37,22 @@ class MfaService {
     private final MfaRecoveryCodeRepository recoveryCodes;
     private final byte[] encryptionKey;
     private final boolean lockoutEnabled;
+    private final int lockoutMaxFailures;
+    private final long lockoutMinutes;
 
     MfaService(AccountRepository accounts, MfaRecoveryCodeRepository recoveryCodes,
             @Value("${app.mfa.encryption-key:}") String configuredKey,
-            @Value("${app.security.mfa.lockout.enabled:true}") boolean lockoutEnabled) {
+            @Value("${app.security.mfa.lockout.enabled:true}") boolean lockoutEnabled,
+            @Value("${app.security.mfa.lockout.max-failures:5}") int lockoutMaxFailures,
+            @Value("${app.security.mfa.lockout.window-minutes:15}") long lockoutMinutes) {
         if (configuredKey != null && !configuredKey.isBlank() && configuredKey.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("PAYLUME_MFA_ENCRYPTION_KEY must be at least 32 bytes.");
         }
         this.accounts = accounts;
         this.recoveryCodes = recoveryCodes;
         this.lockoutEnabled = lockoutEnabled;
+        this.lockoutMaxFailures = Math.max(1, lockoutMaxFailures);
+        this.lockoutMinutes = Math.max(1, lockoutMinutes);
         try { this.encryptionKey = configuredKey == null || configuredKey.isBlank() ? null
                 : MessageDigest.getInstance("SHA-256").digest(configuredKey.getBytes(StandardCharsets.UTF_8)); }
         catch (java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException(failure); }
@@ -138,7 +144,8 @@ class MfaService {
 
     private void ensureNotLocked(Account account) {
         if (lockoutEnabled && account.lockedUntil() != null && account.lockedUntil().isAfter(OffsetDateTime.now())) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many incorrect codes. Wait 15 minutes and try again.");
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many incorrect codes. Wait " + lockoutMinutes + " minutes and try again.");
         }
     }
     private void registerFailure(String email) {
@@ -147,7 +154,7 @@ class MfaService {
         AccountEntity account = accountEntity(email);
         int failures = (account.getMfaFailedAttempts() == null ? 0 : account.getMfaFailedAttempts()) + 1;
         account.setMfaFailedAttempts(failures);
-        if (failures >= 5) account.setMfaLockedUntil(now.plusMinutes(15));
+        if (failures >= lockoutMaxFailures) account.setMfaLockedUntil(now.plusMinutes(lockoutMinutes));
         accounts.save(account);
     }
     private void resetFailures(String email) {

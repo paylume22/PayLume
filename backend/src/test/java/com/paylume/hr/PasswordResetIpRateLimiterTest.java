@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class PasswordResetIpRateLimiterTest {
     @Test
     void limitsForgotPasswordRequestsPerSourceIp() {
-        PasswordResetIpRateLimiter limiter = new PasswordResetIpRateLimiter(true);
+        PasswordResetIpRateLimiter limiter = new PasswordResetIpRateLimiter(true, 10, 900);
 
         for (int request = 0; request < 10; request++) {
             assertTrue(limiter.allow("192.0.2.10"));

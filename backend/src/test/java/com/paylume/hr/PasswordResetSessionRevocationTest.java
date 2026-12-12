@@ -55,7 +55,7 @@ class PasswordResetSessionRevocationTest {
         when(sessions.getAllSessions(principal, false)).thenReturn(List.of(current, other));
 
         PasswordResetService service = new PasswordResetService(accounts, invitations, tokens, mail, passwords,
-                sessions, "no-reply@example.test", "https://paylume.example.test", true);
+                sessions, "no-reply@example.test", "https://paylume.example.test", true, 3, 15);
         service.resetPassword("single-use-token", "NewSecurePassword123", "current-session");
 
         assertFalse(current.isExpired());

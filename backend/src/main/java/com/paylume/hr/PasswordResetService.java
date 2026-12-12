@@ -49,13 +49,17 @@ class PasswordResetService {
     private final String sender;
     private final String publicUrl;
     private final boolean accountRateLimitEnabled;
+    private final int accountRateLimitMaxRequests;
+    private final long accountRateLimitWindowMinutes;
 
     PasswordResetService(AccountRepository accounts, AccountInvitationRepository invitations,
                          PasswordResetTokenRepository resetTokens, JavaMailSender mail, PasswordEncoder passwords,
                          SessionRegistry sessions,
                          @Value("${app.mail.from}") String sender,
                          @Value("${app.public-url}") String publicUrl,
-                         @Value("${app.security.password-reset.account-rate-limit.enabled:true}") boolean accountRateLimitEnabled) {
+                         @Value("${app.security.password-reset.account-rate-limit.enabled:true}") boolean accountRateLimitEnabled,
+                         @Value("${app.security.password-reset.account-rate-limit.max-requests:3}") int accountRateLimitMaxRequests,
+                         @Value("${app.security.password-reset.account-rate-limit.window-minutes:15}") long accountRateLimitWindowMinutes) {
         this.accounts = accounts;
         this.invitations = invitations;
         this.resetTokens = resetTokens;
@@ -65,6 +69,8 @@ class PasswordResetService {
         this.sender = sender;
         this.publicUrl = publicUrl.replaceAll("/+$", "");
         this.accountRateLimitEnabled = accountRateLimitEnabled;
+        this.accountRateLimitMaxRequests = Math.max(1, accountRateLimitMaxRequests);
+        this.accountRateLimitWindowMinutes = Math.max(1, accountRateLimitWindowMinutes);
     }
 
     @Transactional
@@ -125,8 +131,9 @@ class PasswordResetService {
         OffsetDateTime now = OffsetDateTime.now();
         resetTokens.deleteAllByAccountIdAndCreatedAtBefore(account.getId(), now.minusDays(30));
         if (accountRateLimitEnabled) {
-            long recentRequests = resetTokens.countByAccountIdAndCreatedAtGreaterThanEqual(account.getId(), now.minusMinutes(15));
-            if (recentRequests >= 3) return GENERIC_RESPONSE;
+            long recentRequests = resetTokens.countByAccountIdAndCreatedAtGreaterThanEqual(
+                    account.getId(), now.minusMinutes(accountRateLimitWindowMinutes));
+            if (recentRequests >= accountRateLimitMaxRequests) return GENERIC_RESPONSE;
         }
 
         byte[] tokenBytes = new byte[32];
