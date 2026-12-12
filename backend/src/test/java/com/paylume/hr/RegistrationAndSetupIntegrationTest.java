@@ -227,11 +227,11 @@ class RegistrationAndSetupIntegrationTest {
         String managerId = findAccount(ownerPeople, "manager@paylume.test");
         String employeeId = findAccount(ownerPeople, "employee@paylume.test");
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
-        String profile = "{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":40000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}";
+        String profile = "{\"employmentType\":\"FULL_TIME\"}";
         mvc.perform(patch("/api/people/" + managerId + "/profile").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(profile))
                 .andExpect(status().isNoContent());
-        String employeeProfile = "{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":30000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}";
+        String employeeProfile = "{\"employmentType\":\"FULL_TIME\"}";
         mvc.perform(patch("/api/people/" + employeeId + "/profile").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(employeeProfile))
                 .andExpect(status().isNoContent());
@@ -257,12 +257,35 @@ class RegistrationAndSetupIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}"))
                 .andExpect(status().isCreated());
+        addStartingSalary(ownerSession, managerId, today.withDayOfMonth(1), "40000.00", "[]");
+        addStartingSalary(ownerSession, employeeId, today.withDayOfMonth(1), "30000.00",
+                "[{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000},"
+                        + "{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}]");
         mvc.perform(put("/api/payroll/settings").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"legalName\":\"Northwind Studio Pvt Ltd\",\"stateCode\":\"KA\",\"currency\":\"INR\",\"lopDayDivisor\":30,\"ptEnabled\":true,\"ptSalaryThreshold\":25000,\"ptMonthlyAmount\":200,\"ptFebruaryAmount\":300,\"lwfEnabled\":true,\"lwfEmployeeAmount\":50,\"lwfEmployerAmount\":100,\"lwfDeductionMonth\":" + today.getMonthValue() + "}"))
+                        .content("{\"legalName\":\"Northwind Studio Pvt Ltd\",\"stateCode\":\"KA\",\"currency\":\"INR\",\"lopDayDivisor\":30,\"ptEnabled\":true,\"ptSalaryThreshold\":25000,\"ptMonthlyAmount\":200,\"ptFebruaryAmount\":300,\"lwfEnabled\":true,\"lwfEmployeeAmount\":50,\"lwfEmployerAmount\":100,\"lwfDeductionMonth\":" + today.getMonthValue() + ",\"employeeDeductionWarningPercent\":50}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.lwfEnabled").value(true));
 
+        mvc.perform(post("/api/leave-policies").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"leaveTypeId\":\"ANNUAL\",\"annualAllowance\":24,\"monthlyAccrual\":2,\"carryoverLimit\":0,\"effectiveOn\":\"2020-01-01\"}"))
+                .andExpect(status().isNoContent());
+        java.time.LocalDate leaveStart = today.withDayOfMonth(1).minusMonths(1)
+                .with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.WEDNESDAY));
+        java.time.LocalDate leaveEnd = leaveStart.plusDays(1);
+        mvc.perform(post("/api/leave").session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"ANNUAL\",\"start\":\"" + leaveStart + "\",\"end\":\"" + leaveEnd + "\"}"))
+                .andExpect(status().isCreated());
+        JsonNode pending = JSON.readTree(mvc.perform(get("/api/reviews").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String leaveId = pending.get(0).get("id").asText();
+        mvc.perform(patch("/api/reviews/" + leaveId).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"note\":\"Approved for baseline test\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/employee-balances").session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].used").value(2));
+
         MvcResult draftResult = mvc.perform(post("/api/payroll/runs").session(ownerSession).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue() + "}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue()
+                                + ",\"acknowledgeUnconfirmedAttendance\":true}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT"))
                 .andExpect(jsonPath("$.employeeCount").value(2)).andReturn();
         String runId = JSON.readTree(draftResult.getResponse().getContentAsString()).get("id").asText();
@@ -309,32 +332,17 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(jsonPath("$.netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
         JsonNode legacyPayslip = JSON.readTree(mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(employeeSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        Set<String> legacyFields = new HashSet<>();
-        legacyPayslip.fieldNames().forEachRemaining(legacyFields::add);
+        Set<String> payslipFields = new HashSet<>();
+        legacyPayslip.fieldNames().forEachRemaining(payslipFields::add);
         assertEquals(Set.of("id", "employeeId", "employeeName", "workEmail", "companyName", "legalName", "currency",
                 "periodYear", "periodMonth", "baseSalary", "recurringEarnings", "variableEarnings", "grossPay", "lopDays",
                 "lopDeduction", "professionalTax", "lwfEmployee", "recurringDeductions", "taxWithheld", "otherDeductions",
-                "netPay", "employerContributions", "paidAt"), legacyFields);
+                "netPay", "employerContributions", "paidAt", "statutoryWages", "deductionLines", "employerContributionLines",
+                "adjustmentLines", "runStatus", "revision", "revisionDate", "revisionReason"), payslipFields);
         String managerItemId = findAccount(payrollRows, "manager@paylume.test");
         mvc.perform(get("/api/payroll/payslips/" + managerItemId).session(employeeSession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/runs").session(employeeSession)).andExpect(status().isForbidden());
 
-        mvc.perform(post("/api/leave-policies").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"leaveTypeId\":\"ANNUAL\",\"annualAllowance\":24,\"monthlyAccrual\":2,\"carryoverLimit\":0,\"effectiveOn\":\"" + today.withDayOfYear(1) + "\"}"))
-                .andExpect(status().isNoContent());
-        java.time.LocalDate leaveStart = today.minusDays(3);
-        java.time.LocalDate leaveEnd = today.minusDays(2);
-        mvc.perform(post("/api/leave").session(employeeSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"ANNUAL\",\"start\":\"" + leaveStart + "\",\"end\":\"" + leaveEnd + "\"}"))
-                .andExpect(status().isCreated());
-        JsonNode pending = JSON.readTree(mvc.perform(get("/api/reviews").session(managerSession))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        String leaveId = pending.get(0).get("id").asText();
-        mvc.perform(patch("/api/reviews/" + leaveId).session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"APPROVED\",\"note\":\"Approved for baseline test\"}"))
-                .andExpect(status().isNoContent());
-        mvc.perform(get("/api/employee-balances").session(employeeSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].used").value(2));
         mvc.perform(get("/api/attendance").session(ownerSession).param("year", String.valueOf(today.getYear()))
                         .param("month", String.valueOf(today.getMonthValue())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
@@ -369,11 +377,13 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(status().isNoContent());
         mvc.perform(patch("/api/people/" + workspaceBEmployeeId + "/profile").session(ownerBSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"employmentType\":\"FULL_TIME\",\"salaryAmount\":18000,\"salaryCurrency\":\"INR\",\"payFrequency\":\"MONTHLY\"}"))
+                        .content("{\"employmentType\":\"FULL_TIME\"}"))
                 .andExpect(status().isNoContent());
+        addStartingSalary(ownerBSession, workspaceBEmployeeId, today.withDayOfMonth(1), "18000.00", "[]");
         MvcResult workspaceBRun = mvc.perform(post("/api/payroll/runs").session(ownerBSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue() + "}"))
+                        .content("{\"year\":" + today.getYear() + ",\"month\":" + today.getMonthValue()
+                                + ",\"acknowledgeUnconfirmedAttendance\":true}"))
                 .andExpect(status().isCreated()).andReturn();
         String workspaceBRunId = JSON.readTree(workspaceBRun.getResponse().getContentAsString()).get("id").asText();
         mvc.perform(post("/api/payroll/runs/" + workspaceBRunId + "/approve").session(ownerBSession).with(csrf()))
@@ -417,6 +427,21 @@ class RegistrationAndSetupIntegrationTest {
         JsonNode rows = JSON.readTree(mvc.perform(get("/api/invitations").session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         return rows.get(0).get("id").asText();
+    }
+
+    private void addStartingSalary(MockHttpSession ownerSession, String employeeId, java.time.LocalDate effectiveFrom,
+                                   String monthlyAmount, String components) throws Exception {
+        String previewRequest = "{\"effectiveFrom\":\"" + effectiveFrom + "\",\"monthlyAmount\":" + monthlyAmount
+                + ",\"currency\":\"INR\",\"payFrequency\":\"MONTHLY\",\"reason\":\"Starting salary\",\"previewedArrearsTotal\":0,\"components\":" + components + "}";
+        MvcResult preview = mvc.perform(post("/api/people/" + employeeId + "/salary-revisions/preview")
+                        .session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(previewRequest))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode previewBody = JSON.readTree(preview.getResponse().getContentAsString());
+        String revisionRequest = previewRequest.replace("\"previewedArrearsTotal\":0",
+                "\"previewedArrearsTotal\":" + previewBody.get("totalArrears").asText());
+        mvc.perform(post("/api/people/" + employeeId + "/salary-revisions")
+                        .session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(revisionRequest))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.monthlyAmount").value(Double.parseDouble(monthlyAmount)));
     }
 
     private String findAccount(JsonNode rows, String email) {

@@ -1239,7 +1239,7 @@ class PayrollService {
         return new Settings(settings.getLegalName(), settings.getStateCode(), settings.getCurrency(), settings.getLopDayDivisor(),
                 Boolean.TRUE.equals(settings.getPtEnabled()), settings.getPtSalaryThreshold(), settings.getPtMonthlyAmount(),
                 settings.getPtFebruaryAmount(), Boolean.TRUE.equals(settings.getLwfEnabled()), settings.getLwfEmployeeAmount(),
-                settings.getLwfEmployerAmount(), settings.getLwfDeductionMonth(),
+                settings.getLwfEmployerAmount(), settings.getLwfDeductionMonth() == null ? 12 : settings.getLwfDeductionMonth(),
                 settings.getEmployeeDeductionWarningPercent() == null ? new BigDecimal("50") : settings.getEmployeeDeductionWarningPercent(),
                 settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode(),
                 settings.getCompanyPan(), settings.getCompanyTan(), settings.getRegisteredAddress(),
@@ -1253,6 +1253,23 @@ class PayrollService {
         if (!payrollSettings.existsById(companyId)) {
             PayrollSettingsEntity settings = new PayrollSettingsEntity();
             settings.setCompanyId(companyId);
+            settings.setStateCode("KA");
+            settings.setCurrency("INR");
+            settings.setLopDayDivisor(new BigDecimal("30"));
+            settings.setPtEnabled(true);
+            settings.setPtSalaryThreshold(new BigDecimal("25000"));
+            settings.setPtMonthlyAmount(new BigDecimal("200"));
+            settings.setPtFebruaryAmount(new BigDecimal("300"));
+            settings.setLwfEnabled(false);
+            settings.setLwfEmployeeAmount(new BigDecimal("50"));
+            settings.setLwfEmployerAmount(new BigDecimal("100"));
+            settings.setLwfDeductionMonth(12);
+            settings.setEmployeeDeductionWarningPercent(new BigDecimal("50"));
+            settings.setStatutoryRoundingMode(StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS);
+            settings.setOwnerSalaryEnabled(false);
+            settings.setLeaveEncashmentBasis("BASIC");
+            settings.setFormerEmployeeReadOnlyDays(90);
+            settings.setUpdatedAt(OffsetDateTime.now());
             payrollSettings.save(settings);
         }
     }
@@ -1373,7 +1390,7 @@ class PayrollService {
     private AttendanceRecord toAttendance(AttendanceRecordEntity record, AccountEntity employee, Map<String, AccountEntity> people) {
         return new AttendanceRecord(record.getId(), record.getEmployeeId(), employee.getName(), record.getWorkDate(),
                 record.getCheckIn(), record.getCheckOut(), record.getStatus(), record.getNote(), record.getUpdatedAt(),
-                record.getSource(), people.containsKey(record.getConfirmedBy())
+                record.getSource(), record.getConfirmedBy() != null && people.containsKey(record.getConfirmedBy())
                         ? people.get(record.getConfirmedBy()).getName() : null, record.getConfirmedAt());
     }
 
