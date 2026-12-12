@@ -627,6 +627,17 @@ CREATE TABLE IF NOT EXISTS payroll_one_off_earnings (
 );
 CREATE INDEX IF NOT EXISTS payroll_one_off_earnings_by_period ON payroll_one_off_earnings(company_id, period_year, period_month, status);
 
+CREATE TABLE IF NOT EXISTS employee_minimum_wage_settings (
+    employee_id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    minimum_monthly_wage DECIMAL(14,2) NOT NULL CHECK (minimum_monthly_wage > 0),
+    updated_by VARCHAR(36) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, updated_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS employee_minimum_wage_by_company ON employee_minimum_wage_settings(company_id, employee_id);
+
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'full_final_lines_advance_fk') THEN
         ALTER TABLE full_final_settlement_lines ADD CONSTRAINT full_final_lines_advance_fk

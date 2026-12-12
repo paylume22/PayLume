@@ -1533,7 +1533,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
         ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
       : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people'],
         ['settlements', '/payroll/settlements'], ['leaveEncashment', '/payroll/leave-encashment'], ['gratuityConfig', '/payroll/gratuity/config'],
-        ['advances', '/payroll/advances'], ['bonuses', '/payroll/bonuses']]
+        ['advances', '/payroll/advances'], ['bonuses', '/payroll/bonuses'], ['minimumWages', '/payroll/minimum-wages']]
       : page === 'payslips' ? [['payslips', '/payroll/my-payslips'], ['settlements', '/payroll/my-settlements']]
       : [[page, pagePaths[page]]]
     Promise.all(requests.map(async ([key, path]) => [key, await api(path)]))
@@ -1575,7 +1575,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
       settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig}
-      advances={data.advances} bonuses={data.bonuses} refresh={refresh} />
+      advances={data.advances} bonuses={data.bonuses} minimumWages={data.minimumWages} refresh={refresh} />
     case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
@@ -1936,8 +1936,42 @@ function PayrollEmployeeExtrasPanel({ people, advances = [], bonuses = [], curre
   </Panel>
 }
 
+function MinimumWageSettingsPanel({ people, settings = [], currency = 'INR', refresh }) {
+  const employees = people.filter((person) => ['MANAGER', 'EMPLOYEE'].includes(person.role))
+  const [employeeId, setEmployeeId] = useState(employees[0]?.id || '')
+  const [amount, setAmount] = useState('')
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    if (!employeeId && employees[0]) setEmployeeId(employees[0].id)
+    const current = settings.find((setting) => setting.employeeId === employeeId)
+    setAmount(current ? String(current.minimumMonthlyWage) : '')
+  }, [employeeId, settings, people])
+  async function save(event) {
+    event.preventDefault(); setError(''); setMessage('')
+    try {
+      await api(`/payroll/minimum-wages/${employeeId}`, { method: 'PUT', body: { minimumMonthlyWage: Number(amount) } })
+      setMessage('Monthly minimum-wage reference saved.'); refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+  return <Panel title="Minimum wage warning reference" description="Set one monthly reference amount per employee. Payroll drafts show a warning when earnings after loss-of-pay are below it; payroll approval is not blocked.">
+    {error && <p className="feedback error" role="alert">{error}</p>}{message && <p className="feedback success">{message}</p>}
+    <form className="panel-form" onSubmit={save}><div className="form-grid">
+      <Field label="Employee"><select value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} required><option value="" disabled>Choose an employee</option>{employees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
+      <Field label={`Monthly reference (${currency})`}><input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required /></Field>
+    </div><button className="secondary" type="submit" disabled={!employeeId}>Save reference</button></form>
+    <Table headings={['Employee','Owner-set monthly reference','Updated']} empty="No employee minimum-wage references set." rows={settings.map((setting) => ({ id: setting.employeeId,
+      cells: [setting.employeeName, moneyFormat(setting.minimumMonthlyWage, currency), setting.updatedAt ? auditTime.format(new Date(setting.updatedAt)) : '—'] }))} />
+    <p className="muted">Karnataka minimum rates vary by industry and zone. PayLume does not hard-code a legal rate; confirm the company’s applicable reference with a CA or labour advisor.</p>
+  </Panel>
+}
+
+function moneyFormat(amount, currency) {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(Number(amount || 0))
+}
+
 function PayrollPage({ settings, runs, people, user, settlements, leaveEncashment, gratuityConfig,
-                      advances = [], bonuses = [], refresh }) {
+                      advances = [], bonuses = [], minimumWages = [], refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
@@ -2058,6 +2092,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
       revisions={ownerRevisions} components={ownerComponents} refresh={refresh} />}
     <BankDetailsPanel employees={people} owner />
     <PayrollEmployeeExtrasPanel people={people} advances={advances} bonuses={bonuses} currency={config.currency || 'INR'} refresh={refresh} />
+    <MinimumWageSettingsPanel people={people} settings={minimumWages} currency={config.currency || 'INR'} refresh={refresh} />
     <Panel title="Monthly pay components" description="For an employee without salary revisions, configure their starting recurring components here. Later changes belong in the employee HR record’s effective-dated salary revision.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
         <Field label="Employee"><select value={selectedEmployee} onChange={(event) => setSelectedEmployee(event.target.value)} required><option value="">Choose an employee</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
@@ -2092,6 +2127,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
       {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Statutory wages (confirm with CA) {item.statutoryWages == null ? '—' : `${config.currency} ${Number(item.statutoryWages).toFixed(2)}`} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
         {item.adjustmentLines?.length > 0 && <div className="panel-inset"><h4>Net pay adjustments</h4>{item.adjustmentLines.map((line) => <p key={line.id}>{line.name} · {line.lineType.toLowerCase()}{line.originalRunId ? ` · Original: ${new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}` : ''} · Impact {config.currency} {Number(line.impact).toFixed(2)} · {line.reason}</p>)}</div>}
         {item.deductionsOverLimit && <p className="feedback warning">Employee deductions exceed the configured {config.employeeDeductionWarningPercent}% of gross earned warning threshold. Review the deductions; approval remains available.</p>}
+        {item.minimumWageWarning && <p className="feedback warning">Minimum wage review: earnings after loss-of-pay are {config.currency} {Number(item.earningsAgainstMinimum).toFixed(2)}, below the Owner-set monthly reference of {config.currency} {Number(item.minimumMonthlyWage).toFixed(2)} by {config.currency} {Number(item.minimumMonthlyWage - item.earningsAgainstMinimum).toFixed(2)}. This is a warning only and does not block approval. Confirm the applicable rate with your CA; no Karnataka rate is hard-coded.</p>}
         {[...(item.deductionLines || []), ...(item.employerContributionLines || [])].map((line) => <div className="panel-inset" key={line.id}><strong>{line.name}</strong><p>{line.category === 'employer_contribution' ? 'Employer contribution; not deducted from pay' : 'Employee deduction'} · {line.valueType === 'percentage' ? `${line.value}% of ${line.basedOn?.replaceAll('_', ' ')}` : 'Fixed amount'} · {line.roundingMode === 'CEILING_RUPEE' ? 'whole-rupee ceiling' : '2-decimal half-up'} · Calculated {config.currency} {Number(line.calculatedAmount).toFixed(2)} · Current {config.currency} {Number(line.amount).toFixed(2)}{line.adjustmentReason ? ` · Adjustment: ${line.adjustmentReason}` : ''}</p>
           {selectedRunStatus === 'DRAFT' && <ActionForm className="inline-form" button="Save line adjustment" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}/rule-lines/${line.id}`, { method: 'PATCH', body: { amount: Number(body.amount), reason: body.reason } })}>
             <Field label="Adjusted amount"><input name="amount" type="number" min="0" step="0.01" defaultValue={line.amount} /></Field><Field label="Reason"><input name="reason" maxLength="500" defaultValue={line.adjustmentReason || ''} required /></Field>

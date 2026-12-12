@@ -96,7 +96,8 @@ class PayrollService {
                        BigDecimal statutoryWages, BigDecimal employeeRuleDeductions, BigDecimal employerRuleContributions,
                        List<PayrollDeductionRulesService.LineView> deductionLines,
                        List<PayrollDeductionRulesService.LineView> employerContributionLines,
-                       List<AdjustmentLine> adjustmentLines, boolean deductionsOverLimit, BigDecimal netPay, String notes) {}
+                       List<AdjustmentLine> adjustmentLines, boolean deductionsOverLimit, BigDecimal netPay, String notes,
+                       BigDecimal minimumMonthlyWage, BigDecimal earningsAgainstMinimum, boolean minimumWageWarning) {}
     record AdjustmentLine(String id, String employeeId, String originalRunId, int originalPeriodYear,
                           int originalPeriodMonth, String lineType, String name, BigDecimal amount,
                           BigDecimal impact, String reason, OffsetDateTime createdAt) {}
@@ -156,6 +157,7 @@ class PayrollService {
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
     private final PayrollExtrasService payrollExtras;
+    private final EmployeeMinimumWageService minimumWages;
 
     PayrollService(AccountRepository accounts, AttendanceRecordRepository attendanceRecords,
                    AttendanceMonthRepository attendanceMonths, AttendanceEditHistoryRepository attendanceHistory,
@@ -168,7 +170,7 @@ class PayrollService {
                    EmployeeSalaryRevisionRepository salaryRevisions,
                    EmployeeSalaryRevisionComponentRepository salaryRevisionComponents,
                    EmployeeSalaryRevisionArrearRepository salaryRevisionArrears,
-                   PayrollExtrasService payrollExtras) {
+                   PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -188,6 +190,7 @@ class PayrollService {
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
         this.payrollExtras = payrollExtras;
+        this.minimumWages = minimumWages;
     }
 
     List<AttendanceRecord> attendance(HrService.Person actor, int year, int month) {
@@ -1391,13 +1394,16 @@ class PayrollService {
                 .add(adjustmentImpact(item.getCompanyId(), item.getId()).negate().max(BigDecimal.ZERO));
         boolean overLimit = grossEarned.signum() > 0 && otherEmployeeDeductions.multiply(new BigDecimal("100"))
                 .compareTo(grossEarned.multiply(zeroIfNull(threshold))) > 0;
+        BigDecimal minimumWage = minimumWages.configuredMinimum(item.getCompanyId(), item.getEmployeeId());
+        BigDecimal wageEarnings = money(grossEarned);
+        boolean minimumWageWarning = minimumWage != null && wageEarnings.compareTo(minimumWage) < 0;
         return new PayrollItem(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), item.getBaseSalary(),
                 item.getRecurringEarnings(), item.getVariableEarnings(), item.getLopDays(), item.getLopDeduction(),
                 item.getProfessionalTax(), item.getLwfEmployee(), item.getRecurringDeductions(), item.getTaxWithheld(),
                 item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getStatutoryWages(),
                 totals.employeeDeductions(), totals.employerContributions(), deductionRules.deductions(item.getCompanyId(), item.getId()),
                 deductionRules.employerContributions(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
-                overLimit, item.getNetPay(), item.getNotes());
+                overLimit, item.getNetPay(), item.getNotes(), minimumWage, wageEarnings, minimumWageWarning);
     }
 
     private BigDecimal calculateNetAfterRuleDeductions(PayrollRunItemEntity item, BigDecimal ruleDeductions) {

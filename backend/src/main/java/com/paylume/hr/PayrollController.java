@@ -79,6 +79,7 @@ class PayrollController {
                         @Min(1) @Max(12) int periodMonth, @NotNull @Size(max = 120) String name,
                         @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
                         @NotNull @Size(max = 500) String reason) {}
+    record MinimumWageRequest(@NotNull @DecimalMin(value = "0.01") BigDecimal minimumMonthlyWage) {}
 
     private final PayrollService payroll;
     private final HrService hr;
@@ -86,16 +87,18 @@ class PayrollController {
     private final PayrollDeductionRulesService deductionRules;
     private final FullFinalSettlementService settlements;
     private final PayrollExtrasService payrollExtras;
+    private final EmployeeMinimumWageService minimumWages;
 
     PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules,
                       PayrollDeductionRulesService deductionRules, FullFinalSettlementService settlements,
-                      PayrollExtrasService payrollExtras) {
+                      PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages) {
         this.payroll = payroll;
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
         this.settlements = settlements;
         this.payrollExtras = payrollExtras;
+        this.minimumWages = minimumWages;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -256,6 +259,14 @@ class PayrollController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void removeBonus(Principal principal, @PathVariable String bonusId) { payrollExtras.removePendingBonus(me(principal), bonusId); }
 
+    @GetMapping("/payroll/minimum-wages")
+    List<EmployeeMinimumWageService.SettingView> minimumWageSettings(Principal principal) { return minimumWages.list(me(principal)); }
+
+    @PutMapping("/payroll/minimum-wages/{employeeId}")
+    EmployeeMinimumWageService.SettingView updateMinimumWage(Principal principal, @PathVariable String employeeId,
+            @Valid @RequestBody MinimumWageRequest input) {
+        return minimumWages.update(me(principal), employeeId, new EmployeeMinimumWageService.SettingInput(input.minimumMonthlyWage()));
+    }
 
     @PostMapping("/payroll/settlements/{settlementId}/approve")
     FullFinalSettlementService.Settlement approveSettlement(Principal principal, @PathVariable String settlementId) {
