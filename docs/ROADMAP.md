@@ -11,8 +11,8 @@
 - [x] 9. Bank transfer file — commit: a4c9e25
 - [x] 10. Owner receives a salary (Spec Part F) — commit: 252cf92
 - [x] 11. Full and final settlement and gratuity (Spec Part E) — commits: 110d063, b13b71e, 1edc4d7
-- [ ] 12. Bonus, advances, loans and reimbursements — commit: pending
-- [ ] 13. Karnataka minimum wage warning — commit: pending
+- [x] 12. Bonus, advances, loans and reimbursements — commit: a72893f
+- [x] 13. Karnataka minimum wage warning — commit: 674e7a6
 - [ ] 14. ESI calculation and report — commit: pending
 - [ ] 15. PF calculation and report — commit: pending
 - [ ] 16. Dashboards — commit: pending
