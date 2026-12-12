@@ -5,8 +5,8 @@
 - [x] 3. Leave fills attendance (Spec Part C) — commit: d36e205
 - [x] 4. Statutory wage base (50% rule) — commit: 82fbfac
 - [x] 5. Configurable deduction rules (Spec Part A) — commit: 6f2e76c
-- [ ] 6. Corrections after paid (Spec Part D) — commit: pending
-- [ ] 7. Salary revisions with effective dates — commit: pending
+- [x] 6. Corrections after paid (Spec Part D) — commit: 0fa8ba5
+- [x] 7. Salary revisions with effective dates — commit: a210c5d
 - [ ] 8. Company details, bank details and PAN (Spec Part G) — commit: pending
 - [ ] 9. Bank transfer file — commit: pending
 - [ ] 10. Owner receives a salary (Spec Part F) — commit: pending
