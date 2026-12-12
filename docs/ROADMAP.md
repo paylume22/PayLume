@@ -3,7 +3,7 @@
 - [x] 1. Small fixes — commit: 4670c8f
 - [x] 2. Attendance confirmation and locking (Spec Part B) — commits: 7426193, 28c5cda
 - [x] 3. Leave fills attendance (Spec Part C) — commit: d36e205
-- [ ] 4. Statutory wage base (50% rule) — commit: pending
+- [x] 4. Statutory wage base (50% rule) — commit: 82fbfac
 - [ ] 5. Configurable deduction rules (Spec Part A) — commit: pending
 - [ ] 6. Corrections after paid (Spec Part D) — commit: pending
 - [ ] 7. Salary revisions with effective dates — commit: pending
