@@ -72,11 +72,14 @@ class HrController {
 
     private final HrService hr;
     private final PasswordResetService passwordResets;
+    private final PasswordResetIpRateLimiter passwordResetIpRateLimiter;
     private final SessionRegistry sessions;
 
-    HrController(HrService hr, PasswordResetService passwordResets, SessionRegistry sessions) {
+    HrController(HrService hr, PasswordResetService passwordResets,
+                 PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions) {
         this.hr = hr;
         this.passwordResets = passwordResets;
+        this.passwordResetIpRateLimiter = passwordResetIpRateLimiter;
         this.sessions = sessions;
     }
 
@@ -117,14 +120,20 @@ class HrController {
     }
 
     @PostMapping("/password/forgot")
-    Map<String, String> forgotPassword(@Valid @RequestBody ForgotPassword input) {
+    Map<String, String> forgotPassword(@Valid @RequestBody ForgotPassword input, HttpServletRequest request) {
+        if (!passwordResetIpRateLimiter.allow(request.getRemoteAddr())) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many password reset requests from this network. Try again in 15 minutes.");
+        }
         return Map.of("message", passwordResets.requestReset(input.email()));
     }
 
     @PostMapping("/password/reset")
     @ResponseStatus(NO_CONTENT)
-    void resetPassword(@Valid @RequestBody ResetPassword input) {
-        passwordResets.resetPassword(input.token(), input.replacement());
+    void resetPassword(@Valid @RequestBody ResetPassword input, HttpServletRequest request) {
+        var currentSession = request.getSession(false);
+        passwordResets.resetPassword(input.token(), input.replacement(),
+                currentSession == null ? null : currentSession.getId());
     }
 
     @GetMapping("/companies")

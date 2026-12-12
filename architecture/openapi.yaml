@@ -331,6 +331,7 @@ paths:
             application/json:
               schema: { type: object, properties: { message: { type: string } } }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { description: Too many reset requests from this source IP; retry after 15 minutes }
   /api/password/reset:
     post:
       tags: [Session]
@@ -349,7 +350,7 @@ paths:
                 token: { type: string, maxLength: 128 }
                 replacement: { type: string, format: password, minLength: 12, maxLength: 72 }
       responses:
-        '204': { description: Password changed; token invalidated }
+        '204': { description: Password changed, reset tokens invalidated, and other active account sessions expired }
         '400': { $ref: '#/components/responses/BadRequest' }
   /api/companies:
     get:

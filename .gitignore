@@ -7,3 +7,9 @@ data/
 !.env.example
 .idea/
 .cache/
+
+# Local IDE and exported mail artifacts
+.classpath
+.project
+*.userlibraries
+*.eml

@@ -16,8 +16,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.session.SessionInformation;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.entity.AccountInvitationEntity;
@@ -40,11 +45,13 @@ class PasswordResetService {
     private final PasswordResetTokenRepository resetTokens;
     private final JavaMailSender mail;
     private final PasswordEncoder passwords;
+    private final SessionRegistry sessions;
     private final String sender;
     private final String publicUrl;
 
     PasswordResetService(AccountRepository accounts, AccountInvitationRepository invitations,
                          PasswordResetTokenRepository resetTokens, JavaMailSender mail, PasswordEncoder passwords,
+                         SessionRegistry sessions,
                          @Value("${app.mail.from}") String sender,
                          @Value("${app.public-url}") String publicUrl) {
         this.accounts = accounts;
@@ -52,6 +59,7 @@ class PasswordResetService {
         this.resetTokens = resetTokens;
         this.mail = mail;
         this.passwords = passwords;
+        this.sessions = sessions;
         this.sender = sender;
         this.publicUrl = publicUrl.replaceAll("/+$", "");
     }
@@ -140,7 +148,7 @@ class PasswordResetService {
     }
 
     @Transactional
-    void resetPassword(String token, String replacement) {
+    void resetPassword(String token, String replacement, String currentSessionId) {
         String tokenHash = hashToken(token);
         PasswordResetTokenEntity stored = resetTokens.findForUpdateByTokenHash(tokenHash)
                 .orElseThrow(this::invalidToken);
@@ -164,6 +172,24 @@ class PasswordResetService {
             invitation.setAcceptedAt(now);
         }
         invitations.saveAll(accountInvitations);
+        expireOtherSessionsAfterCommit(account.getEmail(), currentSessionId);
+    }
+
+    private void expireOtherSessionsAfterCommit(String email, String currentSessionId) {
+        Runnable expire = () -> sessions.getAllPrincipals().stream()
+                .filter(principal -> principal instanceof UserDetails details
+                        && details.getUsername().equalsIgnoreCase(email))
+                .flatMap(principal -> sessions.getAllSessions(principal, false).stream())
+                .filter(session -> !session.isExpired())
+                .filter(session -> currentSessionId == null || !currentSessionId.equals(session.getSessionId()))
+                .forEach(SessionInformation::expireNow);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { expire.run(); }
+            });
+        } else {
+            expire.run();
+        }
     }
 
     private String validatePassword(String password) {
