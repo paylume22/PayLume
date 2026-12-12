@@ -313,7 +313,8 @@ class FullFinalSettlementService {
                 .filter(person -> List.of("ACTIVE", "ON_LEAVE").contains(person.getEmploymentStatus())).count();
         int requiredYears = fixedTerm ? gratuityRules.fixedTermMinimumServiceYears : gratuityRules.regularMinimumServiceYears;
         boolean companyEligible = headcount >= gratuityRules.minimumCompanyEmployees;
-        boolean serviceEligible = completedYears >= requiredYears;
+        // Apply the minimum continuous-service threshold before rounding part-years for the amount.
+        boolean serviceEligible = service.getYears() >= requiredYears;
         BigDecimal uncapped = monthlyStatutoryWages.multiply(BigDecimal.valueOf(15))
                 .divide(BigDecimal.valueOf(26), 8, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(completedYears));
         BigDecimal cap = gratuityRules.maximumBenefitInr;
