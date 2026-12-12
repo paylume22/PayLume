@@ -1,4 +1,4 @@
-import { cloneElement, useCallback, useEffect, useId, useState } from 'react'
+import { cloneElement, Component, useCallback, useEffect, useId, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from './api.js'
 import Calendar from './Calendar.jsx'
@@ -1446,11 +1446,12 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 }
 
 function LeavePoliciesPage({ policies, types, balanceSettings, refresh }) {
+  const insufficientBalanceAction = balanceSettings?.insufficientBalanceAction || 'ASK_MANAGER'
   return <>
     <Panel title="When a request exceeds the leave balance" description="By default, send it to the Manager to resolve. PayLume never converts the extra days to unpaid leave automatically.">
       <ActionForm className="panel-form" button="Save balance handling" onSuccess={refresh}
         onSave={(body) => api('/leave-policies/settings', { method: 'PUT', body })}>
-        <Field label="Insufficient balance action"><select name="insufficientBalanceAction" defaultValue={balanceSettings.insufficientBalanceAction}>
+        <Field label="Insufficient balance action"><select name="insufficientBalanceAction" defaultValue={insufficientBalanceAction}>
           <option value="ASK_MANAGER">Send to Manager for review (default)</option>
           <option value="BLOCK">Block submission until the balance issue is resolved</option>
         </select></Field>
@@ -2453,6 +2454,25 @@ function Workspace({ user, onSignOut }) {
   </div>
 }
 
+class AppErrorBoundary extends Component {
+  state = { failed: false }
+
+  static getDerivedStateFromError() { return { failed: true } }
+
+  componentDidCatch(error, info) {
+    console.error('PayLume could not render this screen.', error, info)
+  }
+
+  render() {
+    if (this.state.failed) return <main className="startup">
+      <Brand />
+      <p role="alert">PayLume could not load this screen.</p>
+      <button className="secondary" onClick={() => window.location.reload()}>Reload PayLume</button>
+    </main>
+    return this.props.children
+  }
+}
+
 function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
@@ -2476,4 +2496,4 @@ function App() {
   return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} />
 }
 
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(<AppErrorBoundary><App /></AppErrorBoundary>)
