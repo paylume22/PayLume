@@ -3,7 +3,6 @@ package com.paylume.hr;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,24 +31,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest(properties = {
-        "spring.mail.host=localhost",
-        "spring.mail.port=2525",
-        "app.mail.from=no-reply@paylume.test",
-        "app.public-url=https://paylume.test",
         "app.owner.email=",
         "app.owner.password="
 })
@@ -71,7 +63,6 @@ class RegistrationAndSetupIntegrationTest {
     static void removeIsolatedTestSchema() { TEST_DATABASE.dropSchema(TEST_DATABASE.schema); }
 
     @Autowired MockMvc mvc;
-    @MockitoBean JavaMailSender mail;
 
     @Test
     void schemaSqlIsIdempotentAndPreservesExistingData() throws Exception {
@@ -169,9 +160,6 @@ class RegistrationAndSetupIntegrationTest {
                                 ownerPassword, ownerPassword, true, true))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.accountId").isNotEmpty()).andReturn();
         assertNotNull(registered.getResponse().getContentAsString());
-        verify(mail, org.mockito.Mockito.never()).send(org.mockito.ArgumentMatchers.any(SimpleMailMessage.class));
-        org.mockito.ArgumentCaptor<SimpleMailMessage> mailCapture = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
-
         MockHttpSession ownerSession = login(ownerEmail, ownerPassword);
         mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("COMPANY_ADMIN"));
@@ -197,15 +185,14 @@ class RegistrationAndSetupIntegrationTest {
 
         mvc.perform(post("/api/people").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new NewPerson("Morgan Manager", "manager@paylume.test", "MANAGER"))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.setupUrl").isNotEmpty());
         mvc.perform(get("/api/invitations").session(ownerSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("PENDING"));
 
-        mvc.perform(post("/api/invitations/" + invitationId(ownerSession) + "/resend").session(ownerSession).with(csrf()))
-                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string("true"));
-        verify(mail, atLeast(2)).send(mailCapture.capture());
-        List<SimpleMailMessage> delivered = mailCapture.getAllValues();
-        String managerSetupToken = tokenFrom(delivered.get(delivered.size() - 1).getText());
+        String regeneratedSetupLink = mvc.perform(post("/api/invitations/" + invitationId(ownerSession) + "/resend").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.setupUrl").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String managerSetupToken = tokenFrom(JSON.readTree(regeneratedSetupLink).get("setupUrl").asText());
 
         mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new PasswordReset(managerSetupToken, "ManagerAccountPassword-123"))))
@@ -306,11 +293,10 @@ class RegistrationAndSetupIntegrationTest {
         JsonNode invitations = JSON.readTree(mvc.perform(get("/api/invitations").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         String employeeInvitationId = findAccount(invitations, "employee@paylume.test");
-        mvc.perform(post("/api/invitations/" + employeeInvitationId + "/resend").session(ownerSession).with(csrf()))
-                .andExpect(status().isOk());
-        verify(mail, atLeast(4)).send(mailCapture.capture());
-        delivered = mailCapture.getAllValues();
-        String employeeSetupToken = tokenFrom(delivered.get(delivered.size() - 1).getText());
+        String employeeSetupLinkResponse = mvc.perform(post("/api/invitations/" + employeeInvitationId + "/resend").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.setupUrl").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        String employeeSetupToken = tokenFrom(JSON.readTree(employeeSetupLinkResponse).get("setupUrl").asText());
         mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new PasswordReset(employeeSetupToken, "EmployeeAccountPassword-123"))))
                 .andExpect(status().isNoContent());
@@ -454,7 +440,7 @@ class RegistrationAndSetupIntegrationTest {
 
     private String tokenFrom(String message) {
         Matcher matcher = LINK_TOKEN.matcher(message);
-        assertTrue(matcher.find(), "Expected a one-time token in the mocked email.");
+        assertTrue(matcher.find(), "Expected a one-time token in the generated setup link.");
         return matcher.group(1);
     }
 

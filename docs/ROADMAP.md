@@ -55,7 +55,7 @@
 - When a leave balance is not enough, the extra days are not automatically unpaid. Ask the manager to resolve it (a company setting, default "ask the manager").
 - Former employees keep read-only access to their payslips for 90 days after exit, then the login is disabled (a company setting).
 - Overtime multiplier default is 2.0, ESI and PF numbers are configuration, all marked "confirm with CA".
-- Email verification is skipped in development. See item 29.
+- Email verification and outbound email are deferred during feature development. Reintroduce them only under item 29 / the hardening pass.
 
 ---
 
@@ -193,8 +193,8 @@ The Owner posts an announcement (title, text, optional expiry, audience all or o
 Build ownership transfer with acceptance, the "at least one Owner" rule, and a documented support-assisted recovery procedure for a locked-out Owner (a document in `docs/`, not a code backdoor).
 
 ### 29. Email verification switched back on
-- Registration email verification already exists. Control it with a configuration flag `REQUIRE_EMAIL_VERIFICATION`: off in the development profile, on in the production profile. With the flag on, an Owner cannot run payroll until the email is verified, and resend works.
-- Add a check that fails the production start-up if SMTP is not configured.
+- Email verification and outbound email are currently deferred during feature development. Reintroduce registration verification with a configuration flag `REQUIRE_EMAIL_VERIFICATION`: off in the development profile, on in the production profile. With the flag on, an Owner cannot run payroll until the email is verified, and resend works.
+- Add a check that fails the production start-up if SMTP is not configured when email delivery is implemented.
 
 ### 30. Salary and bank data access log
 - Log every view of salary, payroll, bank and PAN data: who, what, which employee, when. The Owner can view and filter this log. Do not log the values themselves.

@@ -67,7 +67,7 @@ class SecurityConfig {
                                 "/api/health", "/api/csrf").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/registration/check").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/password/reset").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/company-profile/logo")
                                 .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE", "FORMER_EMPLOYEE")
                         .requestMatchers("/api/company-profile", "/api/company-profile/logo", "/api/company-setup/**")

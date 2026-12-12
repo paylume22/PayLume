@@ -15,7 +15,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.core.session.SessionInformation;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -28,7 +27,6 @@ class PasswordResetSessionRevocationTest {
         AccountRepository accounts = mock(AccountRepository.class);
         AccountInvitationRepository invitations = mock(AccountInvitationRepository.class);
         PasswordResetTokenRepository tokens = mock(PasswordResetTokenRepository.class);
-        JavaMailSender mail = mock(JavaMailSender.class);
         PasswordEncoder passwords = mock(PasswordEncoder.class);
         SessionRegistry sessions = mock(SessionRegistry.class);
 
@@ -54,9 +52,9 @@ class PasswordResetSessionRevocationTest {
         when(sessions.getAllPrincipals()).thenReturn(List.of(principal));
         when(sessions.getAllSessions(principal, false)).thenReturn(List.of(current, other));
 
-        PasswordResetService service = new PasswordResetService(accounts, invitations, tokens, mail, passwords,
-                sessions, "no-reply@example.test", "https://paylume.example.test", true, 3, 15);
-        service.resetPassword("single-use-token", "NewSecurePassword123", "current-session");
+        AccountSetupService service = new AccountSetupService(accounts, invitations, tokens, passwords,
+                sessions, true, 3, 15);
+        service.setPasswordFromSetupLink("single-use-token", "NewSecurePassword123", "current-session");
 
         assertFalse(current.isExpired());
         assertTrue(other.isExpired());

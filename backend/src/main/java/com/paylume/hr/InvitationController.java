@@ -20,14 +20,15 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/invitations")
 class InvitationController {
     record Invitation(String id, String name, String email, String role, String status,
-                      OffsetDateTime sentAt, OffsetDateTime acceptedAt) {}
+                      OffsetDateTime linkGeneratedAt, OffsetDateTime acceptedAt) {}
+    record SetupLink(String setupUrl) {}
     private final HrService hr;
     private final AccountInvitationRepository invitations;
     private final AccountRepository accounts;
-    private final PasswordResetService passwordResets;
+    private final AccountSetupService accountSetup;
 
-    InvitationController(HrService hr, AccountInvitationRepository invitations, AccountRepository accounts, PasswordResetService passwordResets) {
-        this.hr = hr; this.invitations = invitations; this.accounts = accounts; this.passwordResets = passwordResets;
+    InvitationController(HrService hr, AccountInvitationRepository invitations, AccountRepository accounts, AccountSetupService accountSetup) {
+        this.hr = hr; this.invitations = invitations; this.accounts = accounts; this.accountSetup = accountSetup;
     }
 
     @GetMapping
@@ -38,12 +39,12 @@ class InvitationController {
     }
 
     @PostMapping("/{invitationId}/resend")
-    boolean resend(Principal principal, @PathVariable String invitationId) {
+    SetupLink regenerate(Principal principal, @PathVariable String invitationId) {
         HrService.Person owner = owner(principal);
         var invitation = invitations.findByIdAndCompanyId(invitationId, owner.companyId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation not found."));
         if ("ACCEPTED".equals(invitation.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "This invitation has already been accepted.");
-        return passwordResets.sendAccountSetupLink(invitation.getAccountId(), owner.id());
+        return new SetupLink(accountSetup.createAccountSetupLink(invitation.getAccountId(), owner.id()));
     }
 
     private Invitation toInvitation(AccountInvitationEntity invitation, String companyId) {

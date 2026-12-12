@@ -10,7 +10,7 @@ flowchart TD
     S --> P["Company profile<br/>Country, time zone, optional details and logo"]
     P --> O["Organization<br/>Departments, teams, locations and reporting"]
     O --> T["Team members<br/>Add a Manager or Employee, or import CSV"]
-    T --> I["Send one-time account setup invitations"]
+    T --> I["Generate one-time account setup links<br/>Owner copies and shares directly"]
     I --> L["Leave settings"]
     L --> REV["Review setup summary"]
     REV -->|Confirm| DONE["Company dashboard<br/>Incomplete tasks can be finished later"]
@@ -20,6 +20,6 @@ flowchart TD
     L -. "Optional steps can be skipped and resumed" .-> DONE
 ```
 
-The Company Owner creates both Managers and Employees. Managers can add Employees to their own team. A Manager or Employee receives a one-time link to set a password; credentials are not sent in the invitation. Company registration does not wait for email verification or SMTP delivery. Email invitations and password reset remain mail-dependent flows.
+The Company Owner creates both Managers and Employees. Managers can add Employees to their own team. PayLume generates a one-time password setup link after account creation; the Company Owner copies and shares it with the team member. No email is sent. Company registration signs the Owner in directly. Email-based password recovery and onboarding reminders are deferred until email delivery is implemented.
 
 Payroll legal details, tax identifiers, currency, and pay schedule belong to the later payroll setup—not basic company registration.

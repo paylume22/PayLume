@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS account_invitations (
     invited_by VARCHAR(36) NOT NULL,
     invited_email VARCHAR(254) NOT NULL,
     role VARCHAR(20) NOT NULL,
-    status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING', 'DELIVERY_FAILED', 'ACCEPTED')),
+    status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING', 'ACCEPTED')),
     sent_at TIMESTAMP WITH TIME ZONE,
     accepted_at TIMESTAMP WITH TIME ZONE,
     FOREIGN KEY (company_id, account_id) REFERENCES accounts(company_id, id) ON DELETE CASCADE,
@@ -775,7 +775,6 @@ CREATE TABLE IF NOT EXISTS onboarding_tasks (
     assigned_to VARCHAR(36),
     due_date DATE,
     completed_at TIMESTAMP WITH TIME ZONE,
-    last_reminded_on DATE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
     FOREIGN KEY (company_id, assigned_to) REFERENCES accounts(company_id, id)

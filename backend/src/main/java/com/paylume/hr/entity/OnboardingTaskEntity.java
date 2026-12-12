@@ -31,8 +31,6 @@ public class OnboardingTaskEntity {
     private LocalDate dueDate;
     @Column(name = "completed_at", nullable = true)
     private OffsetDateTime completedAt;
-    @Column(name = "last_reminded_on", nullable = true)
-    private LocalDate lastRemindedOn;
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -56,8 +54,6 @@ public class OnboardingTaskEntity {
     public void setDueDate(LocalDate dueDate) { this.dueDate = dueDate; }
     public OffsetDateTime getCompletedAt() { return completedAt; }
     public void setCompletedAt(OffsetDateTime completedAt) { this.completedAt = completedAt; }
-    public LocalDate getLastRemindedOn() { return lastRemindedOn; }
-    public void setLastRemindedOn(LocalDate lastRemindedOn) { this.lastRemindedOn = lastRemindedOn; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

@@ -12,22 +12,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class EmployeePayrollDetailsService {
-    private static final Logger log = LoggerFactory.getLogger(EmployeePayrollDetailsService.class);
-
     record DetailsView(String employeeId, String accountHolderName, String bankName, String maskedAccountNumber,
                        String maskedIfsc, String maskedPan, String maskedUan, String maskedEsiIpNumber,
                        OffsetDateTime updatedAt) {}
@@ -43,19 +34,14 @@ class EmployeePayrollDetailsService {
     private final EmployeePayrollDetailsChangeRequestRepository requests;
     private final AccountRepository accounts;
     private final CompanyAuditEventRepository auditEvents;
-    private final JavaMailSender mail;
-    private final String sender;
 
     EmployeePayrollDetailsService(EmployeePayrollDetailsRepository details,
             EmployeePayrollDetailsChangeRequestRepository requests, AccountRepository accounts,
-            CompanyAuditEventRepository auditEvents, JavaMailSender mail,
-            @Value("${app.mail.from}") String sender) {
+            CompanyAuditEventRepository auditEvents) {
         this.details = details;
         this.requests = requests;
         this.accounts = accounts;
         this.auditEvents = auditEvents;
-        this.mail = mail;
-        this.sender = sender;
     }
 
     @Transactional(readOnly = true)
@@ -85,8 +71,6 @@ class EmployeePayrollDetailsService {
         stored.setUpdatedAt(OffsetDateTime.now());
         details.save(stored);
         audit(actor, "BANK_DETAILS_UPDATED", employeeId, employee.getName(), "Owner updated employee payroll details; sensitive values omitted.");
-        notifyAfterCommit(actor.companyId(), employeeId, "PayLume payroll details updated",
-                "The Company Owner updated your payroll details. Sign in to PayLume to review your bank and tax information.");
         return masked(employeeId, stored);
     }
 
@@ -104,8 +88,6 @@ class EmployeePayrollDetailsService {
         requests.save(request);
         audit(actor, "BANK_DETAILS_CHANGE_REQUESTED", employeeId, employee.getName(),
                 "Employee requested changes to " + String.join(",", values.fieldNames()) + "; sensitive values omitted.");
-        notifyAfterCommit(actor.companyId(), employeeId, "Payroll detail change awaiting review",
-                "A payroll detail change was submitted for " + employee.getName() + ". Sign in to PayLume to review it.");
         return requestView(request, employee.getName());
     }
 
@@ -151,10 +133,6 @@ class EmployeePayrollDetailsService {
         }
         request.setReviewedBy(actor.id()); request.setReviewedAt(OffsetDateTime.now()); request.setReviewNote(clean(input.note(), 500));
         requests.save(request);
-        notifyAfterCommit(actor.companyId(), request.getEmployeeId(),
-                input.approved() ? "Payroll detail change approved" : "Payroll detail change not approved",
-                input.approved() ? "Your payroll detail change was approved by the Company Owner. Sign in to review your details."
-                        : "The Company Owner did not approve your payroll detail change. Sign in to PayLume for the review note.");
         return requestView(request, employee.getName());
     }
 
@@ -259,34 +237,6 @@ class EmployeePayrollDetailsService {
         event.setId(UUID.randomUUID().toString()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
         event.setAction(action); event.setTargetId(employeeId); event.setTargetLabel(clean(employeeName, 120));
         event.setDetails(message); event.setCreatedAt(OffsetDateTime.now()); auditEvents.save(event);
-    }
-
-    private void notifyAfterCommit(String companyId, String employeeId, String subject, String body) {
-        Runnable send = () -> {
-            try {
-                var employee = accounts.findByIdAndCompanyId(employeeId, companyId).orElse(null);
-                var owner = accounts.findFirstByCompanyIdAndRole(companyId, "COMPANY_ADMIN").orElse(null);
-                if (employee != null) sendMail(employee.getEmail(), subject, body);
-                if (owner != null && (employee == null || !owner.getEmail().equalsIgnoreCase(employee.getEmail())))
-                    sendMail(owner.getEmail(), subject, body);
-            } catch (RuntimeException failure) {
-                log.warn("Could not notify payroll detail change participants. Check SMTP settings.");
-            }
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCommit() { send.run(); }
-            });
-        } else send.run();
-    }
-
-    private void sendMail(String recipient, String subject, String body) {
-        try {
-            SimpleMailMessage message = new SimpleMailMessage(); message.setFrom(sender); message.setTo(recipient);
-            message.setSubject(subject); message.setText(body); mail.send(message);
-        } catch (RuntimeException failure) {
-            log.warn("Could not send a payroll detail notification. Check SMTP settings.");
-        }
     }
 
     private static String mask(String value) {

@@ -11,8 +11,7 @@ flowchart TD
     P["PayLume platform"] --> PO["Platform Owner<br/>Platform-level account"]
     P --> R["Company Registration<br/>Company name, Owner details,<br/>password confirmation, policy consent"]
     R --> CA["Company Owner<br/>First account in the company"]
-    CA --> EV["Verify email<br/>One-time link before sign-in"]
-    EV --> S["Guided setup<br/>Saved progress and review"]
+    CA --> S["Guided setup<br/>Saved progress and review"]
     S --> TM["Team management<br/>One shared Add team member workflow"]
     S --> SP["Setup progress<br/>Profile, organization, team,<br/>leave settings, final review"]
     SP --> SK["Skip optional steps<br/>and finish later"]
@@ -21,13 +20,14 @@ flowchart TD
     RA --> E["Employee account<br/>Employee permissions and assigned approver"]
     M --> MA["Manager adds employee<br/>Automatically assigned to that Manager"]
     MA --> E
+    TM --> SL["Generate one-time setup link<br/>Owner copies and shares it directly"]
     E --> T["Approver assignment<br/>Active Manager when available;<br/>otherwise Company Owner temporarily"]
     classDef platform fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef company fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef manager fill:#fef3c7,stroke:#d97706,color:#78350f
     classDef employee fill:#f3e8ff,stroke:#9333ea,color:#581c87
     class PO platform
-    class R,CA,EV,S,TM,RA,T,SP,SK company
+    class R,CA,S,TM,RA,T,SP,SK,SL company
     class M,MA manager
     class E employee
 ```
@@ -51,7 +51,7 @@ flowchart TD
     CA["Company Owner"] --> A1["Company setup<br/>Profile, logo, employees, managers,<br/>departments, teams, locations, reporting lines"]
     CA --> A2["Employee records and lifecycle<br/>Contacts, job details, compensation,<br/>onboarding, leave of absence, offboarding, rehire"]
     CA --> A3["Leave, documents and development<br/>Policies, balances, files, reviews,<br/>goals, training, certifications, skills"]
-    CA --> A4["Company operations and account<br/>Holidays, audit log, dashboard,<br/>password and email reset"]
+    CA --> A4["Company operations and account<br/>Holidays, audit log, dashboard,<br/>password change"]
     CA --> A5["Role authorization<br/>Review permissions and change Manager or Employee roles"]
     classDef admin fill:#dcfce7,stroke:#16a34a,color:#14532d
     class CA,A1,A2,A3,A4,A5 admin
@@ -83,7 +83,7 @@ flowchart TD
     E --> E2["My profile and records<br/>Update contact details; view balances<br/>and employment history"]
     E --> E3["My documents and development<br/>Documents, goals, reviews, training,<br/>certifications and skills"]
     E --> E4["Employee dashboard"]
-    E --> E5["Account access<br/>Change password or request email reset"]
+    E --> E5["Account access<br/>Change password"]
     classDef employee fill:#f3e8ff,stroke:#9333ea,color:#581c87
     class E,E1,E2,E3,E4,E5 employee
 ```
@@ -99,16 +99,16 @@ PayLume
 │   ├── Draft Terms/Privacy consent, company profile, and logo
 │   ├── Multi-company accounts and role-based access
 │   ├── Session authentication, CSRF protection, password change
-│   ├── Email-based forgot-password and one-time reset links
+│   ├── Owner-generated one-time account setup links, shared manually
 │   ├── Matching-workspace checks; registration does not require email verification
-│   ├── Email invitations with delivery status and resend
+│   ├── Team account setup status and fresh link generation
 │   ├── Company Owner session review and account-wide session revocation
 │   └── Company audit events and tenant isolation
 ├── HR management
 │   ├── Employee records and self-service profile
 │   ├── Company Owner and Managers can add employees; Managers are limited to their own team
 │   ├── Role-based authorization for Company Owner, Manager, and Employee features
-│   ├── Onboarding templates by role/department, assigned tasks, due dates, and reminders
+│   ├── Onboarding templates by role/department, assigned tasks, and due dates
 │   ├── CSV team import with preview, validation, confirmation, and password setup links
 │   ├── Setup progress saved across sessions and post-setup completion checklist
 │   ├── Onboarding documents and employee activation
@@ -141,11 +141,11 @@ PayLume
 | Data | H2/PostgreSQL schema for accounts, HR records, leave, history, documents, and reset tokens |
 | Product requirements | Role permissions, workflows, acceptance criteria, and scope limits |
 | Architecture | OpenAPI contract, security notes, and application design |
-| Deployment | Local setup, Docker, hosting configuration, SMTP setup, and operational guidance |
+| Deployment | Local setup, Docker, hosting configuration, and operational guidance |
 
 ## Scope notes
 
-- Password reset email delivery requires SMTP settings in the deployment.
+- Outbound email is deferred. Company Owners copy and share one-time setup links; email-based password recovery and onboarding reminder delivery are not available.
 - Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
 - MFA with TOTP, recovery codes, and its encryption key is deferred until the hardening pass. Session review and revocation are implemented for the Company Owner.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.

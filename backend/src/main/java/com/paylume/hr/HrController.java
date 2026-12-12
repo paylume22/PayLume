@@ -56,7 +56,9 @@ class HrController {
                         @DecimalMin("0.01") @Digits(integer = 12, fraction = 2) BigDecimal monthlySalary,
                         @Pattern(regexp = "[A-Za-z]{3}") String salaryCurrency) {}
     record ImportPeople(@NotEmpty @Size(max = 100) List<@Valid ImportPerson> people) {}
-    record ImportResult(int created, List<String> inviteEmailFailures) {}
+    record SetupLink(String email, String setupUrl) {}
+    record CreatedTeamMember(String id, String email, String setupUrl) {}
+    record ImportResult(int created, List<SetupLink> setupLinks) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
     record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
     record RoleChange(@NotNull HrService.Role role, @Size(max = 36) String replacementManagerId,
@@ -78,27 +80,23 @@ class HrController {
     record Review(@NotNull HrService.Decision status, @Size(max = 500) String note) {}
     record PasswordChange(@NotBlank @Size(max = 72) String current,
                           @NotBlank @Size(min = 12, max = 72) String replacement) {}
-    record ForgotPassword(@NotBlank @Email @Size(max = 254) String email) {}
     record ResetPassword(@NotBlank @Size(max = 128) String token,
                          @NotBlank @Size(min = 12, max = 72) String replacement) {}
 
     private final HrService hr;
     private final EmployeeService employees;
     private final TeamMemberProvisioningService teamMembers;
-    private final PasswordResetService passwordResets;
-    private final PasswordResetIpRateLimiter passwordResetIpRateLimiter;
+    private final AccountSetupService accountSetup;
     private final SessionRegistry sessions;
     private final FullFinalSettlementService settlements;
 
     HrController(HrService hr, EmployeeService employees, TeamMemberProvisioningService teamMembers,
-                 PasswordResetService passwordResets,
-                 PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions,
+                 AccountSetupService accountSetup, SessionRegistry sessions,
                  FullFinalSettlementService settlements) {
         this.hr = hr;
         this.employees = employees;
         this.teamMembers = teamMembers;
-        this.passwordResets = passwordResets;
-        this.passwordResetIpRateLimiter = passwordResetIpRateLimiter;
+        this.accountSetup = accountSetup;
         this.sessions = sessions;
         this.settlements = settlements;
     }
@@ -139,20 +137,11 @@ class HrController {
         SecurityContextHolder.clearContext();
     }
 
-    @PostMapping("/password/forgot")
-    Map<String, String> forgotPassword(@Valid @RequestBody ForgotPassword input, HttpServletRequest request) {
-        if (!passwordResetIpRateLimiter.allow(request.getRemoteAddr())) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                    "Too many password reset requests from this network. Try again in 15 minutes.");
-        }
-        return Map.of("message", passwordResets.requestReset(input.email()));
-    }
-
     @PostMapping("/password/reset")
     @ResponseStatus(NO_CONTENT)
     void resetPassword(@Valid @RequestBody ResetPassword input, HttpServletRequest request) {
         var currentSession = request.getSession(false);
-        passwordResets.resetPassword(input.token(), input.replacement(),
+        accountSetup.setPasswordFromSetupLink(input.token(), input.replacement(),
                 currentSession == null ? null : currentSession.getId());
     }
 
@@ -168,13 +157,13 @@ class HrController {
 
     @PostMapping("/people")
     @ResponseStatus(CREATED)
-    HrService.ImportedAccount addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
+    CreatedTeamMember addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
         HrService.Person actor = me(principal);
         HrService.ImportedAccount account = teamMembers.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
                 input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId(),
                 input.monthlySalary(), input.salaryCurrency());
-        passwordResets.sendAccountSetupLink(account.id(), actor.id());
-        return account;
+        String setupUrl = accountSetup.createAccountSetupLink(account.id(), actor.id());
+        return new CreatedTeamMember(account.id(), account.email(), setupUrl);
     }
 
     @PostMapping("/people/import")
@@ -184,11 +173,10 @@ class HrController {
         List<HrService.BulkPerson> rows = input.people().stream().map(row -> new HrService.BulkPerson(row.name(), row.email(),
                 row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department(), row.monthlySalary(), row.salaryCurrency())).toList();
         List<HrService.ImportedAccount> accounts = teamMembers.importPeople(actor, rows);
-        List<String> failures = new ArrayList<>();
-        for (HrService.ImportedAccount account : accounts) {
-            if (!passwordResets.sendAccountSetupLink(account.id(), actor.id())) failures.add(account.email());
-        }
-        return new ImportResult(accounts.size(), List.copyOf(failures));
+        List<SetupLink> setupLinks = accounts.stream()
+                .map(account -> new SetupLink(account.email(), accountSetup.createAccountSetupLink(account.id(), actor.id())))
+                .toList();
+        return new ImportResult(accounts.size(), setupLinks);
     }
 
     @PatchMapping("/people/{id}/role")

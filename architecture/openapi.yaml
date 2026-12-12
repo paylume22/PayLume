@@ -195,18 +195,27 @@ paths:
   /api/invitations:
     get:
       tags: [Company setup]
-      summary: List Manager and Employee invitation status
-      description: Company Owner only.
+      summary: List Manager and Employee account setup status
+      description: Company Owner only. No invitation email is sent; the Owner generates and shares setup links directly.
       responses:
-        '200': { description: Invitations with delivery and acceptance status }
+        '200': { description: Team setup status and acceptance state }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/invitations/{invitationId}/resend:
     post:
       tags: [Company setup]
-      summary: Resend an unaccepted team account setup link
+      summary: Generate a fresh team account setup link
+      description: Company Owner only. Returns a one-time link for the Owner to copy and share; does not send email.
       parameters: [{ name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Csrf' }]
       responses:
-        '200': { description: Whether email delivery succeeded }
+        '200':
+          description: Newly generated one-time setup link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [setupUrl]
+                properties:
+                  setupUrl: { type: string, description: Relative URL containing a one-time setup token }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/login:
@@ -268,36 +277,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /api/password/forgot:
-    post:
-      tags: [Session]
-      operationId: requestPasswordReset
-      summary: Email a one-time reset link for an active company account
-      description: Always returns the same response so callers cannot discover which emails have accounts. Requires SMTP configuration.
-      security: []
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [email]
-              properties:
-                email: { type: string, format: email, maxLength: 254 }
-      responses:
-        '200':
-          description: Generic confirmation, whether or not a matching account exists
-          content:
-            application/json:
-              schema: { type: object, properties: { message: { type: string } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '429': { description: Too many reset requests from this source IP; retry after 15 minutes }
   /api/password/reset:
     post:
       tags: [Session]
       operationId: resetPassword
-      summary: Set a new password with a one-time reset token
+      summary: Set a password using a one-time team setup link
       security: []
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
@@ -311,7 +295,7 @@ paths:
                 token: { type: string, maxLength: 128 }
                 replacement: { type: string, format: password, minLength: 12, maxLength: 72 }
       responses:
-        '204': { description: Password changed, reset tokens invalidated, and other active account sessions expired }
+        '204': { description: Password set, other setup links invalidated, and other active account sessions expired }
         '400': { $ref: '#/components/responses/BadRequest' }
   /api/companies:
     get:
@@ -435,7 +419,7 @@ paths:
       tags: [People]
       operationId: importPeople
       summary: Previewed bulk import confirmation
-      description: Company Owner only. The client previews and validates rows before this confirmation request. Accounts are created with generated passwords, and password setup links are emailed after creation.
+      description: Company Owner only. The client previews and validates rows before this confirmation request. Accounts are created with generated passwords and one-time setup links, which are returned for the Owner to copy and share. No email is sent.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -461,7 +445,23 @@ paths:
                       jobTitle: { type: string, maxLength: 120, nullable: true }
                       department: { type: string, maxLength: 120, nullable: true }
       responses:
-        '201': { description: Accounts created and password setup invitations attempted }
+        '201':
+          description: Accounts created; response includes one-time setup links for each account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, setupLinks]
+                properties:
+                  created: { type: integer }
+                  setupLinks:
+                    type: array
+                    items:
+                      type: object
+                      required: [email, setupUrl]
+                      properties:
+                        email: { type: string, format: email }
+                        setupUrl: { type: string, description: Relative URL containing a one-time setup token }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -483,7 +483,7 @@ paths:
       tags: [People]
       operationId: addPerson
       summary: Create a manager or employee account
-      description: Company Owner can assign Manager or Employee roles. If no active Manager exists, the Company Owner may be temporarily assigned as an employee's approver. A Manager can create employees assigned to themself. New employees enter onboarding, receive an email setup link, and need an approver, planned start date, job title, and department.
+      description: Company Owner can assign Manager or Employee roles. If no active Manager exists, the Company Owner may be temporarily assigned as an employee's approver. A Manager can create employees assigned to themself. New employees enter onboarding and the response includes a one-time setup link to copy and share; no email is sent. Employees need an approver, planned start date, job title, and department.
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
@@ -504,7 +504,17 @@ paths:
                 teamId: { type: string, format: uuid, nullable: true }
                 locationId: { type: string, format: uuid, nullable: true }
       responses:
-        '201': { description: Account created and password setup invitation attempted }
+        '201':
+          description: Account created; response includes its one-time setup link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, setupUrl]
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string, format: email }
+                  setupUrl: { type: string, description: Relative URL containing a one-time setup token }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

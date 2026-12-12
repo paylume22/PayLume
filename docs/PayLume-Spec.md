@@ -11,6 +11,10 @@ This document has nine parts:
 - Part H: Owner account recovery and ownership transfer
 - Part I: Technical migration to Spring Data JPA and Java 25
 
+## Current development scope note
+
+This document records intended product requirements, including later email-dependent features. Outbound email is currently deferred: the application has no SMTP integration. Team members receive one-time setup links that the Company Owner copies and shares manually. Email verification, email-based password recovery, and onboarding email reminders will be revisited after feature development.
+
 ## How to use this with Codex
 1. First ask Codex to read the existing code (payroll draft, pay components, payslip, loss-of-pay, attendance, leave, professional tax, LWF, auth and roles) and summarise how it works today. Do not code yet.
 2. Ask it to propose a plan that reuses existing patterns, naming and database conventions.

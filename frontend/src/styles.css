@@ -62,6 +62,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .feedback.error { color: #862b26; background: #fbece9; }
 .feedback.success { color: #235638; background: #eaf4e6; }
 .feedback.warning { color: #72500e; background: #fcf2d9; border: 1px solid #efe0b9; }
+.setup-links-list { display: grid; gap: .75rem; margin: 1rem 0; }
+.setup-link-card { display: grid; grid-template-columns: minmax(160px, .8fr) minmax(260px, 1.5fr) auto; gap: .8rem; align-items: center; margin: 1rem 1.3rem; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: #f7faf6; }
+.setup-link-card p { margin: .3rem 0 0; }
+.setup-link-card input { min-width: 0; }
+.setup-link-card button { white-space: nowrap; }
 .status { display: inline-block; padding: .3rem .65rem; border-radius: 99px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
 .status.open { color: #315c43; background: #eaf4e6; }
 .status.confirmed, .status.approved { color: #26583a; background: #e3f3e6; }

@@ -161,16 +161,14 @@ function ActionForm({ children, onSave, button, className = '', onSuccess, succe
 function Auth({ onLogin }) {
   const [mode, setMode] = useState(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.has('verify')) window.history.replaceState({}, '', window.location.pathname)
     return params.has('reset') ? 'reset' : 'login'
   })
   const [notice, setNotice] = useState('')
   const register = mode === 'register'
   const resetToken = new URLSearchParams(window.location.search).get('reset') || ''
-  const title = register ? 'Register your company' : mode === 'forgot' ? 'Reset your password' : mode === 'reset' ? 'Choose a new password' : 'Sign in'
+  const title = register ? 'Register your company' : mode === 'reset' ? 'Set your password' : 'Sign in'
   const description = register ? 'Create your company workspace and become its Company Owner.'
-    : mode === 'forgot' ? 'Enter your work email and we’ll send a reset link if an active company account matches it.'
-      : mode === 'reset' ? 'Choose a new password for your PayLume account.' : 'Use your work email to access your workspace.'
+    : mode === 'reset' ? 'Choose a password using the one-time setup link shared with you.' : 'Use your work email to access your workspace.'
 
   function backToLogin() {
     setMode('login')
@@ -194,18 +192,14 @@ function Auth({ onLogin }) {
     </section>
     <section className="auth-form">
       <div className="auth-card">
-        <span className="auth-card-eyebrow">{register ? 'COMPANY SETUP' : mode === 'login' ? 'YOUR SECURE WORKSPACE' : 'ACCOUNT SUPPORT'}</span>
+        <span className="auth-card-eyebrow">{register ? 'COMPANY SETUP' : mode === 'reset' ? 'TEAM ACCOUNT SETUP' : 'YOUR WORKSPACE'}</span>
           <h2>{title}</h2>
           <p className="muted">{description}</p>
           {notice && <p className="feedback success" role="status">{notice}</p>}
-          <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : 'Sign in'}
-            successMessage={mode === 'forgot' ? 'If an active company account matches that email, a password reset link will be sent.' : 'Saved.'}
-            onSuccess={mode === 'reset' ? () => { backToLogin(); setNotice('Your password was reset. Sign in with the new password.') } : undefined}
+          <ActionForm key={mode} button={register ? 'Create workspace' : mode === 'reset' ? 'Set password' : 'Sign in'}
+            successMessage="Saved."
+            onSuccess={mode === 'reset' ? () => { backToLogin(); setNotice('Your password was set. Sign in with your new password.') } : undefined}
             onSave={async (values) => {
-              if (mode === 'forgot') {
-                await api('/password/forgot', { method: 'POST', body: { email: values.email.trim() } })
-                return
-              }
               if (mode === 'reset') {
                 await api('/password/reset', { method: 'POST', body: { token: resetToken, replacement: values.replacement } })
                 return
@@ -236,7 +230,7 @@ function Auth({ onLogin }) {
               <Field label="Your name" name="name" maxLength={120} autoComplete="name" /></>}
             {(mode !== 'reset') && <Field label="Work email" name="email" type="email" maxLength={254} autoComplete="username" />}
             {mode === 'reset' && <input type="hidden" name="token" value={resetToken} />}
-            {mode !== 'forgot' && <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />}
+            <PasswordField label={mode === 'reset' ? 'New password' : 'Password'} name={mode === 'reset' ? 'replacement' : 'password'} existing={!register && mode !== 'reset'} />
             {(register || mode === 'reset') && <small className="muted">Use at least 12 characters.</small>}
             {register && <>
               <PasswordField label="Confirm password" name="passwordConfirmation" />
@@ -247,16 +241,13 @@ function Auth({ onLogin }) {
             </>}
           </ActionForm>
           <div className="auth-links">
-            {mode === 'login' && <div className="auth-help-links">
-              <button className="text-button" onClick={() => { setMode('forgot'); setNotice('') }}>Forgot password?</button>
-            </div>}
             <div className={mode === 'login' ? 'auth-register-link' : 'auth-back-link'}>
               {mode === 'login' && <span>New to PayLume?</span>}
               <button className="text-button" onClick={() => {
-                if (mode !== 'login' && mode !== 'register') backToLogin()
+                if (mode === 'reset') backToLogin()
                 else { setMode(register ? 'login' : 'register'); setNotice('') }
               }}>
-                {mode === 'register' ? 'Back to sign in' : mode === 'login' ? 'Register a company' : 'Back to sign in'}
+                {mode === 'register' || mode === 'reset' ? 'Back to sign in' : 'Register a company'}
               </button>
             </div>
           </div>
@@ -383,10 +374,10 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
       </section>
 
       <Panel title="Company setup checklist" description="Pick up where you left off. You can update these settings any time.">
-        <div className="dashboard-list">{setupTasks.map((task) => <button className="dashboard-list-item" key={task.id} onClick={() => navigate(task.route)}>
+    <div className="dashboard-list">{setupTasks.map((task) => <button className="dashboard-list-item" key={task.id} onClick={() => navigate(task.route)}>
           <span className={`request-mark ${task.done ? 'approved' : 'pending'}`}>{task.done ? '✓' : '·'}</span><span><strong>{task.label}</strong><small>{task.done ? 'Complete' : task.detail}</small></span><span className="list-arrow">›</span>
         </button>)}
-        {openInvitations > 0 && <button className="dashboard-list-item" onClick={() => navigate('people')}><span className="request-mark pending">!</span><span><strong>{openInvitations} invitation{openInvitations === 1 ? '' : 's'} awaiting setup</strong><small>Check delivery or resend the account link</small></span><span className="list-arrow">›</span></button>}</div>
+        {openInvitations > 0 && <button className="dashboard-list-item" onClick={() => navigate('people')}><span className="request-mark pending">!</span><span><strong>{openInvitations} team member{openInvitations === 1 ? '' : 's'} awaiting setup</strong><small>Generate and share an account setup link</small></span><span className="list-arrow">›</span></button>}</div>
       </Panel>
 
       <div className="dashboard-grid">
@@ -646,8 +637,9 @@ function PeopleCsvImport({ refresh }) {
   const [fileName, setFileName] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [setupLinks, setSetupLinks] = useState([])
   async function loadFile(file) {
-    setRows([]); setErrors([]); setMessage(''); setFileName(file?.name || '')
+    setRows([]); setErrors([]); setMessage(''); setSetupLinks([]); setFileName(file?.name || '')
     if (!file) return
     if (file.size > 2 * 1024 * 1024) { setErrors(['CSV must be 2 MB or smaller.']); return }
     const matrix = parseCsv(await file.text())
@@ -684,47 +676,71 @@ function PeopleCsvImport({ refresh }) {
     setRows(parsed); setErrors(errorsForRows)
   }
   async function confirmImport() {
-    if (!window.confirm(`Create ${rows.length} accounts and send password setup links to their work emails?`)) return
+    if (!window.confirm(`Create ${rows.length} accounts and generate one-time setup links to share with each person?`)) return
     setBusy(true); setMessage('')
+    setSetupLinks([])
     try {
       const result = await api('/people/import', { method: 'POST', body: { people: rows } })
-      const failed = result.inviteEmailFailures || []
-      setMessage(`${result.created} accounts created. ${failed.length ? `Setup email could not be sent to: ${failed.join(', ')}. Check SMTP settings.` : 'Password setup links sent.'}`)
+      setMessage(`${result.created} accounts created. Copy and share each one-time setup link below.`)
+      setSetupLinks(result.setupLinks || [])
       setRows([]); setFileName(''); refresh()
     } catch (failure) { setErrors([failure.message]) }
     finally { setBusy(false) }
   }
-  return <Panel title="Import team members from CSV" description="Preview and correct the rows first. PayLume creates accounts only after you confirm, then emails each person a secure password setup link.">
+  return <Panel title="Import team members from CSV" description="Preview and correct the rows first. After confirmation, PayLume creates accounts and generates one-time setup links for you to share directly.">
     <p><a href="/employee-import-template.csv" download>Download the CSV template</a></p>
     <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(event) => loadFile(event.target.files?.[0]).catch((failure) => setErrors([failure.message]))} /></Field>
     {fileName && <p className="muted">Previewing {fileName} · {rows.length} row(s)</p>}
     {errors.length > 0 && <div className="feedback error" role="alert"><strong>Fix these import issues before continuing</strong><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
     {message && <p className="feedback success" role="status">{message}</p>}
+    {setupLinks.length > 0 && <div className="setup-links-list">{setupLinks.map((item) => <SetupLinkCard key={item.email} email={item.email} url={item.setupUrl} />)}</div>}
     {rows.length > 0 && <Table headings={['Name','Email','Role','Manager email','Start date','Job title','Department','Starting monthly salary']} empty=""
       rows={rows.map((person, index) => ({ id: `${person.email}-${index}`, cells: [person.name,person.email,roleNames[person.role] || 'Invalid role',person.managerEmail || 'Company Owner',person.startDate || '—',person.jobTitle || '—',person.department || '—',person.monthlySalary == null ? 'Not set' : `${person.salaryCurrency} ${Number(person.monthlySalary).toFixed(2)}`] }))} />}
     {rows.length > 0 && <button className="primary" disabled={busy || errors.length > 0} onClick={confirmImport}>{busy ? 'Importing…' : `Confirm import of ${rows.length} people`}</button>}
   </Panel>
 }
 
+function SetupLinkCard({ url, email }) {
+  const [copied, setCopied] = useState(false)
+  if (!url) return null
+  const fullUrl = new URL(url, window.location.origin).toString()
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(fullUrl)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return <div className="setup-link-card">
+    <div><strong>{email || 'Account setup link'}</strong><p className="muted">Share this one-time link with the team member so they can set a password. It expires in 30 minutes.</p></div>
+    <input aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
+    <button type="button" className="secondary" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
+  </div>
+}
+
 function InvitationPanel({ list, refresh }) {
   const [working, setWorking] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [setupUrl, setSetupUrl] = useState('')
   async function resend(item) {
-    setWorking(item.id); setError(''); setNotice('')
+    setWorking(item.id); setError(''); setNotice(''); setSetupUrl('')
     try {
-      const sent = await api(`/invitations/${item.id}/resend`, { method: 'POST', body: {} })
-      setNotice(sent ? `A new setup link was sent to ${item.email}.` : `PayLume could not email ${item.email}. Check your mail settings and try again.`)
+      const result = await api(`/invitations/${item.id}/resend`, { method: 'POST', body: {} })
+      setSetupUrl(result.setupUrl)
+      setNotice(`A new setup link is ready for ${item.email}. Copy and share it directly.`)
       refresh()
     }
     catch (failure) { setError(failure.message) }
     finally { setWorking(null) }
   }
-  return <Panel title="Team invitations" description="Track account setup links and resend invitations that did not reach their recipient.">
+  return <Panel title="Team setup links" description="Generate a one-time password setup link and share it directly with each Manager or Employee. PayLume does not send email during development.">
     {error && <p className="feedback error" role="alert">{error}</p>}
     {notice && <p className="feedback success" role="status">{notice}</p>}
-    <Table headings={['Team member','Role','Invitation status','Last sent','Action']} empty="Invite a Manager or Employee to see delivery status here."
-      rows={list.map((item) => ({ id: item.id, cells: [item.name, roleNames[item.role] || item.role, item.status.replace('_', ' ').toLowerCase(), item.sentAt ? auditTime.format(new Date(item.sentAt)) : 'Not sent', item.status === 'ACCEPTED' ? 'Accepted' : <button className="text-button" disabled={working === item.id} onClick={() => resend(item)}>{working === item.id ? 'Sending…' : 'Resend link'}</button>] }))} />
+    {setupUrl && <SetupLinkCard url={setupUrl} />}
+    <Table headings={['Team member','Role','Account setup','Link generated','Action']} empty="Add a Manager or Employee to generate a setup link."
+      rows={list.map((item) => ({ id: item.id, cells: [item.name, roleNames[item.role] || item.role, item.status === 'ACCEPTED' ? 'Password set' : 'Needs password setup', item.linkGeneratedAt ? auditTime.format(new Date(item.linkGeneratedAt)) : 'Not generated', item.status === 'ACCEPTED' ? 'Complete' : <button className="text-button" disabled={working === item.id} onClick={() => resend(item)}>{working === item.id ? 'Generating…' : item.linkGeneratedAt ? 'Generate new link' : 'Generate setup link'}</button>] }))} />
   </Panel>
 }
 
@@ -734,6 +750,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   const [offboardingId, setOffboardingId] = useState(null)
   const [workingId, setWorkingId] = useState(null)
   const [actionError, setActionError] = useState('')
+  const [setupUrl, setSetupUrl] = useState('')
   const [recordId, setRecordId] = useState(null)
   const [roleChangeId, setRoleChangeId] = useState(null)
   const managers = list.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
@@ -757,8 +774,8 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   }
   if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
-    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume emails a secure account setup link; no password is shared in person or by spreadsheet.">
-      <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); refresh() }}
+    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume creates a one-time password setup link for you to share directly; no email is sent.">
+      <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole,
           monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
           salaryCurrency: body.monthlySalary ? (body.salaryCurrency || 'INR').toUpperCase() : null } })}>
@@ -791,6 +808,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
         <p className="muted">{managerMode ? roleAccess.EMPLOYEE : roleAccess[selectedRole]}</p>
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
       </ActionForm>
+      {setupUrl && <SetupLinkCard url={setupUrl} />}
     </Panel>
     {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status']} empty="You have not added any employees yet."
       rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' ')] }))} /></Panel>}
@@ -1311,6 +1329,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const [role, setRole] = useState('MANAGER')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [teamSetupUrl, setTeamSetupUrl] = useState('')
   const managers = people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
 
   function setStep(nextStep) {
@@ -1373,8 +1392,8 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 
     {step === 2 && <>
       <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form. Assign a role to each person; if no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose their role and organization details. PayLume emails a secure setup link; check delivery from People after setup.">
-        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
+      <Panel title="Add a team member" description="Choose their role and organization details. PayLume generates a one-time setup link for you to share directly; no email is sent.">
+        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
           onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null } })}>
           <div className="form-grid">
             <Field label="Full name" name="name" maxLength={120} />
@@ -1397,6 +1416,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
           <p className="setup-note">{roleAccess[role]}</p>
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
         </ActionForm>
+        {teamSetupUrl && <SetupLinkCard url={teamSetupUrl} />}
         <Table headings={['Name','Email','Role','Reports to','Status']} empty="No additional team members added yet. The Company Owner account is ready."
           rows={people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).map((person) => ({ id: person.id, cells: [person.name,person.email,roleNames[person.role],person.managerName || '—',person.employmentStatus.replace('_',' ')] }))} />
       </Panel>
