@@ -163,6 +163,7 @@ class HrService {
         return new RegistrationCheck(duplicateName, matchingDomain);
     }
 
+    @Transactional
     Person person(String email) {
         jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE email = :email AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
                 .param("email", email).update();
