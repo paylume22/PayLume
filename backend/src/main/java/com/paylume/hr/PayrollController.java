@@ -10,8 +10,11 @@ import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Map;
 import java.util.List;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -45,6 +48,9 @@ class PayrollController {
                              @NotNull @DecimalMin("0.0") BigDecimal taxWithheld,
                              @NotNull @DecimalMin("0.0") BigDecimal otherDeductions,
                              @Size(max = 500) String notes) {}
+    record NamedAdjustmentRequest(String originalRunId, String lineType, @Size(max = 120) String name,
+                                  @NotNull BigDecimal amount, @Size(max = 500) String reason) {}
+    record ReopenPayrollRunRequest(@Size(max = 500) String reason) {}
 
     private final PayrollService payroll;
     private final HrService hr;
@@ -201,6 +207,14 @@ class PayrollController {
                 new PayrollService.PayrollAdjustment(input.variableEarnings(), input.lopDays(), input.taxWithheld(), input.otherDeductions(), input.notes()));
     }
 
+    @PostMapping("/payroll/runs/{runId}/items/{employeeId}/adjustments")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollService.PayrollItem addAdjustment(Principal principal, @PathVariable String runId,
+            @PathVariable String employeeId, @Valid @RequestBody NamedAdjustmentRequest input) {
+        return payroll.addAdjustment(me(principal), runId, employeeId,
+                new PayrollService.AdjustmentInput(input.originalRunId(), input.lineType(), input.name(), input.amount(), input.reason()));
+    }
+
     @PatchMapping("/payroll/runs/{runId}/items/{employeeId}/rule-lines/{lineId}")
     PayrollService.PayrollItem adjustRuleLine(Principal principal, @PathVariable String runId,
             @PathVariable String employeeId, @PathVariable String lineId,
@@ -217,9 +231,24 @@ class PayrollController {
     @PostMapping("/payroll/runs/{runId}/paid")
     PayrollService.PayrollRun markPaid(Principal principal, @PathVariable String runId) { return payroll.markPaid(me(principal), runId); }
 
+    @PostMapping("/payroll/runs/{runId}/reopen")
+    PayrollService.PayrollRun reopenPaidRun(Principal principal, @PathVariable String runId,
+            @Valid @RequestBody ReopenPayrollRunRequest input) {
+        return payroll.reopenPaidRun(me(principal), runId, input.reason());
+    }
+
     @GetMapping("/payroll/my-payslips")
-    List<PayrollService.Payslip> payslips(Principal principal) { return payroll.myPayslips(me(principal)); }
+    List<PayrollService.Payslip> payslips(Principal principal,
+            @RequestParam(defaultValue = "false") boolean includeSuperseded) {
+        return payroll.myPayslips(me(principal), includeSuperseded);
+    }
 
     @GetMapping("/payroll/payslips/{itemId}")
     PayrollService.Payslip payslip(Principal principal, @PathVariable String itemId) { return payroll.payslip(me(principal), itemId); }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<Map<String, String>> concurrentPayrollEdit(OptimisticLockingFailureException error) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("message", "Another payroll edit was saved first. Refresh the payroll run and retry your change."));
+    }
 }

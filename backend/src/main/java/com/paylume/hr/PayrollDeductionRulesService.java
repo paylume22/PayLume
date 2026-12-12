@@ -211,6 +211,23 @@ class PayrollDeductionRulesService {
         return totals(companyId, item.getId());
     }
 
+    @Transactional
+    void copyRunLines(String companyId, String sourceItemId, String targetRunId, String targetItemId) {
+        for (PayrollRuleLineEntity source : lines.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(companyId, sourceItemId)) {
+            PayrollRuleLineEntity copy = new PayrollRuleLineEntity();
+            copy.setId(UUID.randomUUID().toString()); copy.setCompanyId(companyId); copy.setRunId(targetRunId);
+            copy.setRunItemId(targetItemId); copy.setEmployeeId(source.getEmployeeId()); copy.setRuleId(source.getRuleId());
+            copy.setStatutoryCode(source.getStatutoryCode()); copy.setEligibilityCeiling(source.getEligibilityCeiling());
+            copy.setRoundingMode(source.getRoundingMode()); copy.setRuleName(source.getRuleName());
+            copy.setCategory(source.getCategory()); copy.setKind(source.getKind()); copy.setValueType(source.getValueType());
+            copy.setRuleValue(source.getRuleValue()); copy.setBasedOn(source.getBasedOn()); copy.setMaxCap(source.getMaxCap());
+            copy.setProrateFixed(source.getProrateFixed()); copy.setProrationRatio(source.getProrationRatio());
+            copy.setBaseAmount(source.getBaseAmount()); copy.setCalculatedAmount(source.getCalculatedAmount());
+            copy.setAmount(source.getAmount()); copy.setAdjustmentReason(source.getAdjustmentReason());
+            copy.setCreatedAt(OffsetDateTime.now()); lines.save(copy);
+        }
+    }
+
     /** Recalculates only from the run's saved rule snapshot, never from subsequently edited live rules. */
     @Transactional
     Totals recalculateSnapshot(String companyId, String runId, PayrollRunItemEntity item, YearMonth period,

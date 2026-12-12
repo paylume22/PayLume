@@ -5,6 +5,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
+import jakarta.persistence.Version;
 import org.hibernate.annotations.DynamicInsert;
 
 @Entity
@@ -36,6 +38,23 @@ public class PayrollRunEntity {
     private OffsetDateTime paidAt;
     @Column(name = "needs_recalculation", nullable = false)
     private Boolean needsRecalculation;
+    @Column(name = "revision", nullable = false)
+    private Integer revision;
+    @Column(name = "revision_of_run_id")
+    private String revisionOfRunId;
+    @Column(name = "revision_reason")
+    private String revisionReason;
+    @Column(name = "revision_date")
+    private LocalDate revisionDate;
+    @Column(name = "superseded_by_run_id")
+    private String supersededByRunId;
+    @Column(name = "superseded_at")
+    private OffsetDateTime supersededAt;
+    @Column(name = "updated_at", nullable = false)
+    private OffsetDateTime updatedAt;
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     public PayrollRunEntity() {}
 
@@ -63,4 +82,20 @@ public class PayrollRunEntity {
     public void setPaidAt(OffsetDateTime paidAt) { this.paidAt = paidAt; }
     public Boolean getNeedsRecalculation() { return needsRecalculation; }
     public void setNeedsRecalculation(Boolean needsRecalculation) { this.needsRecalculation = needsRecalculation; }
+    public Integer getRevision() { return revision; }
+    public void setRevision(Integer revision) { this.revision = revision; }
+    public String getRevisionOfRunId() { return revisionOfRunId; }
+    public void setRevisionOfRunId(String revisionOfRunId) { this.revisionOfRunId = revisionOfRunId; }
+    public String getRevisionReason() { return revisionReason; }
+    public void setRevisionReason(String revisionReason) { this.revisionReason = revisionReason; }
+    public LocalDate getRevisionDate() { return revisionDate; }
+    public void setRevisionDate(LocalDate revisionDate) { this.revisionDate = revisionDate; }
+    public String getSupersededByRunId() { return supersededByRunId; }
+    public void setSupersededByRunId(String supersededByRunId) { this.supersededByRunId = supersededByRunId; }
+    public OffsetDateTime getSupersededAt() { return supersededAt; }
+    public void setSupersededAt(OffsetDateTime supersededAt) { this.supersededAt = supersededAt; }
+    public OffsetDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
 }

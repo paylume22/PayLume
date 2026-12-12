@@ -290,20 +290,45 @@ CREATE TABLE IF NOT EXISTS payroll_runs (
     period_year INTEGER NOT NULL,
     period_month INTEGER NOT NULL CHECK (period_month BETWEEN 1 AND 12),
     currency VARCHAR(3) NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'PAID')),
+    status VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'PAID', 'SUPERSEDED')),
     created_by VARCHAR(36) NOT NULL,
     approved_by VARCHAR(36),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     approved_at TIMESTAMP WITH TIME ZONE,
     paid_at TIMESTAMP WITH TIME ZONE,
     needs_recalculation BOOLEAN NOT NULL DEFAULT FALSE,
-    UNIQUE (company_id, period_year, period_month),
+    revision INTEGER NOT NULL DEFAULT 1,
+    revision_of_run_id VARCHAR(36),
+    revision_reason VARCHAR(500),
+    revision_date DATE,
+    superseded_by_run_id VARCHAR(36),
+    superseded_at TIMESTAMP WITH TIME ZONE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    version BIGINT NOT NULL DEFAULT 0,
     UNIQUE (company_id, id),
     FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id),
     FOREIGN KEY (company_id, approved_by) REFERENCES accounts(company_id, id)
 );
 ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS needs_recalculation BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS revision_of_run_id VARCHAR(36);
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS revision_reason VARCHAR(500);
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS revision_date DATE;
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS superseded_by_run_id VARCHAR(36);
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS superseded_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE payroll_runs DROP CONSTRAINT IF EXISTS payroll_runs_company_id_period_year_period_month_key;
+ALTER TABLE payroll_runs DROP CONSTRAINT IF EXISTS payroll_runs_status_check;
+ALTER TABLE payroll_runs ADD CONSTRAINT payroll_runs_status_check CHECK (status IN ('DRAFT', 'APPROVED', 'PAID', 'SUPERSEDED'));
+CREATE UNIQUE INDEX IF NOT EXISTS payroll_runs_company_period_revision_unique ON payroll_runs(company_id, period_year, period_month, revision);
 CREATE INDEX IF NOT EXISTS payroll_runs_by_company ON payroll_runs(company_id, period_year, period_month);
+ALTER TABLE payroll_runs DROP CONSTRAINT IF EXISTS payroll_runs_revision_origin_fk;
+ALTER TABLE payroll_runs ADD CONSTRAINT payroll_runs_revision_origin_fk
+    FOREIGN KEY (company_id, revision_of_run_id) REFERENCES payroll_runs(company_id, id);
+ALTER TABLE payroll_runs DROP CONSTRAINT IF EXISTS payroll_runs_superseded_by_fk;
+ALTER TABLE payroll_runs ADD CONSTRAINT payroll_runs_superseded_by_fk
+    FOREIGN KEY (company_id, superseded_by_run_id) REFERENCES payroll_runs(company_id, id);
 
 CREATE TABLE IF NOT EXISTS payroll_run_items (
     id VARCHAR(36) PRIMARY KEY,
@@ -335,6 +360,28 @@ CREATE INDEX IF NOT EXISTS payroll_items_by_employee ON payroll_run_items(compan
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS statutory_wages DECIMAL(14,2);
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS wage_components_before_lop DECIMAL(14,2) NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS payroll_items_company_item_unique ON payroll_run_items(company_id, id);
+
+CREATE TABLE IF NOT EXISTS payroll_adjustments (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    run_id VARCHAR(36) NOT NULL,
+    run_item_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    original_run_id VARCHAR(36) NOT NULL,
+    line_type VARCHAR(20) NOT NULL CHECK (line_type IN ('ARREARS', 'RECOVERY', 'CORRECTION')),
+    name VARCHAR(120) NOT NULL,
+    amount DECIMAL(14,2) NOT NULL CHECK (amount > 0),
+    impact DECIMAL(14,2) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, run_item_id) REFERENCES payroll_run_items(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, original_run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_adjustments_by_item ON payroll_adjustments(company_id, run_item_id, created_at);
 
 CREATE TABLE IF NOT EXISTS payroll_deduction_rules (
     id VARCHAR(36) PRIMARY KEY,

@@ -63,6 +63,9 @@ const auditActions = {
   PAYROLL_RULE_DISABLED: 'Payroll rule disabled',
   PAYROLL_RULE_ASSIGNED: 'Payroll rule assignment changed',
   PAYROLL_RULE_LINE_ADJUSTED: 'Payroll rule line adjusted',
+  PAYROLL_ADJUSTMENT_ADDED: 'Payroll correction line added',
+  PAYROLL_ADJUSTMENT_REMOVED: 'Payroll correction line removed',
+  PAYROLL_RUN_REOPENED: 'Paid payroll run reopened for correction',
   ATTENDANCE_WARNING_ACKNOWLEDGED: 'Payroll created with unconfirmed attendance',
   ATTENDANCE_MONTH_REOPENED: 'Attendance month reopened',
 }
@@ -126,10 +129,10 @@ function ActionForm({ children, onSave, button, className = '', onSuccess, succe
     setError('')
     setSaved(false)
     try {
-      await onSave(values)
+      const result = await onSave(values)
       form.reset()
       setSaved(true)
-      onSuccess?.()
+      onSuccess?.(result)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -1454,6 +1457,9 @@ function PayrollPage({ settings, runs, people, refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
+  const selectedRunPeriod = runs.find((run) => run.id === selectedRun)
+  const originalRuns = runs.filter((run) => ['PAID', 'SUPERSEDED'].includes(run.status) && selectedRunPeriod
+    && (run.periodYear < selectedRunPeriod.periodYear || (run.periodYear === selectedRunPeriod.periodYear && run.periodMonth < selectedRunPeriod.periodMonth)))
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState('')
@@ -1562,9 +1568,13 @@ function PayrollPage({ settings, runs, people, refresh }) {
         {readiness && readiness.unconfirmed.length === 0 && <p className="feedback success">All active employees and managers with attendance records for this month are confirmed.</p>}
         <button className="primary" type="submit" disabled={!readiness || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
     </Panel>
-    <Panel title="Payroll history"><Table headings={['Period','Employees','Gross','Net','Status','Attendance','Deduction warning','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', run.deductionWarningCount > 0 ? <span className="feedback warning">{run.deductionWarningCount} employee(s) over threshold</span> : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
-    {selectedRun && <Panel title="Review payroll details" description="Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.">
+    <Panel title="Payroll history"><Table headings={['Period','Revision','Employees','Gross','Net','Status','Attendance','Deduction warning','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${run.revision || 1}${run.revision > 1 && run.revisionDate ? ` · ${formatDate(run.revisionDate)}` : ''}`, run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', run.deductionWarningCount > 0 ? <span className="feedback warning">{run.deductionWarningCount} employee(s) over threshold</span> : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
+    {selectedRun && <Panel title="Review payroll details" description={selectedRunStatus === 'PAID' ? 'This run is paid. You can open a reasoned correction revision; the original payslips remain in history.' : 'Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.'}>
+      {selectedRunStatus === 'PAID' && <ActionForm className="panel-form" button="Open correction revision" onSave={(body) => api(`/payroll/runs/${selectedRun}/reopen`, { method: 'POST', body: { reason: body.reason } })} onSuccess={(revised) => { setSelectedRun(revised.id); refresh() }} successMessage="A new draft revision was created from the paid payroll snapshot.">
+        <p className="muted">A new draft copies the original payroll calculation so you can make the correction. The previous payslip stays available and is marked superseded after the revision is paid.</p><Field label="Reason for correction"><input name="reason" maxLength="500" required placeholder="Explain what must be corrected" /></Field>
+      </ActionForm>}
       {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Statutory wages (confirm with CA) {item.statutoryWages == null ? '—' : `${config.currency} ${Number(item.statutoryWages).toFixed(2)}`} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
+        {item.adjustmentLines?.length > 0 && <div className="panel-inset"><h4>Net pay adjustments</h4>{item.adjustmentLines.map((line) => <p key={line.id}>{line.name} · {line.lineType.toLowerCase()} · Original: {new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} · Impact {config.currency} {Number(line.impact).toFixed(2)} · {line.reason}</p>)}</div>}
         {item.deductionsOverLimit && <p className="feedback warning">Employee deductions exceed the configured {config.employeeDeductionWarningPercent}% of gross earned warning threshold. Review the deductions; approval remains available.</p>}
         {[...(item.deductionLines || []), ...(item.employerContributionLines || [])].map((line) => <div className="panel-inset" key={line.id}><strong>{line.name}</strong><p>{line.category === 'employer_contribution' ? 'Employer contribution; not deducted from pay' : 'Employee deduction'} · {line.valueType === 'percentage' ? `${line.value}% of ${line.basedOn?.replaceAll('_', ' ')}` : 'Fixed amount'} · {line.roundingMode === 'CEILING_RUPEE' ? 'whole-rupee ceiling' : '2-decimal half-up'} · Calculated {config.currency} {Number(line.calculatedAmount).toFixed(2)} · Current {config.currency} {Number(line.amount).toFixed(2)}{line.adjustmentReason ? ` · Adjustment: ${line.adjustmentReason}` : ''}</p>
           {selectedRunStatus === 'DRAFT' && <ActionForm className="inline-form" button="Save line adjustment" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}/rule-lines/${line.id}`, { method: 'PATCH', body: { amount: Number(body.amount), reason: body.reason } })}>
@@ -1572,6 +1582,10 @@ function PayrollPage({ settings, runs, people, refresh }) {
           </ActionForm>}</div>)}
         {selectedRunStatus === 'DRAFT' && <ActionForm className="panel-form" button="Save payroll row" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}`, { method: 'PATCH', body: { variableEarnings: Number(body.variableEarnings), lopDays: Number(body.lopDays), taxWithheld: Number(body.taxWithheld), otherDeductions: Number(body.otherDeductions), notes: body.notes } })}>
           <div className="form-grid"><Field label="Variable earnings"><input name="variableEarnings" type="number" min="0" step="0.01" defaultValue={item.variableEarnings} /></Field><Field label="Loss-of-pay days"><input name="lopDays" type="number" min="0" step="0.5" defaultValue={item.lopDays} /></Field><Field label="Tax withheld"><input name="taxWithheld" type="number" min="0" step="0.01" defaultValue={item.taxWithheld} /></Field><Field label="Other deductions"><input name="otherDeductions" type="number" min="0" step="0.01" defaultValue={item.otherDeductions} /></Field><Field label="Payroll note"><input name="notes" maxLength="500" defaultValue={item.notes || ''} /></Field></div>
+        </ActionForm>}
+        {selectedRunStatus === 'DRAFT' && <ActionForm className="panel-form" button="Add named adjustment" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}/adjustments`, { method: 'POST', body: { ...body, amount: Number(body.amount) } })}>
+          <p className="muted">Adds a separate net-pay line. Arrears increase net pay, recovery reduces it, and correction accepts a signed amount. The original paid run stays unchanged; confirm statutory treatment with your CA.</p>
+          <div className="form-grid"><Field label="Original paid run"><select name="originalRunId" required defaultValue=""><option value="">Choose an earlier paid run</option>{originalRuns.map((run) => <option key={run.id} value={run.id}>{new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} · revision {run.revision || 1}</option>)}</select></Field><Field label="Type"><select name="lineType"><option value="ARREARS">Arrears</option><option value="RECOVERY">Recovery</option><option value="CORRECTION">Correction</option></select></Field><Field label="Payslip line name"><input name="name" maxLength="120" required placeholder="March salary arrears" /></Field><Field label="Amount"><input name="amount" type="number" step="0.01" required placeholder="10000.00" /></Field><Field label="Reason"><input name="reason" maxLength="500" required placeholder="Explain this correction" /></Field></div>
         </ActionForm>}
         {!['DRAFT'].includes(selectedRunStatus) && <p className="muted">This payroll run is {selectedRunStatus?.toLowerCase()}; payroll details are read-only.</p>}
       </div>)}
@@ -1715,14 +1729,25 @@ function PayrollRulesPanel({ people }) {
 
 function PayslipsPage({ slips }) {
   const [selected, setSelected] = useState(null)
+  const [showHistory, setShowHistory] = useState(false)
+  const [historySlips, setHistorySlips] = useState(null)
+  const [historyError, setHistoryError] = useState('')
+  async function toggleHistory() {
+    if (showHistory) { setShowHistory(false); return }
+    try { const result = await api('/payroll/my-payslips?includeSuperseded=true'); setHistorySlips(result); setShowHistory(true); setHistoryError('') }
+    catch (failure) { setHistoryError(failure.message) }
+  }
   if (selected) return <Panel title={`${new Date(selected.periodYear, selected.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} payslip`} description={`${selected.legalName || selected.companyName} · Paid ${selected.paidAt ? auditTime.format(new Date(selected.paidAt)) : ''}`}>
+    {selected.revision > 1 && <p className="feedback success">Revised payslip · Revision {selected.revision}{selected.revisionDate ? ` · ${formatDate(selected.revisionDate)}` : ''}{selected.revisionReason ? ` · ${selected.revisionReason}` : ''}</p>}{selected.runStatus === 'SUPERSEDED' && <p className="feedback warning">This older payslip has been superseded. The latest paid revision is shown by default.</p>}
     <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p>{selected.statutoryWages != null && <p>Statutory wages (confirm with CA) <strong>{selected.currency} {Number(selected.statutoryWages).toFixed(2)}</strong></p>}<h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p>
       {selected.deductionLines?.length > 0 && <><h3>Additional named deductions</h3>{selected.deductionLines.map((line) => <p key={line.id}>{line.name} <strong>{selected.currency} {Number(line.amount).toFixed(2)}</strong></p>)}</>}
+      {selected.adjustmentLines?.length > 0 && <><h3>Net pay adjustments</h3>{selected.adjustmentLines.map((line) => <p key={line.id}>{line.name} ({line.lineType.toLowerCase()}, original {new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}) <strong>{selected.currency} {Number(line.impact).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}</>}
       {selected.employerContributionLines?.length > 0 && <><h3>Employer contributions (not deducted from your pay)</h3>{selected.employerContributionLines.map((line) => <p key={line.id}>{line.name} <strong>{selected.currency} {Number(line.amount).toFixed(2)}</strong></p>)}</>}
       <h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
     <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
   </Panel>
-  return <Panel title="My payslips" description="Payslips are available after the Company Owner marks a payroll run as paid."><Table headings={['Pay period','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={slips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
+  const visibleSlips = showHistory ? historySlips || slips : slips
+  return <Panel title="My payslips" description="Only the latest paid payslip is shown by default. Superseded versions stay available in payslip history."><button className="secondary" onClick={toggleHistory}>{showHistory ? 'Show latest only' : 'Show payslip history'}</button>{historyError && <p className="feedback error" role="alert">{historyError}</p>}<Table headings={['Pay period','Revision','Status','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={visibleSlips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), slip.revision > 1 ? `Revision ${slip.revision}` : 'Original', statusLabel(slip.runStatus), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
 }
 
 function SecuritySessions({ list, refresh }) {

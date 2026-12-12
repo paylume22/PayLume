@@ -7,7 +7,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PayrollRunRepository extends JpaRepository<PayrollRunEntity, String> {
     boolean existsByCompanyIdAndPeriodYearAndPeriodMonth(String companyId, Integer periodYear, Integer periodMonth);
-    List<PayrollRunEntity> findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDesc(String companyId);
+    List<PayrollRunEntity> findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(String companyId);
+    List<PayrollRunEntity> findAllByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(String companyId, Integer year, Integer month);
     Optional<PayrollRunEntity> findByIdAndCompanyId(String id, String companyId);
-    Optional<PayrollRunEntity> findByCompanyIdAndPeriodYearAndPeriodMonth(String companyId, Integer year, Integer month);
+    Optional<PayrollRunEntity> findTopByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(String companyId, Integer year, Integer month);
 }

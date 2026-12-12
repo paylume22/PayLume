@@ -26,6 +26,7 @@ import com.paylume.hr.entity.EmployeePayComponentEntity;
 import com.paylume.hr.entity.EmployeeProfileEntity;
 import com.paylume.hr.entity.PayrollRunEntity;
 import com.paylume.hr.entity.PayrollRunItemEntity;
+import com.paylume.hr.entity.PayrollAdjustmentEntity;
 import com.paylume.hr.entity.PayrollSettingsEntity;
 import com.paylume.hr.repository.AccountRepository;
 import com.paylume.hr.repository.AttendanceRecordRepository;
@@ -38,6 +39,7 @@ import com.paylume.hr.repository.EmployeeProfileRepository;
 import com.paylume.hr.repository.PayrollRunItemRepository;
 import com.paylume.hr.repository.PayrollRunRepository;
 import com.paylume.hr.repository.PayrollSettingsRepository;
+import com.paylume.hr.repository.PayrollAdjustmentRepository;
 
 @Service
 class PayrollService {
@@ -70,7 +72,9 @@ class PayrollService {
     record PayrollRun(String id, int periodYear, int periodMonth, String currency, String status,
                       int employeeCount, BigDecimal grossTotal, BigDecimal netTotal,
                       OffsetDateTime createdAt, OffsetDateTime approvedAt, OffsetDateTime paidAt,
-                      boolean needsRecalculation, long deductionWarningCount) {}
+                      boolean needsRecalculation, long deductionWarningCount, int revision,
+                      LocalDate revisionDate, String revisionReason, String supersededByRunId,
+                      OffsetDateTime supersededAt) {}
     record PayrollItem(String id, String employeeId, String employeeName, String workEmail,
                        BigDecimal baseSalary, BigDecimal recurringEarnings, BigDecimal variableEarnings,
                        BigDecimal lopDays, BigDecimal lopDeduction, BigDecimal professionalTax,
@@ -79,7 +83,11 @@ class PayrollService {
                        BigDecimal statutoryWages, BigDecimal employeeRuleDeductions, BigDecimal employerRuleContributions,
                        List<PayrollDeductionRulesService.LineView> deductionLines,
                        List<PayrollDeductionRulesService.LineView> employerContributionLines,
-                       boolean deductionsOverLimit, BigDecimal netPay, String notes) {}
+                       List<AdjustmentLine> adjustmentLines, boolean deductionsOverLimit, BigDecimal netPay, String notes) {}
+    record AdjustmentLine(String id, String employeeId, String originalRunId, int originalPeriodYear,
+                          int originalPeriodMonth, String lineType, String name, BigDecimal amount,
+                          BigDecimal impact, String reason, OffsetDateTime createdAt) {}
+    record AdjustmentInput(String originalRunId, String lineType, String name, BigDecimal amount, String reason) {}
     record PayrollAdjustment(BigDecimal variableEarnings, BigDecimal lopDays,
                              BigDecimal taxWithheld, BigDecimal otherDeductions, String notes) {}
     record Payslip(String id, String employeeId, String employeeName, String workEmail,
@@ -90,7 +98,8 @@ class PayrollService {
                    BigDecimal otherDeductions, BigDecimal netPay, BigDecimal employerContributions,
                    List<PayrollDeductionRulesService.LineView> deductionLines,
                    List<PayrollDeductionRulesService.LineView> employerContributionLines,
-                   OffsetDateTime paidAt) {}
+                   List<AdjustmentLine> adjustmentLines, OffsetDateTime paidAt, String runStatus,
+                   int revision, LocalDate revisionDate, String revisionReason) {}
 
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
@@ -103,6 +112,7 @@ class PayrollService {
     private final EmployeeProfileRepository employeeProfiles;
     private final PayrollRunRepository payrollRuns;
     private final PayrollRunItemRepository payrollRunItems;
+    private final PayrollAdjustmentRepository payrollAdjustments;
     private final PayrollSettingsRepository payrollSettings;
     private final CompanyRepository companies;
     private final HrService hr;
@@ -115,7 +125,8 @@ class PayrollService {
                    EmployeePayComponentRepository payComponents, EmployeeProfileRepository employeeProfiles,
                    PayrollRunRepository payrollRuns, PayrollRunItemRepository payrollRunItems,
                    PayrollSettingsRepository payrollSettings, CompanyRepository companies, HrService hr,
-                   CompanyWorkScheduleService workSchedules, PayrollDeductionRulesService deductionRules) {
+                   CompanyWorkScheduleService workSchedules, PayrollDeductionRulesService deductionRules,
+                   PayrollAdjustmentRepository payrollAdjustments) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -125,6 +136,7 @@ class PayrollService {
         this.employeeProfiles = employeeProfiles;
         this.payrollRuns = payrollRuns;
         this.payrollRunItems = payrollRunItems;
+        this.payrollAdjustments = payrollAdjustments;
         this.payrollSettings = payrollSettings;
         this.companies = companies;
         this.hr = hr;
@@ -279,7 +291,7 @@ class PayrollService {
         if (cleanReason == null) throw badRequest("Enter a reason to reopen attendance.");
         YearMonth period = period(year, month);
         AttendanceMonthEntity state = loadOrCreateMonth(actor.companyId(), period);
-        PayrollRunEntity run = payrollRuns.findByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month).orElse(null);
+        PayrollRunEntity run = payrollRuns.findTopByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(actor.companyId(), year, month).orElse(null);
         if (!"LOCKED".equals(state.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only locked attendance can be reopened.");
         if (run != null && !"DRAFT".equals(run.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll month can be reopened and recalculated.");
         if (run != null) { run.setNeedsRecalculation(true); payrollRuns.save(run); }
@@ -315,7 +327,7 @@ class PayrollService {
                     item, period, gross, gross.subtract(lopDeduction), zeroIfNull(statutoryWages));
             BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(item.getLwfEmployee())
                     .subtract(item.getRecurringDeductions()).subtract(item.getTaxWithheld()).subtract(item.getOtherDeductions())
-                    .subtract(ruleTotals.employeeDeductions()));
+                    .subtract(ruleTotals.employeeDeductions()).add(adjustmentImpact(actor.companyId(), item.getId())));
             if (net.signum() < 0) throw badRequest("Recalculation creates a negative net pay for " + item.getEmployeeName() + ". Review the payroll row.");
             item.setLopDays(lop); item.setLopDeduction(lopDeduction); item.setProfessionalTax(pt); item.setGrossPay(gross); item.setNetPay(net);
         }
@@ -454,6 +466,7 @@ class PayrollService {
         payrollRun.setId(runId); payrollRun.setCompanyId(actor.companyId()); payrollRun.setPeriodYear(year);
         payrollRun.setPeriodMonth(month); payrollRun.setCurrency(config.currency()); payrollRun.setStatus("DRAFT");
         payrollRun.setCreatedBy(actor.id()); payrollRun.setCreatedAt(OffsetDateTime.now()); payrollRun.setNeedsRecalculation(false);
+        payrollRun.setRevision(1); payrollRun.setUpdatedAt(OffsetDateTime.now());
         payrollRuns.save(payrollRun);
         for (PayEmployee employee : configured) {
             BigDecimal earning = componentTotal(actor.companyId(), employee.id(), "EARNING");
@@ -525,7 +538,8 @@ class PayrollService {
         BigDecimal lwfEmployee = current.lwfEmployee();
         BigDecimal employeeDeductions = current.recurringDeductions();
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions)
-                .add(input.taxWithheld()).add(input.otherDeductions()).add(ruleTotals.employeeDeductions());
+                .add(input.taxWithheld()).add(input.otherDeductions()).add(ruleTotals.employeeDeductions())
+                .subtract(adjustmentImpact(actor.companyId(), stored.getId()));
         BigDecimal net = money(gross.subtract(totalDeductions));
         if (net.signum() < 0) throw badRequest("Total deductions cannot exceed pay after loss-of-pay adjustment.");
         stored.setVariableEarnings(money(input.variableEarnings())); stored.setLopDays(input.lopDays());
@@ -534,6 +548,7 @@ class PayrollService {
         stored.setWageComponentsBeforeLop(wageComponentsBeforeLop); stored.setStatutoryWages(statutoryWages); stored.setNetPay(net);
         stored.setNotes(clean(input.notes(), 500));
         payrollRunItems.save(stored);
+        touchRun(actor.companyId(), runId);
         return item(actor.companyId(), runId, employeeId);
     }
 
@@ -549,6 +564,51 @@ class PayrollService {
         BigDecimal net = calculateNetAfterRuleDeductions(stored, totals.employeeDeductions());
         if (net.signum() < 0) throw badRequest("This adjustment would make net pay negative. Reduce the employee deduction amount.");
         stored.setNetPay(net); payrollRunItems.save(stored);
+        touchRun(actor.companyId(), runId);
+        return item(actor.companyId(), runId, employeeId);
+    }
+
+    @Transactional
+    PayrollItem addAdjustment(HrService.Person actor, String runId, String employeeId, AdjustmentInput input) {
+        requireCompanyOwner(actor);
+        PayrollRunEntity targetRun = storedRun(actor.companyId(), runId);
+        if (!"DRAFT".equals(targetRun.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Adjustments can be added only to a draft payroll run.");
+        if (input == null) throw badRequest("Provide adjustment details.");
+        PayrollRunEntity originalRun = storedRun(actor.companyId(), clean(input.originalRunId(), 36));
+        if (!List.of("PAID", "SUPERSEDED").contains(originalRun.getStatus())) throw badRequest("Choose an already paid payroll run as the original reference.");
+        YearMonth targetPeriod = YearMonth.of(targetRun.getPeriodYear(), targetRun.getPeriodMonth());
+        YearMonth originalPeriod = YearMonth.of(originalRun.getPeriodYear(), originalRun.getPeriodMonth());
+        if (!originalPeriod.isBefore(targetPeriod)) throw badRequest("The original payroll period must be earlier than this adjustment period.");
+        String type = input.lineType() == null ? "" : input.lineType().strip().toUpperCase(Locale.ROOT);
+        if (!List.of("ARREARS", "RECOVERY", "CORRECTION").contains(type)) throw badRequest("Choose arrears, recovery, or correction.");
+        if (input.amount() == null || input.amount().signum() == 0 || input.amount().scale() > 2
+                || (!"CORRECTION".equals(type) && input.amount().signum() < 0))
+            throw badRequest("Enter a non-zero amount with up to two decimal places. Arrears and recovery amounts must be positive.");
+        String name = clean(input.name(), 120);
+        String reason = clean(input.reason(), 500);
+        if (name == null) throw badRequest("Enter a name for the payslip adjustment line.");
+        if (reason == null) throw badRequest("Enter a reason for the payslip adjustment.");
+        PayrollRunItemEntity targetItem = storedItem(actor.companyId(), runId, employeeId);
+        payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), originalRun.getId(), employeeId)
+                .orElseThrow(() -> badRequest("The employee must have a payslip in the original payroll run."));
+        BigDecimal impact = switch (type) {
+            case "ARREARS" -> input.amount();
+            case "RECOVERY" -> input.amount().negate();
+            default -> input.amount();
+        };
+        BigDecimal nextNet = money(zeroIfNull(targetItem.getNetPay()).add(impact));
+        if (nextNet.signum() < 0) throw badRequest("This recovery would make net pay negative. Reduce the adjustment amount.");
+        OffsetDateTime now = OffsetDateTime.now();
+        PayrollAdjustmentEntity adjustment = new PayrollAdjustmentEntity();
+        adjustment.setId(UUID.randomUUID().toString()); adjustment.setCompanyId(actor.companyId());
+        adjustment.setRunId(runId); adjustment.setRunItemId(targetItem.getId()); adjustment.setEmployeeId(employeeId);
+        adjustment.setOriginalRunId(originalRun.getId()); adjustment.setLineType(type); adjustment.setName(name);
+        adjustment.setAmount(money(input.amount().abs())); adjustment.setImpact(impact); adjustment.setReason(reason);
+        adjustment.setCreatedBy(actor.id()); adjustment.setCreatedAt(now); payrollAdjustments.save(adjustment);
+        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(actor.companyId(), runId);
+        audit(actor, HrService.AuditAction.PAYROLL_ADJUSTMENT_ADDED, adjustment.getId(), name,
+                "employee=" + employeeId + "; type=" + type + "; amount=" + money(input.amount().abs())
+                        + "; impact=" + impact + "; originalRun=" + originalRun.getId() + "; reason=" + reason);
         return item(actor.companyId(), runId, employeeId);
     }
 
@@ -573,14 +633,79 @@ class PayrollService {
         PayrollRun run = run(actor.companyId(), runId);
         if (!"APPROVED".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
         PayrollRunEntity stored = storedRun(actor.companyId(), runId);
-        stored.setStatus("PAID"); stored.setPaidAt(OffsetDateTime.now());
+        OffsetDateTime now = OffsetDateTime.now();
+        stored.setStatus("PAID"); stored.setPaidAt(now); stored.setUpdatedAt(now);
         payrollRuns.save(stored);
+        for (PayrollRunEntity previous : payrollRuns.findAllByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(
+                actor.companyId(), stored.getPeriodYear(), stored.getPeriodMonth())) {
+            if (!previous.getId().equals(stored.getId()) && "PAID".equals(previous.getStatus())
+                    && previous.getRevision() < stored.getRevision()) {
+                previous.setStatus("SUPERSEDED"); previous.setSupersededByRunId(stored.getId());
+                previous.setSupersededAt(now); previous.setUpdatedAt(now); payrollRuns.save(previous);
+            }
+        }
         return run(actor.companyId(), runId);
+    }
+
+    @Transactional
+    PayrollRun reopenPaidRun(HrService.Person actor, String runId, String reason) {
+        requireCompanyOwner(actor);
+        String cleanReason = clean(reason, 500);
+        if (cleanReason == null) throw badRequest("Enter a reason to revise this paid payroll run.");
+        PayrollRunEntity source = storedRun(actor.companyId(), runId);
+        if (!"PAID".equals(source.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only the current paid run can be reopened for correction.");
+        List<PayrollRunEntity> revisions = payrollRuns.findAllByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(
+                actor.companyId(), source.getPeriodYear(), source.getPeriodMonth());
+        int nextRevision = revisions.stream().map(PayrollRunEntity::getRevision).filter(java.util.Objects::nonNull)
+                .mapToInt(Integer::intValue).max().orElse(1) + 1;
+        OffsetDateTime now = OffsetDateTime.now();
+        PayrollRunEntity revised = new PayrollRunEntity();
+        revised.setId(UUID.randomUUID().toString()); revised.setCompanyId(actor.companyId());
+        revised.setPeriodYear(source.getPeriodYear()); revised.setPeriodMonth(source.getPeriodMonth());
+        revised.setCurrency(source.getCurrency()); revised.setStatus("DRAFT"); revised.setCreatedBy(actor.id());
+        revised.setCreatedAt(now); revised.setNeedsRecalculation(false); revised.setRevision(nextRevision);
+        revised.setRevisionOfRunId(source.getId()); revised.setRevisionReason(cleanReason);
+        revised.setRevisionDate(now.toLocalDate()); revised.setUpdatedAt(now);
+        payrollRuns.save(revised);
+        for (PayrollRunItemEntity oldItem : payrollRunItems.findAllByCompanyIdAndRunIdOrderByEmployeeNameAsc(actor.companyId(), source.getId())) {
+            PayrollRunItemEntity copy = copyItem(oldItem, revised.getId(), now);
+            payrollRunItems.save(copy);
+            deductionRules.copyRunLines(actor.companyId(), oldItem.getId(), revised.getId(), copy.getId());
+            for (PayrollAdjustmentEntity oldAdjustment : payrollAdjustments.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(actor.companyId(), oldItem.getId())) {
+                PayrollAdjustmentEntity adjustment = new PayrollAdjustmentEntity();
+                adjustment.setId(UUID.randomUUID().toString()); adjustment.setCompanyId(actor.companyId());
+                adjustment.setRunId(revised.getId()); adjustment.setRunItemId(copy.getId());
+                adjustment.setEmployeeId(oldAdjustment.getEmployeeId()); adjustment.setOriginalRunId(oldAdjustment.getOriginalRunId());
+                adjustment.setLineType(oldAdjustment.getLineType()); adjustment.setName(oldAdjustment.getName());
+                adjustment.setAmount(oldAdjustment.getAmount()); adjustment.setImpact(oldAdjustment.getImpact());
+                adjustment.setReason(oldAdjustment.getReason()); adjustment.setCreatedBy(oldAdjustment.getCreatedBy());
+                adjustment.setCreatedAt(oldAdjustment.getCreatedAt()); payrollAdjustments.save(adjustment);
+            }
+        }
+        audit(actor, HrService.AuditAction.PAYROLL_RUN_REOPENED, revised.getId(),
+                YearMonth.of(source.getPeriodYear(), source.getPeriodMonth()).toString(),
+                "sourceRun=" + source.getId() + "; revision=" + nextRevision + "; reason=" + cleanReason);
+        return run(actor.companyId(), revised.getId());
+    }
+
+    private PayrollRunItemEntity copyItem(PayrollRunItemEntity source, String targetRunId, OffsetDateTime now) {
+        PayrollRunItemEntity copy = new PayrollRunItemEntity();
+        copy.setId(UUID.randomUUID().toString()); copy.setCompanyId(source.getCompanyId()); copy.setRunId(targetRunId);
+        copy.setEmployeeId(source.getEmployeeId()); copy.setEmployeeName(source.getEmployeeName()); copy.setWorkEmail(source.getWorkEmail());
+        copy.setBaseSalary(source.getBaseSalary()); copy.setRecurringEarnings(source.getRecurringEarnings());
+        copy.setVariableEarnings(source.getVariableEarnings()); copy.setLopDays(source.getLopDays());
+        copy.setLopDeduction(source.getLopDeduction()); copy.setProfessionalTax(source.getProfessionalTax());
+        copy.setLwfEmployee(source.getLwfEmployee()); copy.setRecurringDeductions(source.getRecurringDeductions());
+        copy.setTaxWithheld(source.getTaxWithheld()); copy.setOtherDeductions(source.getOtherDeductions());
+        copy.setEmployerContributions(source.getEmployerContributions()); copy.setGrossPay(source.getGrossPay());
+        copy.setStatutoryWages(source.getStatutoryWages()); copy.setWageComponentsBeforeLop(source.getWageComponentsBeforeLop());
+        copy.setNetPay(source.getNetPay()); copy.setNotes(source.getNotes()); copy.setCreatedAt(now);
+        return copy;
     }
 
     List<PayrollRun> runs(HrService.Person actor) {
         requireCompanyOwner(actor);
-        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDesc(actor.companyId()).stream()
+        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(actor.companyId()).stream()
                 .map(run -> toRun(run, payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), run.getId()))).toList();
     }
 
@@ -591,14 +716,17 @@ class PayrollService {
                 .map(this::toItem).toList();
     }
 
-    List<Payslip> myPayslips(HrService.Person actor) {
+    List<Payslip> myPayslips(HrService.Person actor, boolean includeSuperseded) {
         if (actor.companyId() == null) return List.of();
         CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
         String legalName = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getLegalName).orElse(null);
-        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDesc(actor.companyId()).stream()
-                .filter(run -> "PAID".equals(run.getStatus()))
+        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(actor.companyId()).stream()
+                .filter(run -> "PAID".equals(run.getStatus()) || (includeSuperseded && "SUPERSEDED".equals(run.getStatus())))
                 .flatMap(run -> payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), run.getId()).stream()
                         .filter(item -> actor.id().equals(item.getEmployeeId())).map(item -> toPayslip(item, run, company, legalName)))
+                .sorted(java.util.Comparator.comparing(Payslip::periodYear).reversed()
+                        .thenComparing(Payslip::periodMonth, java.util.Comparator.reverseOrder())
+                        .thenComparing(Payslip::revision, java.util.Comparator.reverseOrder()))
                 .toList();
     }
 
@@ -609,7 +737,7 @@ class PayrollService {
                 : payrollRunItems.findByIdAndCompanyIdAndEmployeeId(itemId, actor.companyId(), actor.id())
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."));
         PayrollRunEntity run = payrollRuns.findByIdAndCompanyId(item.getRunId(), actor.companyId())
-                .filter(value -> "PAID".equals(value.getStatus()))
+                .filter(value -> List.of("PAID", "SUPERSEDED").contains(value.getStatus()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payslip not found."));
         CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
         String legalName = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getLegalName).orElse(null);
@@ -753,7 +881,8 @@ class PayrollService {
         BigDecimal grossEarned = zeroIfNull(item.getGrossPay()).subtract(zeroIfNull(item.getLopDeduction())).max(BigDecimal.ZERO);
         BigDecimal otherEmployeeDeductions = zeroIfNull(item.getProfessionalTax()).add(zeroIfNull(item.getLwfEmployee()))
                 .add(zeroIfNull(item.getRecurringDeductions())).add(zeroIfNull(item.getTaxWithheld()))
-                .add(zeroIfNull(item.getOtherDeductions())).add(totals.employeeDeductions());
+                .add(zeroIfNull(item.getOtherDeductions())).add(totals.employeeDeductions())
+                .add(adjustmentImpact(item.getCompanyId(), item.getId()).negate().max(BigDecimal.ZERO));
         boolean overLimit = grossEarned.signum() > 0 && otherEmployeeDeductions.multiply(new BigDecimal("100"))
                 .compareTo(grossEarned.multiply(zeroIfNull(threshold))) > 0;
         return new PayrollItem(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), item.getBaseSalary(),
@@ -761,14 +890,16 @@ class PayrollService {
                 item.getProfessionalTax(), item.getLwfEmployee(), item.getRecurringDeductions(), item.getTaxWithheld(),
                 item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getStatutoryWages(),
                 totals.employeeDeductions(), totals.employerContributions(), deductionRules.deductions(item.getCompanyId(), item.getId()),
-                deductionRules.employerContributions(item.getCompanyId(), item.getId()), overLimit, item.getNetPay(), item.getNotes());
+                deductionRules.employerContributions(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
+                overLimit, item.getNetPay(), item.getNotes());
     }
 
     private BigDecimal calculateNetAfterRuleDeductions(PayrollRunItemEntity item, BigDecimal ruleDeductions) {
         return money(zeroIfNull(item.getGrossPay()).subtract(zeroIfNull(item.getLopDeduction()))
                 .subtract(zeroIfNull(item.getProfessionalTax())).subtract(zeroIfNull(item.getLwfEmployee()))
                 .subtract(zeroIfNull(item.getRecurringDeductions())).subtract(zeroIfNull(item.getTaxWithheld()))
-                .subtract(zeroIfNull(item.getOtherDeductions())).subtract(zeroIfNull(ruleDeductions)));
+                .subtract(zeroIfNull(item.getOtherDeductions())).subtract(zeroIfNull(ruleDeductions))
+                .add(adjustmentImpact(item.getCompanyId(), item.getId())));
     }
 
     private PayrollRun toRun(PayrollRunEntity run, List<PayrollRunItemEntity> items) {
@@ -778,7 +909,9 @@ class PayrollService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new PayrollRun(run.getId(), run.getPeriodYear(), run.getPeriodMonth(), run.getCurrency(), run.getStatus(),
                 items.size(), money(gross), money(net), run.getCreatedAt(), run.getApprovedAt(), run.getPaidAt(),
-                Boolean.TRUE.equals(run.getNeedsRecalculation()), items.stream().filter(item -> toItem(item).deductionsOverLimit()).count());
+                Boolean.TRUE.equals(run.getNeedsRecalculation()), items.stream().filter(item -> toItem(item).deductionsOverLimit()).count(),
+                run.getRevision() == null ? 1 : run.getRevision(), run.getRevisionDate(), run.getRevisionReason(),
+                run.getSupersededByRunId(), run.getSupersededAt());
     }
 
     private AttendanceReadiness readiness(String companyId, YearMonth period) {
@@ -816,7 +949,7 @@ class PayrollService {
                     AttendanceMonthEntity state = new AttendanceMonthEntity();
                     state.setId(UUID.randomUUID().toString()); state.setCompanyId(companyId);
                     state.setPeriodYear(period.getYear()); state.setPeriodMonth(period.getMonthValue());
-                    PayrollRunEntity priorRun = payrollRuns.findByCompanyIdAndPeriodYearAndPeriodMonth(companyId, period.getYear(), period.getMonthValue()).orElse(null);
+                    PayrollRunEntity priorRun = payrollRuns.findTopByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(companyId, period.getYear(), period.getMonthValue()).orElse(null);
                     state.setStatus(priorRun == null ? "OPEN" : "LOCKED");
                     if (priorRun != null) state.setLockedAt(priorRun.getCreatedAt());
                     state.setUpdatedAt(OffsetDateTime.now());
@@ -868,7 +1001,31 @@ class PayrollService {
                 item.getLopDays(), item.getLopDeduction(), item.getProfessionalTax(), item.getLwfEmployee(),
                 item.getRecurringDeductions(), item.getTaxWithheld(), item.getOtherDeductions(), item.getNetPay(),
                 item.getEmployerContributions(), deductionRules.deductions(item.getCompanyId(), item.getId()),
-                deductionRules.employerContributions(item.getCompanyId(), item.getId()), run.getPaidAt());
+                deductionRules.employerContributions(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
+                run.getPaidAt(), run.getStatus(), run.getRevision() == null ? 1 : run.getRevision(),
+                run.getRevisionDate(), run.getRevisionReason());
+    }
+
+    private BigDecimal adjustmentImpact(String companyId, String runItemId) {
+        return money(payrollAdjustments.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(companyId, runItemId).stream()
+                .map(PayrollAdjustmentEntity::getImpact).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    private List<AdjustmentLine> adjustmentLines(String companyId, PayrollRunItemEntity item) {
+        return payrollAdjustments.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(companyId, item.getId()).stream()
+                .map(adjustment -> {
+                    PayrollRunEntity original = payrollRuns.findByIdAndCompanyId(adjustment.getOriginalRunId(), companyId).orElse(null);
+                    return new AdjustmentLine(adjustment.getId(), adjustment.getEmployeeId(), adjustment.getOriginalRunId(),
+                            original == null ? 0 : original.getPeriodYear(), original == null ? 0 : original.getPeriodMonth(),
+                            adjustment.getLineType(), adjustment.getName(), adjustment.getAmount(), adjustment.getImpact(),
+                            adjustment.getReason(), adjustment.getCreatedAt());
+                }).toList();
+    }
+
+    private void touchRun(String companyId, String runId) {
+        PayrollRunEntity run = storedRun(companyId, runId);
+        run.setUpdatedAt(OffsetDateTime.now()); payrollRuns.save(run);
     }
 
     private static ResponseStatusException notFound(String message) { return new ResponseStatusException(HttpStatus.NOT_FOUND, message); }
