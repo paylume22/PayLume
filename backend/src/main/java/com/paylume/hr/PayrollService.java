@@ -130,7 +130,7 @@ class PayrollService {
         return attendanceRecords.findAllByCompanyIdAndWorkDateBetween(actor.companyId(), period.atDay(1), period.atEndOfMonth()).stream()
                 .filter(record -> visibleAttendance(actor, record, people))
                 .filter(record -> people.containsKey(record.getEmployeeId()))
-                .map(record -> toAttendance(record, people.get(record.getEmployeeId())))
+                .map(record -> toAttendance(record, people.get(record.getEmployeeId()), people))
                 .sorted(java.util.Comparator.comparing(AttendanceRecord::employeeName).thenComparing(AttendanceRecord::workDate))
                 .toList();
     }
@@ -178,7 +178,7 @@ class PayrollService {
         month.setStatus("OPEN"); month.setConfirmedBy(null); month.setConfirmedAt(null); month.setUpdatedAt(OffsetDateTime.now());
         attendanceMonths.save(month);
         AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElseThrow(() -> notFound("Employee not found."));
-        return toAttendance(record, employee);
+        return toAttendance(record, employee, Map.of());
     }
 
     @Transactional
@@ -618,10 +618,11 @@ class PayrollService {
         return actor.role() == HrService.Role.EMPLOYEE && actor.id().equals(employee.getId());
     }
 
-    private AttendanceRecord toAttendance(AttendanceRecordEntity record, AccountEntity employee) {
+    private AttendanceRecord toAttendance(AttendanceRecordEntity record, AccountEntity employee, Map<String, AccountEntity> people) {
         return new AttendanceRecord(record.getId(), record.getEmployeeId(), employee.getName(), record.getWorkDate(),
                 record.getCheckIn(), record.getCheckOut(), record.getStatus(), record.getNote(), record.getUpdatedAt(),
-                record.getSource(), record.getConfirmedBy(), record.getConfirmedAt());
+                record.getSource(), people.containsKey(record.getConfirmedBy())
+                        ? people.get(record.getConfirmedBy()).getName() : null, record.getConfirmedAt());
     }
 
     private PayComponent toComponent(EmployeePayComponentEntity component) {
@@ -692,7 +693,10 @@ class PayrollService {
     private AttendanceMonth monthDto(AttendanceMonthEntity state, YearMonth period) {
         return state == null
                 ? new AttendanceMonth(period.getYear(), period.getMonthValue(), "OPEN", null, null, null)
-                : new AttendanceMonth(period.getYear(), period.getMonthValue(), state.getStatus(), state.getConfirmedBy(), state.getConfirmedAt(), state.getLockedAt());
+                : new AttendanceMonth(period.getYear(), period.getMonthValue(), state.getStatus(),
+                        state.getConfirmedBy() == null ? null : accounts.findByIdAndCompanyId(state.getConfirmedBy(), state.getCompanyId())
+                                .map(AccountEntity::getName).orElse(null),
+                        state.getConfirmedAt(), state.getLockedAt());
     }
 
     private void rememberAttendanceEdit(HrService.Person actor, AttendanceRecordEntity old, String newStatus, AttendanceInput input) {
@@ -709,6 +713,7 @@ class PayrollService {
     }
 
     private void audit(HrService.Person actor, HrService.AuditAction action, String targetId, String targetLabel, String details) {
+        // TODO hardening: review audit-event retention and integrity during the final hardening pass.
         CompanyAuditEventEntity event = new CompanyAuditEventEntity();
         event.setId(UUID.randomUUID().toString()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
         event.setAction(action.name()); event.setTargetId(targetId); event.setTargetLabel(targetLabel.length() > 120 ? targetLabel.substring(0, 120) : targetLabel);

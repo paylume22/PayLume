@@ -1207,7 +1207,8 @@ function MyLeave({ user, list, types, refresh, requestedDate }) {
         </div>
       </ActionForm>
     </Panel> : <Panel title="Leave requests unavailable" description="Leave requests are available while your employment status is active." />}
-    <Panel title="Request history"><LeaveTable list={list} /></Panel>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    <Panel title="Request history"><LeaveTable list={list} onCancel={cancel} /></Panel>
   </>
 }
 
@@ -1374,7 +1375,7 @@ function AttendancePage({ records, people, user, refresh }) {
     <Panel title={`${monthTitle} attendance`} description="Keep each month open while attendance is being entered and confirmed. A payroll draft locks the month.">
       <div className="inline-form attendance-period"><Field label="Month"><select value={month} onChange={(event) => setMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => index + 1).filter((value) => year < today.getFullYear() || value <= today.getMonth() + 1).map((value) => <option key={value} value={value}>{new Date(2020, value - 1).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); setYear(nextYear); if (nextYear === today.getFullYear()) setMonth((value) => Math.min(value, today.getMonth() + 1)) }}>{[today.getFullYear() - 2, today.getFullYear() - 1, today.getFullYear()].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field><span className={`status ${monthState.status.toLowerCase()}`}>{statusLabel(monthState.status)}</span>{['MANAGER', 'COMPANY_ADMIN'].includes(user.role) && !locked && <button className="secondary" onClick={confirmTeam}>{user.role === 'MANAGER' ? 'Confirm team attendance' : 'Confirm company attendance'}</button>}</div>
       {locked && <p className="feedback warning" role="status">This month is locked because a payroll draft exists. No attendance edits are allowed.</p>}
-      {monthState.status === 'CONFIRMED' && !locked && <p className="feedback success" role="status">Attendance has been confirmed for this month.</p>}
+      {monthState.status === 'CONFIRMED' && !locked && <p className="feedback success" role="status">Attendance confirmed by {monthState.confirmedBy || 'the approver'}{monthState.confirmedAt ? ` · ${auditTime.format(new Date(monthState.confirmedAt))}` : ''}.</p>}
       {owner && locked && <form className="panel-form reopen-form" onSubmit={reopen}><Field label="Reason to reopen attendance"><input name="reason" maxLength="500" required placeholder="Explain the correction needed" /></Field><button className="secondary" type="submit">Reopen month</button></form>}
       {error && <p className="feedback error" role="alert">{error}</p>}
       {canManage && teamReadiness?.unconfirmed?.length > 0 && <div className="panel-inset"><h3>{user.role === 'MANAGER' ? 'Team attendance to review' : 'Company attendance to review'}</h3><Table headings={['Employee','Reporting manager','Issue']} empty="Everyone has attendance recorded and confirmed." rows={teamReadiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} /></div>}

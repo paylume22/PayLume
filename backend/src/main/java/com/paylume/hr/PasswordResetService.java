@@ -48,12 +48,14 @@ class PasswordResetService {
     private final SessionRegistry sessions;
     private final String sender;
     private final String publicUrl;
+    private final boolean accountRateLimitEnabled;
 
     PasswordResetService(AccountRepository accounts, AccountInvitationRepository invitations,
                          PasswordResetTokenRepository resetTokens, JavaMailSender mail, PasswordEncoder passwords,
                          SessionRegistry sessions,
                          @Value("${app.mail.from}") String sender,
-                         @Value("${app.public-url}") String publicUrl) {
+                         @Value("${app.public-url}") String publicUrl,
+                         @Value("${app.security.password-reset.account-rate-limit.enabled:true}") boolean accountRateLimitEnabled) {
         this.accounts = accounts;
         this.invitations = invitations;
         this.resetTokens = resetTokens;
@@ -62,6 +64,7 @@ class PasswordResetService {
         this.sessions = sessions;
         this.sender = sender;
         this.publicUrl = publicUrl.replaceAll("/+$", "");
+        this.accountRateLimitEnabled = accountRateLimitEnabled;
     }
 
     @Transactional
@@ -121,8 +124,10 @@ class PasswordResetService {
 
         OffsetDateTime now = OffsetDateTime.now();
         resetTokens.deleteAllByAccountIdAndCreatedAtBefore(account.getId(), now.minusDays(30));
-        long recentRequests = resetTokens.countByAccountIdAndCreatedAtGreaterThanEqual(account.getId(), now.minusMinutes(15));
-        if (recentRequests >= 3) return GENERIC_RESPONSE;
+        if (accountRateLimitEnabled) {
+            long recentRequests = resetTokens.countByAccountIdAndCreatedAtGreaterThanEqual(account.getId(), now.minusMinutes(15));
+            if (recentRequests >= 3) return GENERIC_RESPONSE;
+        }
 
         byte[] tokenBytes = new byte[32];
         RANDOM.nextBytes(tokenBytes);

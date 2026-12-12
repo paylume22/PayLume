@@ -201,3 +201,15 @@ Build ownership transfer with acceptance, the "at least one Owner" rule, and a d
 
 ## Deferred (do not start)
 Moving the remaining native SQL to Spring Data JPA, running the full PostgreSQL test suite, biometric and geo features, WhatsApp and SMS integration, direct bank payments, and statutory e-filing.
+
+## Hardening pass (end of development)
+
+- Re-enable the per-IP password reset rate limit outside development.
+- Encrypt bank details, PAN, and employee documents at rest.
+- Add the salary, payroll, bank, and PAN access log (roadmap item 30).
+- Enforce email verification in production (roadmap item 29).
+- Add the SMTP configuration check on startup.
+- Add proxy-safe client IP handling before using IP-based limits behind a proxy.
+- Run the full PostgreSQL test suite.
+
+Do not start these items until the product owner asks for the hardening pass. Development disables password reset IP and per-account throttles and MFA lockout using `application-dev.properties`; the controls remain available and default on outside the development profile.

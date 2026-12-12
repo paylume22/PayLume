@@ -36,14 +36,17 @@ class MfaService {
     private final AccountRepository accounts;
     private final MfaRecoveryCodeRepository recoveryCodes;
     private final byte[] encryptionKey;
+    private final boolean lockoutEnabled;
 
     MfaService(AccountRepository accounts, MfaRecoveryCodeRepository recoveryCodes,
-            @Value("${app.mfa.encryption-key:}") String configuredKey) {
+            @Value("${app.mfa.encryption-key:}") String configuredKey,
+            @Value("${app.security.mfa.lockout.enabled:true}") boolean lockoutEnabled) {
         if (configuredKey != null && !configuredKey.isBlank() && configuredKey.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("PAYLUME_MFA_ENCRYPTION_KEY must be at least 32 bytes.");
         }
         this.accounts = accounts;
         this.recoveryCodes = recoveryCodes;
+        this.lockoutEnabled = lockoutEnabled;
         try { this.encryptionKey = configuredKey == null || configuredKey.isBlank() ? null
                 : MessageDigest.getInstance("SHA-256").digest(configuredKey.getBytes(StandardCharsets.UTF_8)); }
         catch (java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException(failure); }
@@ -134,11 +137,12 @@ class MfaService {
     private boolean requiresMfa(String role) { return "COMPANY_ADMIN".equals(role) || "MANAGER".equals(role) || "OWNER".equals(role); }
 
     private void ensureNotLocked(Account account) {
-        if (account.lockedUntil() != null && account.lockedUntil().isAfter(OffsetDateTime.now())) {
+        if (lockoutEnabled && account.lockedUntil() != null && account.lockedUntil().isAfter(OffsetDateTime.now())) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many incorrect codes. Wait 15 minutes and try again.");
         }
     }
     private void registerFailure(String email) {
+        if (!lockoutEnabled) return;
         OffsetDateTime now = OffsetDateTime.now();
         AccountEntity account = accountEntity(email);
         int failures = (account.getMfaFailedAttempts() == null ? 0 : account.getMfaFailedAttempts()) + 1;

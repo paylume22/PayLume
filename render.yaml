@@ -7,6 +7,8 @@ services:
     dockerfilePath: ./deployment-and-setup/Dockerfile
     healthCheckPath: /api/health
     envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
       - key: SESSION_COOKIE_SECURE
         value: "true"
       - key: DATABASE_JDBC_URL
