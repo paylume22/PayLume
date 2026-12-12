@@ -9,8 +9,8 @@
 - [x] 7. Salary revisions with effective dates — commit: a210c5d
 - [x] 8. Company details, bank details and PAN (Spec Part G; encryption deferred with TODO hardening) — commit: 4a7ff10
 - [x] 9. Bank transfer file — commit: a4c9e25
-- [ ] 10. Owner receives a salary (Spec Part F) — commit: pending
-- [ ] 11. Full and final settlement and gratuity (Spec Part E) — commit: pending
+- [x] 10. Owner receives a salary (Spec Part F) — commit: 252cf92
+- [x] 11. Full and final settlement and gratuity (Spec Part E) — commit: 110d063
 - [ ] 12. Bonus, advances, loans and reimbursements — commit: pending
 - [ ] 13. Karnataka minimum wage warning — commit: pending
 - [ ] 14. ESI calculation and report — commit: pending
