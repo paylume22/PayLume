@@ -41,8 +41,7 @@ class EmployeeService {
                          String emergencyContactPhone) {}
     record AdminProfileUpdate(String phone, String personalEmail, String address, String emergencyContactName,
                               String emergencyContactPhone, EmploymentType employmentType, String departmentId,
-                              String teamId, String locationId, LocalDate probationEndDate,
-                              BigDecimal salaryAmount, String salaryCurrency, String payFrequency) {}
+                              String teamId, String locationId, LocalDate probationEndDate) {}
     record OrgItem(String id, String name, String detail, String managerId) {}
     record OnboardingTask(String id, String employeeId, String title, String description, String taskType,
                           String assignedToId, String assignedToName, LocalDate dueDate, OffsetDateTime completedAt) {}
@@ -145,49 +144,31 @@ class EmployeeService {
         validateOrgLink(actor.companyId(), departmentId, "org_departments", "Department");
         validateOrgLink(actor.companyId(), teamId, "org_teams", "Team");
         validateOrgLink(actor.companyId(), locationId, "org_locations", "Location");
-        if (input.salaryAmount() != null && input.salaryAmount().signum() < 0) {
-            throw badRequest("Salary cannot be negative.");
-        }
-        String currency = trimOrNull(input.salaryCurrency());
-        if (currency != null && !currency.matches("[A-Za-z]{3}")) {
-            throw badRequest("Use a three-letter currency code.");
-        }
-        if (input.salaryAmount() != null && currency == null) {
-            throw badRequest("Choose a salary currency.");
-        }
         int updated = jpa.sql("""
                 UPDATE employee_profiles SET phone = :phone, personal_email = :email, address = :address,
                     emergency_contact_name = :emergencyName, emergency_contact_phone = :emergencyPhone,
                     employment_type = :type, department_id = :department, team_id = :team, location_id = :location,
-                    probation_end_date = :probation, salary_amount = :salary, salary_currency = :currency,
-                    pay_frequency = :frequency
+                    probation_end_date = :probation
                 WHERE employee_id = :id AND company_id = :company
                 """).param("phone", trimOrNull(input.phone())).param("email", trimOrNull(input.personalEmail()))
                 .param("address", trimOrNull(input.address())).param("emergencyName", trimOrNull(input.emergencyContactName()))
                 .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType().name())
                 .param("department", departmentId).param("team", teamId).param("location", locationId)
-                .param("probation", input.probationEndDate()).param("salary", input.salaryAmount())
-                .param("currency", currency == null ? null : currency.toUpperCase()).param("frequency", trimOrNull(input.payFrequency()))
+                .param("probation", input.probationEndDate())
                 .param("id", employeeId).param("company", actor.companyId()).update();
         if (updated == 0) {
             jpa.sql("""
                     INSERT INTO employee_profiles (employee_id, company_id, phone, personal_email, address,
                         emergency_contact_name, emergency_contact_phone, employment_type, department_id, team_id,
-                        location_id, probation_end_date, salary_amount, salary_currency, pay_frequency)
+                        location_id, probation_end_date)
                     VALUES (:id, :company, :phone, :email, :address, :emergencyName, :emergencyPhone, :type,
-                        :department, :team, :location, :probation, :salary, :currency, :frequency)
+                        :department, :team, :location, :probation)
                     """).param("id", employeeId).param("company", actor.companyId())
                 .param("phone", trimOrNull(input.phone())).param("email", trimOrNull(input.personalEmail()))
                 .param("address", trimOrNull(input.address())).param("emergencyName", trimOrNull(input.emergencyContactName()))
                 .param("emergencyPhone", trimOrNull(input.emergencyContactPhone())).param("type", input.employmentType().name())
                     .param("department", departmentId).param("team", teamId).param("location", locationId)
-                    .param("probation", input.probationEndDate()).param("salary", input.salaryAmount())
-                    .param("currency", currency == null ? null : currency.toUpperCase()).param("frequency", trimOrNull(input.payFrequency())).update();
-        }
-        if (!java.util.Objects.equals(before.salaryAmount(), input.salaryAmount())) {
-            history(actor.companyId(), employeeId, "SALARY_CHANGE", LocalDate.now(),
-                    before.salaryAmount() == null ? null : before.salaryAmount().toPlainString(),
-                    input.salaryAmount() == null ? null : input.salaryAmount().toPlainString(), "Compensation updated");
+                    .param("probation", input.probationEndDate()).update();
         }
         if (!java.util.Objects.equals(before.departmentId(), departmentId)) {
             history(actor.companyId(), employeeId, "TRANSFER", LocalDate.now(), before.department(),

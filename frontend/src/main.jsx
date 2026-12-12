@@ -66,6 +66,7 @@ const auditActions = {
   PAYROLL_ADJUSTMENT_ADDED: 'Payroll correction line added',
   PAYROLL_ADJUSTMENT_REMOVED: 'Payroll correction line removed',
   PAYROLL_RUN_REOPENED: 'Paid payroll run reopened for correction',
+  SALARY_REVISION_CREATED: 'Salary revision recorded',
   ATTENDANCE_WARNING_ACKNOWLEDGED: 'Payroll created with unconfirmed attendance',
   ATTENDANCE_MONTH_REOPENED: 'Attendance month reopened',
 }
@@ -523,7 +524,7 @@ function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
   </>
 }
 
-function EmployeeRecord({ employee, managers, people, close, refreshPeople }) {
+function EmployeeRecord({ employee, managers, people, close, refreshPeople, salaryManagementEnabled = false }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -531,12 +532,16 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople }) {
   useEffect(() => {
     let active = true
     const id = employee.id
+    const salaryRequests = salaryManagementEnabled
+      ? [api(`/people/${id}/salary-revisions`), api(`/people/${id}/pay-components`)]
+      : [Promise.resolve([]), Promise.resolve([])]
     Promise.all([
       api(`/people/${id}/profile`), api(`/people/${id}/tasks`), api(`/people/${id}/documents`),
       api(`/people/${id}/balances`), api(`/people/${id}/goals`), api(`/people/${id}/reviews`),
       api(`/people/${id}/development`), api(`/people/${id}/history`), api(`/people/${id}/absences`), api('/organization'), api('/leave-types'),
-    ]).then(([profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types]) => {
-      if (active) { setData({ profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types }); setError('') }
+      ...salaryRequests,
+    ]).then(([profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types, salaryRevisions, payComponents]) => {
+      if (active) { setData({ profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types, salaryRevisions, payComponents }); setError('') }
     }).catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
   }, [employee.id, revision])
@@ -551,16 +556,13 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople }) {
       <ActionForm className="panel-form" button="Save employee record" onSuccess={refresh}
         onSave={(body) => api(`/people/${employee.id}/profile`, { method: 'PATCH', body: { ...body,
           departmentId: body.departmentId || null, teamId: body.teamId || null, locationId: body.locationId || null,
-          probationEndDate: body.probationEndDate || null, salaryAmount: body.salaryAmount ? Number(body.salaryAmount) : null } })}>
+          probationEndDate: body.probationEndDate || null } })}>
         <div className="form-grid">
           <Field label="Employment type"><select name="employmentType" defaultValue={profile.employmentType || 'FULL_TIME'}>{['FULL_TIME','PART_TIME','CONTRACTOR','INTERN','TEMPORARY'].map((type) => <option key={type} value={type}>{type.replace('_',' ')}</option>)}</select></Field>
           <Field label="Department"><select name="departmentId" defaultValue={profile.departmentId || ''}><option value="">None</option>{organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
           <Field label="Team"><select name="teamId" defaultValue={profile.teamId || ''}><option value="">None</option>{organization.teams.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
           <Field label="Location"><select name="locationId" defaultValue={profile.locationId || ''}><option value="">None</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
           <Field label="Probation ends" name="probationEndDate" type="date" defaultValue={profile.probationEndDate || ''} required={false} />
-          <Field label="Salary" name="salaryAmount" type="number" min="0" step="0.01" defaultValue={profile.salaryAmount ?? ''} required={false} />
-          <Field label="Currency" name="salaryCurrency" maxLength={3} defaultValue={profile.salaryCurrency || ''} required={false} />
-          <Field label="Pay frequency" name="payFrequency" maxLength={20} defaultValue={profile.payFrequency || ''} placeholder="Monthly / hourly" required={false} />
           <Field label="Personal email" name="personalEmail" type="email" maxLength={254} defaultValue={profile.personalEmail || ''} required={false} />
           <Field label="Phone" name="phone" type="tel" maxLength={40} defaultValue={profile.phone || ''} required={false} />
           <Field label="Emergency contact" name="emergencyContactName" maxLength={120} defaultValue={profile.emergencyContactName || ''} required={false} />
@@ -569,6 +571,8 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople }) {
         <Field label="Address" name="address" maxLength={500} defaultValue={profile.address || ''} required={false} />
       </ActionForm>
     </Panel>
+    {salaryManagementEnabled && <SalaryRevisionPanel employee={employee} profile={profile} revisions={data.salaryRevisions}
+      components={data.payComponents.filter((item) => item.active)} refresh={refresh} />}
     {employee.employmentStatus === 'ACTIVE' && <Panel title="Leave of absence" description="Record an extended absence separately from day-to-day leave requests.">
       <ActionForm className="panel-form" button="Start leave of absence" onSuccess={refresh}
         onSave={(body) => api(`/people/${employee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'ON_LEAVE' } })}>
@@ -743,7 +747,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
       setWorkingId(null)
     }
   }
-  if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} />
+  if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
     <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume emails a secure account setup link; no password is shared in person or by spreadsheet.">
       <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); refresh() }}
@@ -895,6 +899,104 @@ function LeaveTypes({ list, refresh }) {
         rows={list.map((type) => ({ id: type.id, cells: [type.name, type.paid ? 'Paid' : 'Unpaid', type.builtIn ? 'Built in' : 'Company'] }))} />
     </Panel>
   </>
+}
+
+function SalaryRevisionPanel({ employee, profile, revisions, components, refresh }) {
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [salaryComponents, setSalaryComponents] = useState(() => components.map((item) => ({
+    name: item.name, componentType: item.componentType, monthlyAmount: String(item.monthlyAmount),
+    statutoryCode: item.statutoryCode || '', countsAsWages: Boolean(item.countsAsWages),
+  })))
+  const currency = profile.salaryCurrency || 'INR'
+  const formatMoney = (amount, code = currency) => amount == null ? '—'
+    : new Intl.NumberFormat('en-IN', { style: 'currency', currency: code, minimumFractionDigits: 2 }).format(Number(amount))
+
+  async function createPreview(event) {
+    event.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    const values = formValues(event)
+    const body = { effectiveFrom: values.effectiveFrom, monthlyAmount: Number(values.monthlyAmount), currency: values.currency,
+      payFrequency: 'MONTHLY', reason: values.reason, previewedArrearsTotal: 0,
+      components: salaryComponents.map((item) => ({ ...item, monthlyAmount: Number(item.monthlyAmount) })) }
+    try {
+      const result = await api(`/people/${employee.id}/salary-revisions/preview`, { method: 'POST', body })
+      setPreview({ body, result })
+    } catch (failure) { setError(failure.message); setPreview(null) }
+    finally { setBusy(false) }
+  }
+
+  async function confirmRevision() {
+    if (!preview) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await api(`/people/${employee.id}/salary-revisions`, { method: 'POST',
+        body: { ...preview.body, previewedArrearsTotal: preview.result.totalArrears } })
+      setPreview(null); setNotice('Salary revision recorded. Any backdated difference is queued as a named adjustment in a later payroll draft.')
+      refresh()
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
+
+  function updateComponent(index, key, value) {
+    setSalaryComponents((current) => current.map((item, position) => position === index
+      ? { ...item, [key]: value, ...(key === 'componentType' && value !== 'EARNING' ? { countsAsWages: false } : {}) } : item))
+    setPreview(null)
+  }
+
+  return <Panel title="Salary and effective-dated revisions" description="Only the Company Owner can create revisions. Pay uses the rate effective on each day of the payroll month; mid-month changes are prorated by calendar days.">
+    <p className="muted">Current monthly base salary: <strong>{formatMoney(profile.salaryAmount)}</strong> · {profile.payFrequency || 'MONTHLY'}{profile.salaryAmount != null ? ` · ${profile.salaryCurrency || 'INR'}` : ''}</p>
+    <p className="muted">Set the component amounts that should apply from this effective date. The saved revision keeps this component snapshot for payroll calculations and history.</p>
+    <form className="panel-form" onSubmit={createPreview}>
+      <div className="form-grid">
+        <Field label="Effective from" name="effectiveFrom" type="date" defaultValue={localToday()} onChange={() => setPreview(null)} />
+        <Field label="New monthly base salary" name="monthlyAmount" type="number" min="0.01" step="0.01" defaultValue={profile.salaryAmount ?? ''} onChange={() => setPreview(null)} />
+        <Field label="Currency" name="currency" maxLength={3} defaultValue={profile.salaryCurrency || 'INR'} onChange={() => setPreview(null)} />
+      </div>
+      <div className="panel-inset">
+        <h3>Monthly pay components</h3>
+        {salaryComponents.map((component, index) => <div className="form-grid" key={`${index}-${component.name}`}>
+          <Field label="Component name"><input value={component.name} maxLength={100} onChange={(event) => updateComponent(index, 'name', event.target.value)} /></Field>
+          <Field label="Type"><select value={component.componentType} onChange={(event) => updateComponent(index, 'componentType', event.target.value)}>
+            <option value="EARNING">Earning</option><option value="EMPLOYEE_DEDUCTION">Employee deduction</option><option value="EMPLOYER_CONTRIBUTION">Employer contribution</option>
+          </select></Field>
+          <Field label="Monthly amount"><input type="number" min="0" step="0.01" value={component.monthlyAmount} onChange={(event) => updateComponent(index, 'monthlyAmount', event.target.value)} /></Field>
+          <Field label="Statutory code"><input value={component.statutoryCode} maxLength={20} onChange={(event) => updateComponent(index, 'statutoryCode', event.target.value)} /></Field>
+          <Field label="Counts as wages"><select value={component.countsAsWages ? 'true' : 'false'} disabled={component.componentType !== 'EARNING'}
+            onChange={(event) => updateComponent(index, 'countsAsWages', event.target.value === 'true')}>
+            <option value="false">No</option><option value="true">Yes</option>
+          </select></Field>
+          <button type="button" className="text-button danger" aria-label={`Remove ${component.name || 'pay component'}`} onClick={() => {
+            setSalaryComponents((current) => current.filter((_, position) => position !== index)); setPreview(null)
+          }}>Remove component</button>
+        </div>)}
+        <button type="button" className="secondary" onClick={() => { setSalaryComponents((current) => [...current,
+          { name: '', componentType: 'EARNING', monthlyAmount: '0.00', statutoryCode: '', countsAsWages: false }]); setPreview(null) }}>Add component</button>
+      </div>
+      <Field label="Reason"><textarea name="reason" maxLength={500} required rows={2} placeholder="Promotion, annual review, or correction" onChange={() => setPreview(null)} /></Field>
+      <div className="form-actions"><button className="primary" disabled={busy}>{busy ? 'Working…' : 'Preview salary revision'}</button></div>
+    </form>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    {notice && <p className="feedback success" role="status">{notice}</p>}
+    {preview && <div className="panel-inset">
+      <h3>Review before confirming</h3>
+      <p>Effective {formatDate(preview.result.effectiveFrom)}: base changes from {formatMoney(preview.result.previousMonthlyAmount, preview.result.currency)} to {formatMoney(preview.result.proposedMonthlyAmount, preview.result.currency)}. {preview.result.componentCount} active component(s) will be retained in the revision.</p>
+      <Table headings={['Component','Type','Monthly amount','Counts as wages']} empty="No components in this revision."
+        rows={preview.body.components.map((item, index) => ({ id: `preview-${index}`, cells: [item.name, item.componentType.replace('_', ' ').toLowerCase(), formatMoney(item.monthlyAmount, preview.result.currency), item.countsAsWages ? 'Yes' : 'No'] }))} />
+      <Table headings={['Paid month','Affected days','Previous monthly total','Revised monthly total','Arrears / recovery']} empty="No paid payroll months are affected."
+        rows={preview.result.arrears.map((item) => ({ id: item.originalRunId, cells: [new Date(Date.UTC(item.periodYear, item.periodMonth - 1, 1)).toLocaleString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' }), item.affectedDays,
+          formatMoney(item.oldMonthlyTotal, preview.result.currency), formatMoney(item.revisedMonthlyTotal, preview.result.currency), formatMoney(item.impact, preview.result.currency)] }))} />
+      <p><strong>Total adjustment preview: {formatMoney(preview.result.totalArrears, preview.result.currency)}</strong></p>
+      <div className="form-actions"><button className="primary" disabled={busy} onClick={confirmRevision}>{busy ? 'Saving…' : 'Confirm salary revision'}</button>
+        <button className="secondary" disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
+    </div>}
+    <Table headings={['Effective from','Monthly base','Frequency','Components captured','Reason','Recorded']} empty="No salary revisions recorded."
+      rows={revisions.map((item) => ({ id: item.id, cells: [formatDate(item.effectiveFrom), formatMoney(item.monthlyAmount, item.currency), item.payFrequency,
+        item.components.length ? <ul className="compact-list">{item.components.map((component) => <li key={component.id}>{component.name} · {component.componentType.replace('_', ' ').toLowerCase()} · {formatMoney(component.monthlyAmount, item.currency)}{component.countsAsWages ? ' · counts as wages' : ''}</li>)}</ul> : 'No components',
+        item.reason, auditTime.format(new Date(item.createdAt))] }))} />
+  </Panel>
 }
 
 function EmployeeProfilePage({ profile, refresh }) {
@@ -1464,6 +1566,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
   const [error, setError] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState('')
   const [components, setComponents] = useState([])
+  const [hasSalaryRevisions, setHasSalaryRevisions] = useState(false)
   const [payPeriod, setPayPeriod] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 })
   const [readiness, setReadiness] = useState(null)
   const [acknowledgeUnconfirmed, setAcknowledgeUnconfirmed] = useState(false)
@@ -1484,9 +1587,11 @@ function PayrollPage({ settings, runs, people, refresh }) {
     return () => { active = false }
   }, [selectedRun, runs])
   useEffect(() => {
-    if (!selectedEmployee) { setComponents([]); return }
+    if (!selectedEmployee) { setComponents([]); setHasSalaryRevisions(false); return }
     let active = true
-    api(`/people/${selectedEmployee}/pay-components`).then((result) => { if (active) setComponents(result) })
+    Promise.all([api(`/people/${selectedEmployee}/pay-components`), api(`/people/${selectedEmployee}/salary-revisions`)]).then(([result, revisions]) => {
+      if (active) { setComponents(result); setHasSalaryRevisions(revisions.length > 0) }
+    })
       .catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
   }, [selectedEmployee, runs])
@@ -1546,7 +1651,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="Statutory rule rounding (confirm with CA)"><select name="statutoryRoundingMode" defaultValue={config.statutoryRoundingMode || 'HALF_UP_2_DECIMALS'}><option value="HALF_UP_2_DECIMALS">2 decimals, half up</option><option value="CEILING_RUPEE">Round up to whole rupee</option></select></Field>
       </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
-    <Panel title="Monthly pay components" description="Add recurring earnings, employee deductions, or employer contributions. Base salary is maintained in each employee’s profile.">
+    <Panel title="Monthly pay components" description="For an employee without salary revisions, configure their starting recurring components here. Later changes belong in the employee HR record’s effective-dated salary revision.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
         <Field label="Employee"><select value={selectedEmployee} onChange={(event) => setSelectedEmployee(event.target.value)} required><option value="">Choose an employee</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
         <Field label="Component name"><input name="name" maxLength="100" required /></Field>
@@ -1554,11 +1659,12 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="Monthly amount"><input name="monthlyAmount" type="number" min="0" step="0.01" required /></Field>
         <Field label="Reference code (optional)"><input name="statutoryCode" maxLength="20" /></Field>
         <label className="checkbox-line"><input type="checkbox" name="countsAsWages" /> Count this earning as wages</label>
-      </div><button className="secondary" type="submit" disabled={!selectedEmployee}>Add component</button></form>
+      </div><button className="secondary" type="submit" disabled={!selectedEmployee || hasSalaryRevisions}>Add component</button></form>
+      {hasSalaryRevisions && <p className="feedback">This employee already has salary history. Use People → HR record → Salary and effective-dated revisions to change salary components.</p>}
       <p className="muted">Base salary always counts as wages. Basic and dearness allowance components default to included; other earning components default to excluded. Change the classification below when needed.</p>
       {selectedEmployee && <div className="panel-inset"><h3>Existing components</h3><Table headings={['Name','Type','Monthly amount','Statutory wage base','Action']} empty="No pay components have been added for this employee."
         rows={components.map((component) => ({ id: component.id, cells: [component.name, component.componentType.replaceAll('_', ' ').toLowerCase(), `${config.currency} ${Number(component.monthlyAmount).toFixed(2)}`, component.countsAsWages ? 'Included' : 'Excluded',
-          <button className="text-button" onClick={() => toggleComponentWageFlag(component)}>{component.countsAsWages ? 'Exclude from wage base' : 'Include in wage base'}</button>] }))} /></div>}
+          <button className="text-button" disabled={hasSalaryRevisions} onClick={() => toggleComponentWageFlag(component)}>{component.countsAsWages ? 'Exclude from wage base' : 'Include in wage base'}</button>] }))} /></div>}
     </Panel>
     <PayrollRulesPanel people={people} />
     <Panel title="Create payroll run" description="Review attendance first. Creating a draft locks that month until the Owner reopens it with a reason.">

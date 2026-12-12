@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 
@@ -24,6 +25,9 @@ import com.paylume.hr.entity.CompanyAuditEventEntity;
 import com.paylume.hr.entity.CompanyEntity;
 import com.paylume.hr.entity.EmployeePayComponentEntity;
 import com.paylume.hr.entity.EmployeeProfileEntity;
+import com.paylume.hr.entity.EmployeeSalaryRevisionEntity;
+import com.paylume.hr.entity.EmployeeSalaryRevisionComponentEntity;
+import com.paylume.hr.entity.EmployeeSalaryRevisionArrearEntity;
 import com.paylume.hr.entity.PayrollRunEntity;
 import com.paylume.hr.entity.PayrollRunItemEntity;
 import com.paylume.hr.entity.PayrollAdjustmentEntity;
@@ -40,6 +44,9 @@ import com.paylume.hr.repository.PayrollRunItemRepository;
 import com.paylume.hr.repository.PayrollRunRepository;
 import com.paylume.hr.repository.PayrollSettingsRepository;
 import com.paylume.hr.repository.PayrollAdjustmentRepository;
+import com.paylume.hr.repository.EmployeeSalaryRevisionRepository;
+import com.paylume.hr.repository.EmployeeSalaryRevisionComponentRepository;
+import com.paylume.hr.repository.EmployeeSalaryRevisionArrearRepository;
 
 @Service
 class PayrollService {
@@ -88,6 +95,22 @@ class PayrollService {
                           int originalPeriodMonth, String lineType, String name, BigDecimal amount,
                           BigDecimal impact, String reason, OffsetDateTime createdAt) {}
     record AdjustmentInput(String originalRunId, String lineType, String name, BigDecimal amount, String reason) {}
+    record SalaryComponent(String id, String name, String componentType, BigDecimal monthlyAmount,
+                           String statutoryCode, boolean countsAsWages) {}
+    record SalaryRevision(String id, String employeeId, LocalDate effectiveFrom, BigDecimal monthlyAmount,
+                          String currency, String payFrequency, String reason, OffsetDateTime createdAt,
+                          List<SalaryComponent> components) {}
+    record SalaryCurrent(BigDecimal monthlyAmount, String currency, String payFrequency, LocalDate effectiveFrom) {}
+    record SalaryArrearPreview(String originalRunId, int periodYear, int periodMonth, int affectedDays,
+                              BigDecimal oldMonthlyTotal, BigDecimal revisedMonthlyTotal, BigDecimal impact) {}
+    record SalaryRevisionPreview(LocalDate effectiveFrom, BigDecimal previousMonthlyAmount,
+                                 BigDecimal proposedMonthlyAmount, String currency, int componentCount,
+                                 List<SalaryArrearPreview> arrears, BigDecimal totalArrears) {}
+    record SalaryRevisionComponentInput(String name, String componentType, BigDecimal monthlyAmount,
+                                        String statutoryCode, Boolean countsAsWages) {}
+    record SalaryRevisionInput(LocalDate effectiveFrom, BigDecimal monthlyAmount, String currency,
+                               String payFrequency, String reason, BigDecimal previewedArrearsTotal,
+                               List<SalaryRevisionComponentInput> components) {}
     record PayrollAdjustment(BigDecimal variableEarnings, BigDecimal lopDays,
                              BigDecimal taxWithheld, BigDecimal otherDeductions, String notes) {}
     record Payslip(String id, String employeeId, String employeeName, String workEmail,
@@ -113,6 +136,9 @@ class PayrollService {
     private final PayrollRunRepository payrollRuns;
     private final PayrollRunItemRepository payrollRunItems;
     private final PayrollAdjustmentRepository payrollAdjustments;
+    private final EmployeeSalaryRevisionRepository salaryRevisions;
+    private final EmployeeSalaryRevisionComponentRepository salaryRevisionComponents;
+    private final EmployeeSalaryRevisionArrearRepository salaryRevisionArrears;
     private final PayrollSettingsRepository payrollSettings;
     private final CompanyRepository companies;
     private final HrService hr;
@@ -126,7 +152,10 @@ class PayrollService {
                    PayrollRunRepository payrollRuns, PayrollRunItemRepository payrollRunItems,
                    PayrollSettingsRepository payrollSettings, CompanyRepository companies, HrService hr,
                    CompanyWorkScheduleService workSchedules, PayrollDeductionRulesService deductionRules,
-                   PayrollAdjustmentRepository payrollAdjustments) {
+                   PayrollAdjustmentRepository payrollAdjustments,
+                   EmployeeSalaryRevisionRepository salaryRevisions,
+                   EmployeeSalaryRevisionComponentRepository salaryRevisionComponents,
+                   EmployeeSalaryRevisionArrearRepository salaryRevisionArrears) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -137,6 +166,9 @@ class PayrollService {
         this.payrollRuns = payrollRuns;
         this.payrollRunItems = payrollRunItems;
         this.payrollAdjustments = payrollAdjustments;
+        this.salaryRevisions = salaryRevisions;
+        this.salaryRevisionComponents = salaryRevisionComponents;
+        this.salaryRevisionArrears = salaryRevisionArrears;
         this.payrollSettings = payrollSettings;
         this.companies = companies;
         this.hr = hr;
@@ -313,6 +345,16 @@ class PayrollService {
                 "Confirm the attendance warning list before recalculating this payroll draft.");
         Settings config = loadSettings(actor.companyId());
         for (PayrollRunItemEntity item : payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), runId)) {
+            EmployeeProfileEntity profile = legacySalary(actor.companyId(), item.getEmployeeId()).orElse(null);
+            SalarySchedule salary = salarySchedule(actor.companyId(), item.getEmployeeId(), period,
+                    profile == null ? null : profile.getSalaryAmount(), profile == null ? null : profile.getPayFrequency());
+            if (salary.baseSalary().signum() > 0) {
+                item.setBaseSalary(salary.baseSalary()); item.setRecurringEarnings(salary.recurringEarnings());
+                item.setRecurringDeductions(salary.recurringDeductions());
+                item.setWageComponentsBeforeLop(salary.wageComponentsBeforeLop());
+                BigDecimal lwfEmployer = zeroIfNull(item.getLwfEmployee()).signum() > 0 ? config.lwfEmployerAmount() : ZERO;
+                item.setEmployerContributions(money(salary.employerContributions().add(lwfEmployer)));
+            }
             BigDecimal lop = attendanceLop(actor.companyId(), item.getEmployeeId(), period);
             BigDecimal gross = money(item.getBaseSalary().add(item.getRecurringEarnings()).add(item.getVariableEarnings()));
             BigDecimal lopDeduction = lopAmount(gross, lop, config.lopDayDivisor());
@@ -354,6 +396,7 @@ class PayrollService {
         if (input.monthlyAmount() == null || input.monthlyAmount().signum() < 0 || input.monthlyAmount().scale() > 2) throw badRequest("Enter a monthly amount with up to two decimal places.");
         if (clean(input.name(), 100) == null) throw badRequest("Enter a component name.");
         requireCompanyEmployee(actor, employeeId);
+        requireUnversionedComponentEditing(actor.companyId(), employeeId);
         String id = UUID.randomUUID().toString();
         String code = clean(input.statutoryCode(), 20);
         EmployeePayComponentEntity component = new EmployeePayComponentEntity();
@@ -371,6 +414,7 @@ class PayrollService {
         if (countsAsWages == null) throw badRequest("Choose whether this component counts as wages.");
         EmployeePayComponentEntity component = payComponents.findByIdAndCompanyId(componentId, actor.companyId())
                 .orElseThrow(() -> notFound("Pay component not found."));
+        requireUnversionedComponentEditing(actor.companyId(), component.getEmployeeId());
         if (!"EARNING".equals(component.getComponentType()) && countsAsWages) throw badRequest("Only earning components can count toward statutory wages.");
         boolean previous = Boolean.TRUE.equals(component.getCountsAsWages());
         component.setCountsAsWages(countsAsWages);
@@ -385,6 +429,7 @@ class PayrollService {
     void removeComponent(HrService.Person actor, String componentId) {
         requireCompanyOwner(actor);
         payComponents.findByIdAndCompanyId(componentId, actor.companyId()).ifPresent(component -> {
+            requireUnversionedComponentEditing(actor.companyId(), component.getEmployeeId());
             component.setActive(false); payComponents.save(component);
         });
     }
@@ -452,9 +497,11 @@ class PayrollService {
                 .filter(employee -> employee.getEndDate() == null || !employee.getEndDate().isBefore(period.atDay(1)))
                 .map(employee -> {
                     EmployeeProfileEntity profile = profiles.get(employee.getId());
+                    BigDecimal legacySalary = profile == null ? null : profile.getSalaryAmount();
+                    String legacyFrequency = profile == null ? null : profile.getPayFrequency();
+                    SalarySchedule schedule = salarySchedule(actor.companyId(), employee.getId(), period, legacySalary, legacyFrequency);
                     return new PayEmployee(employee.getId(), employee.getName(), employee.getEmail(), employee.getEmploymentStatus(),
-                            employee.getStartDate(), employee.getEndDate(), profile == null ? null : profile.getSalaryAmount(),
-                            profile == null ? null : profile.getPayFrequency());
+                            employee.getStartDate(), employee.getEndDate(), schedule.baseSalary(), schedule.payFrequency(), schedule);
                 }).sorted(java.util.Comparator.comparing(PayEmployee::name)).toList();
         List<PayEmployee> configured = employees.stream().filter(employee -> employee.salaryAmount() != null
                 && employee.salaryAmount().signum() > 0 && employee.payFrequency() != null
@@ -469,11 +516,11 @@ class PayrollService {
         payrollRun.setRevision(1); payrollRun.setUpdatedAt(OffsetDateTime.now());
         payrollRuns.save(payrollRun);
         for (PayEmployee employee : configured) {
-            BigDecimal earning = componentTotal(actor.companyId(), employee.id(), "EARNING");
-            BigDecimal wageComponentsBeforeLop = money(employee.salaryAmount()
-                    .add(componentWageTotal(actor.companyId(), employee.id())));
-            BigDecimal employeeDeduction = componentTotal(actor.companyId(), employee.id(), "EMPLOYEE_DEDUCTION");
-            BigDecimal employerContribution = componentTotal(actor.companyId(), employee.id(), "EMPLOYER_CONTRIBUTION");
+            SalarySchedule salary = employee.salarySchedule();
+            BigDecimal earning = salary.recurringEarnings();
+            BigDecimal wageComponentsBeforeLop = salary.wageComponentsBeforeLop();
+            BigDecimal employeeDeduction = salary.recurringDeductions();
+            BigDecimal employerContribution = salary.employerContributions();
             BigDecimal gross = money(employee.salaryAmount().add(earning));
             BigDecimal lop = attendanceLop(actor.companyId(), employee.id(), period);
             BigDecimal lopDeduction = lopAmount(gross, lop, config.lopDayDivisor());
@@ -500,6 +547,7 @@ class PayrollService {
             net = money(net.subtract(ruleTotals.employeeDeductions()));
             if (net.signum() < 0) throw badRequest("Payroll deductions create negative net pay for " + employee.name() + ". Review the rule lines.");
             item.setNetPay(net); payrollRunItems.save(item);
+            applyPendingArrearsToRun(actor, payrollRun, item, period);
         }
         AttendanceMonthEntity monthState = loadOrCreateMonth(actor.companyId(), period);
         monthState.setStatus("LOCKED"); monthState.setLockedAt(OffsetDateTime.now()); monthState.setUpdatedAt(OffsetDateTime.now());
@@ -716,6 +764,80 @@ class PayrollService {
                 .map(this::toItem).toList();
     }
 
+    List<SalaryRevision> salaryRevisions(HrService.Person actor, String employeeId) {
+        requireSalaryOwnerOrSelf(actor, employeeId);
+        requireCompanyEmployee(actor, employeeId);
+        return salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(actor.companyId(), employeeId)
+                .stream().map(this::toSalaryRevision).toList();
+    }
+
+    SalaryCurrent currentSalary(HrService.Person actor, String employeeId) {
+        requireSalaryOwnerOrSelf(actor, employeeId);
+        requireCompanyEmployee(actor, employeeId);
+        String companyCurrency = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getCurrency).orElse("INR");
+        return salaryRevisions.findTopByCompanyIdAndEmployeeIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        actor.companyId(), employeeId, LocalDate.now(BUSINESS_ZONE))
+                .map(revision -> new SalaryCurrent(revision.getMonthlyAmount(), revision.getCurrency(),
+                        revision.getPayFrequency(), revision.getEffectiveFrom()))
+                .orElseGet(() -> employeeProfiles.findAllByCompanyId(actor.companyId()).stream()
+                        .filter(profile -> employeeId.equals(profile.getEmployeeId())).findFirst()
+                        .map(profile -> new SalaryCurrent(profile.getSalaryAmount(), profile.getSalaryCurrency() == null
+                                ? companyCurrency : profile.getSalaryCurrency(),
+                                profile.getPayFrequency(), null))
+                        .orElse(new SalaryCurrent(null, companyCurrency, "MONTHLY", null)));
+    }
+
+    SalaryRevisionPreview previewSalaryRevision(HrService.Person actor, String employeeId, SalaryRevisionInput input) {
+        requireCompanyOwner(actor);
+        requireCompanyEmployee(actor, employeeId);
+        return calculateSalaryRevisionPreview(actor.companyId(), employeeId, validateSalaryRevisionInput(actor.companyId(), employeeId, input));
+    }
+
+    @Transactional
+    SalaryRevision createSalaryRevision(HrService.Person actor, String employeeId, SalaryRevisionInput input) {
+        requireCompanyOwner(actor);
+        requireCompanyEmployee(actor, employeeId);
+        SalaryRevisionInput normalized = validateSalaryRevisionInput(actor.companyId(), employeeId, input);
+        if (salaryRevisions.existsByCompanyIdAndEmployeeIdAndEffectiveFrom(actor.companyId(), employeeId, normalized.effectiveFrom()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A salary revision already exists for this effective date.");
+        SalaryRevisionPreview preview = calculateSalaryRevisionPreview(actor.companyId(), employeeId, normalized);
+        if (normalized.previewedArrearsTotal() == null
+                || money(normalized.previewedArrearsTotal()).compareTo(preview.totalArrears()) != 0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Payroll history changed after the preview. Preview this salary revision again before confirming.");
+        OffsetDateTime now = OffsetDateTime.now();
+        EmployeeSalaryRevisionEntity revision = new EmployeeSalaryRevisionEntity();
+        revision.setId(UUID.randomUUID().toString()); revision.setCompanyId(actor.companyId()); revision.setEmployeeId(employeeId);
+        revision.setEffectiveFrom(normalized.effectiveFrom()); revision.setMonthlyAmount(money(normalized.monthlyAmount()));
+        revision.setCurrency(normalized.currency()); revision.setPayFrequency("MONTHLY"); revision.setReason(clean(normalized.reason(), 500));
+        revision.setCreatedBy(actor.id()); revision.setCreatedAt(now); salaryRevisions.saveAndFlush(revision);
+        for (SalaryRevisionComponentInput component : normalized.components()) {
+            EmployeeSalaryRevisionComponentEntity snapshot = new EmployeeSalaryRevisionComponentEntity();
+            snapshot.setId(UUID.randomUUID().toString()); snapshot.setCompanyId(actor.companyId());
+            snapshot.setRevisionId(revision.getId()); snapshot.setEmployeeId(employeeId); snapshot.setName(component.name());
+            snapshot.setComponentType(component.componentType()); snapshot.setMonthlyAmount(component.monthlyAmount());
+            snapshot.setStatutoryCode(component.statutoryCode()); snapshot.setCountsAsWages(component.countsAsWages());
+            salaryRevisionComponents.save(snapshot);
+        }
+        for (SalaryArrearPreview arrearPreview : preview.arrears()) {
+            if (arrearPreview.impact().signum() == 0) continue;
+            EmployeeSalaryRevisionArrearEntity arrear = new EmployeeSalaryRevisionArrearEntity();
+            arrear.setId(UUID.randomUUID().toString()); arrear.setCompanyId(actor.companyId());
+            arrear.setRevisionId(revision.getId()); arrear.setEmployeeId(employeeId);
+            arrear.setOriginalRunId(arrearPreview.originalRunId()); arrear.setOldMonthlyTotal(arrearPreview.oldMonthlyTotal());
+            arrear.setNewMonthlyTotal(arrearPreview.revisedMonthlyTotal()); arrear.setImpact(arrearPreview.impact());
+            arrear.setAffectedDays(arrearPreview.affectedDays()); arrear.setReason(revision.getReason());
+            arrear.setCreatedBy(actor.id()); arrear.setCreatedAt(now); salaryRevisionArrears.save(arrear);
+        }
+        markDraftRunsForSalaryRecalculation(actor.companyId(), employeeId, normalized.effectiveFrom());
+        audit(actor, HrService.AuditAction.SALARY_REVISION_CREATED, revision.getId(),
+                "Salary revision · " + employeeId, "effectiveFrom=" + revision.getEffectiveFrom() + "; old="
+                        + preview.previousMonthlyAmount() + "; new=" + revision.getMonthlyAmount() + " " + revision.getCurrency()
+                        + "; componentCount=" + normalized.components().size() + "; arrears=" + preview.totalArrears()
+                        + "; reason=" + revision.getReason());
+        applyPendingArrearsToExistingDrafts(actor, employeeId);
+        return toSalaryRevision(revision);
+    }
+
     List<Payslip> myPayslips(HrService.Person actor, boolean includeSuperseded) {
         if (actor.companyId() == null) return List.of();
         CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
@@ -745,7 +867,251 @@ class PayrollService {
     }
 
     private record PayEmployee(String id, String name, String email, String employmentStatus,
-                               LocalDate startDate, LocalDate endDate, BigDecimal salaryAmount, String payFrequency) {}
+                               LocalDate startDate, LocalDate endDate, BigDecimal salaryAmount, String payFrequency,
+                               SalarySchedule salarySchedule) {}
+    private record SalarySchedule(BigDecimal baseSalary, BigDecimal recurringEarnings,
+                                  BigDecimal wageComponentsBeforeLop, BigDecimal recurringDeductions,
+                                  BigDecimal employerContributions, String payFrequency) {}
+    private record SalaryDay(BigDecimal baseSalary, BigDecimal recurringEarnings,
+                             BigDecimal countedWageEarnings, BigDecimal recurringDeductions,
+                             BigDecimal employerContributions, String payFrequency) {}
+    private record ComponentRate(String name, String componentType, BigDecimal monthlyAmount,
+                                 String statutoryCode, boolean countsAsWages) {}
+
+    private SalaryRevisionInput validateSalaryRevisionInput(String companyId, String employeeId, SalaryRevisionInput input) {
+        if (input == null || input.effectiveFrom() == null || input.monthlyAmount() == null
+                || input.monthlyAmount().signum() <= 0 || input.monthlyAmount().scale() > 2)
+            throw badRequest("Enter an effective date and a positive monthly salary with up to two decimal places.");
+        String currency = input.currency() == null ? "" : input.currency().strip().toUpperCase(Locale.ROOT);
+        if (!currency.matches("[A-Z]{3}")) throw badRequest("Use a three-letter salary currency code.");
+        String companyCurrency = payrollSettings.findById(companyId).map(PayrollSettingsEntity::getCurrency).orElse("INR");
+        if (!currency.equalsIgnoreCase(companyCurrency)) throw badRequest("Salary currency must match the company payroll currency (" + companyCurrency + "). Currency conversion is not supported.");
+        String frequency = input.payFrequency() == null ? "MONTHLY" : input.payFrequency().strip().toUpperCase(Locale.ROOT);
+        if (!List.of("MONTHLY", "MONTH").contains(frequency)) throw badRequest("Effective-dated salary revisions currently support monthly pay only.");
+        String reason = clean(input.reason(), 500);
+        if (reason == null) throw badRequest("Enter a reason for this salary revision.");
+        List<SalaryRevisionComponentInput> requestedComponents = input.components() == null
+                ? currentPayComponents(companyId, employeeId).stream().map(component -> new SalaryRevisionComponentInput(component.getName(),
+                        component.getComponentType(), component.getMonthlyAmount(), component.getStatutoryCode(), component.getCountsAsWages())).toList()
+                : input.components();
+        List<SalaryRevisionComponentInput> components = new java.util.ArrayList<>();
+        for (SalaryRevisionComponentInput component : requestedComponents) {
+            if (component == null || clean(component.name(), 100) == null || component.monthlyAmount() == null
+                    || component.monthlyAmount().signum() < 0 || component.monthlyAmount().scale() > 2)
+                throw badRequest("Each salary component needs a name and a non-negative monthly amount with up to two decimal places.");
+            String type = component.componentType() == null ? "" : component.componentType().strip().toUpperCase(Locale.ROOT);
+            if (!List.of("EARNING", "EMPLOYEE_DEDUCTION", "EMPLOYER_CONTRIBUTION").contains(type))
+                throw badRequest("Choose an earning, employee deduction, or employer contribution for each salary component.");
+            boolean countsAsWages = Boolean.TRUE.equals(component.countsAsWages());
+            if (!"EARNING".equals(type) && countsAsWages)
+                throw badRequest("Only earning components can count toward statutory wages.");
+            String name = clean(component.name(), 100);
+            String statutoryCode = clean(component.statutoryCode(), 20);
+            if ("EARNING".equals(type) && component.countsAsWages() == null)
+                countsAsWages = defaultCountsAsWages(name, statutoryCode);
+            components.add(new SalaryRevisionComponentInput(name, type, money(component.monthlyAmount()), statutoryCode, countsAsWages));
+        }
+        return new SalaryRevisionInput(input.effectiveFrom(), money(input.monthlyAmount()), currency, "MONTHLY", reason,
+                input.previewedArrearsTotal() == null ? null : money(input.previewedArrearsTotal()), List.copyOf(components));
+    }
+
+    private SalaryRevisionPreview calculateSalaryRevisionPreview(String companyId, String employeeId, SalaryRevisionInput input) {
+        if (salaryRevisions.existsByCompanyIdAndEmployeeIdAndEffectiveFrom(companyId, employeeId, input.effectiveFrom()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A salary revision already exists for this effective date.");
+        List<EmployeeSalaryRevisionEntity> existing = salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(companyId, employeeId);
+        List<EmployeePayComponentEntity> liveComponents = currentPayComponents(companyId, employeeId);
+        BigDecimal legacySalary = legacySalary(companyId, employeeId).map(EmployeeProfileEntity::getSalaryAmount).orElse(null);
+        SalaryDay previous = salaryDay(companyId, employeeId, input.effectiveFrom().minusDays(1), existing, legacySalary, legacyComponents(liveComponents));
+        BigDecimal previousMonthly = previous == null ? legacySalary : previous.baseSalary();
+        BigDecimal proposedEarnings = componentRateTotal(input.components().stream().map(component -> new ComponentRate(
+                component.name(), component.componentType(), component.monthlyAmount(), component.statutoryCode(),
+                Boolean.TRUE.equals(component.countsAsWages()))).toList(), "EARNING");
+        LocalDate nextRevisionDate = existing.stream().map(EmployeeSalaryRevisionEntity::getEffectiveFrom)
+                .filter(date -> date.isAfter(input.effectiveFrom())).min(LocalDate::compareTo).orElse(null);
+        List<SalaryArrearPreview> arrears = new java.util.ArrayList<>();
+        for (PayrollRunEntity run : payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(companyId)) {
+            if (!"PAID".equals(run.getStatus())) continue;
+            YearMonth period = YearMonth.of(run.getPeriodYear(), run.getPeriodMonth());
+            if (period.atEndOfMonth().isBefore(input.effectiveFrom())) continue;
+            LocalDate start = input.effectiveFrom().isAfter(period.atDay(1)) ? input.effectiveFrom() : period.atDay(1);
+            LocalDate end = nextRevisionDate != null && nextRevisionDate.minusDays(1).isBefore(period.atEndOfMonth())
+                    ? nextRevisionDate.minusDays(1) : period.atEndOfMonth();
+            if (end.isBefore(start)) continue;
+            PayrollRunItemEntity item = payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(companyId, run.getId(), employeeId).orElse(null);
+            if (item == null) continue;
+            BigDecimal oldMonthlyTotal = money(zeroIfNull(item.getBaseSalary()).add(zeroIfNull(item.getRecurringEarnings())));
+            BigDecimal dailyChange = BigDecimal.ZERO;
+            for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
+                SalaryDay oldDay = salaryDay(companyId, employeeId, day, existing, legacySalary, legacyComponents(liveComponents));
+                BigDecimal oldRate = oldDay == null || existing.isEmpty() ? oldMonthlyTotal
+                        : money(oldDay.baseSalary().add(oldDay.recurringEarnings()));
+                BigDecimal newRate = money(input.monthlyAmount().add(proposedEarnings));
+                dailyChange = dailyChange.add(newRate.subtract(oldRate)
+                        .divide(BigDecimal.valueOf(period.lengthOfMonth()), 10, RoundingMode.HALF_UP));
+            }
+            BigDecimal impact = money(dailyChange);
+            if (impact.signum() != 0) arrears.add(new SalaryArrearPreview(run.getId(), period.getYear(), period.getMonthValue(),
+                    (int) java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1, oldMonthlyTotal,
+                    money(oldMonthlyTotal.add(impact)), impact));
+        }
+        BigDecimal total = money(arrears.stream().map(SalaryArrearPreview::impact).reduce(BigDecimal.ZERO, BigDecimal::add));
+        return new SalaryRevisionPreview(input.effectiveFrom(), previousMonthly, money(input.monthlyAmount()), input.currency(),
+                input.components().size(), arrears, total);
+    }
+
+    private Optional<EmployeeProfileEntity> legacySalary(String companyId, String employeeId) {
+        return employeeProfiles.findAllByCompanyId(companyId).stream()
+                .filter(profile -> employeeId.equals(profile.getEmployeeId())).findFirst();
+    }
+
+    private List<EmployeePayComponentEntity> currentPayComponents(String companyId, String employeeId) {
+        return payComponents.findAllByCompanyIdAndEmployeeIdOrderByComponentTypeAscNameAsc(companyId, employeeId).stream()
+                .filter(component -> Boolean.TRUE.equals(component.getActive())).toList();
+    }
+
+    private void requireUnversionedComponentEditing(String companyId, String employeeId) {
+        if (salaryRevisions.existsByCompanyIdAndEmployeeId(companyId, employeeId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This employee has effective-dated salary revisions. Change pay components from People, then the employee HR record’s Salary and effective-dated revisions section.");
+    }
+
+    private List<ComponentRate> legacyComponents(List<EmployeePayComponentEntity> components) {
+        return components.stream().map(component -> new ComponentRate(component.getName(), component.getComponentType(),
+                component.getMonthlyAmount(), component.getStatutoryCode(), Boolean.TRUE.equals(component.getCountsAsWages()))).toList();
+    }
+
+    private SalaryDay salaryDay(String companyId, String employeeId, LocalDate date,
+                                List<EmployeeSalaryRevisionEntity> revisions, BigDecimal legacySalary,
+                                List<ComponentRate> legacyComponents) {
+        EmployeeSalaryRevisionEntity revision = revisions.stream().filter(row -> !row.getEffectiveFrom().isAfter(date))
+                .max(java.util.Comparator.comparing(EmployeeSalaryRevisionEntity::getEffectiveFrom)).orElse(null);
+        BigDecimal base = revision == null ? legacySalary : revision.getMonthlyAmount();
+        if (base == null) return null;
+        List<ComponentRate> components = revision == null ? legacyComponents
+                : salaryRevisionComponents.findAllByCompanyIdAndRevisionIdOrderByComponentTypeAscNameAsc(companyId, revision.getId()).stream()
+                        .map(row -> new ComponentRate(row.getName(), row.getComponentType(), row.getMonthlyAmount(),
+                                row.getStatutoryCode(), Boolean.TRUE.equals(row.getCountsAsWages()))).toList();
+        BigDecimal earnings = componentRateTotal(components, "EARNING");
+        BigDecimal countedWages = components.stream().filter(row -> "EARNING".equals(row.componentType()) && row.countsAsWages())
+                .map(ComponentRate::monthlyAmount).filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal deductions = componentRateTotal(components, "EMPLOYEE_DEDUCTION");
+        BigDecimal employer = componentRateTotal(components, "EMPLOYER_CONTRIBUTION");
+        return new SalaryDay(base, earnings, countedWages, deductions, employer,
+                revision == null ? "MONTHLY" : revision.getPayFrequency());
+    }
+
+    private BigDecimal componentRateTotal(List<ComponentRate> components, String type) {
+        return components.stream().filter(row -> type.equals(row.componentType())).map(ComponentRate::monthlyAmount)
+                .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private SalarySchedule salarySchedule(String companyId, String employeeId, YearMonth period,
+                                          BigDecimal legacySalary, String legacyFrequency) {
+        List<EmployeeSalaryRevisionEntity> revisions = salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(companyId, employeeId);
+        List<ComponentRate> liveComponents = legacyComponents(currentPayComponents(companyId, employeeId));
+        BigDecimal base = BigDecimal.ZERO, earnings = BigDecimal.ZERO, wages = BigDecimal.ZERO;
+        BigDecimal deductions = BigDecimal.ZERO, employer = BigDecimal.ZERO;
+        String frequency = legacyFrequency == null ? "MONTHLY" : legacyFrequency;
+        for (LocalDate day = period.atDay(1); !day.isAfter(period.atEndOfMonth()); day = day.plusDays(1)) {
+            SalaryDay daily = salaryDay(companyId, employeeId, day, revisions, legacySalary, liveComponents);
+            if (daily == null) continue;
+            BigDecimal divisor = BigDecimal.valueOf(period.lengthOfMonth());
+            base = base.add(daily.baseSalary().divide(divisor, 10, RoundingMode.HALF_UP));
+            earnings = earnings.add(daily.recurringEarnings().divide(divisor, 10, RoundingMode.HALF_UP));
+            wages = wages.add(daily.countedWageEarnings().divide(divisor, 10, RoundingMode.HALF_UP));
+            deductions = deductions.add(daily.recurringDeductions().divide(divisor, 10, RoundingMode.HALF_UP));
+            employer = employer.add(daily.employerContributions().divide(divisor, 10, RoundingMode.HALF_UP));
+            frequency = daily.payFrequency();
+        }
+        return new SalarySchedule(money(base), money(earnings), money(base.add(wages)), money(deductions),
+                money(employer), frequency);
+    }
+
+    private SalaryRevision toSalaryRevision(EmployeeSalaryRevisionEntity revision) {
+        return new SalaryRevision(revision.getId(), revision.getEmployeeId(), revision.getEffectiveFrom(),
+                revision.getMonthlyAmount(), revision.getCurrency(), revision.getPayFrequency(), revision.getReason(),
+                revision.getCreatedAt(), salaryRevisionComponents.findAllByCompanyIdAndRevisionIdOrderByComponentTypeAscNameAsc(
+                        revision.getCompanyId(), revision.getId()).stream().map(component -> new SalaryComponent(component.getId(),
+                        component.getName(), component.getComponentType(), component.getMonthlyAmount(), component.getStatutoryCode(),
+                        Boolean.TRUE.equals(component.getCountsAsWages()))).toList());
+    }
+
+    private void applyPendingArrearsToExistingDrafts(HrService.Person actor, String employeeId) {
+        for (EmployeeSalaryRevisionArrearEntity arrear : salaryRevisionArrears
+                .findAllByCompanyIdAndEmployeeIdAndAppliedRunIdIsNullOrderByCreatedAtAsc(actor.companyId(), employeeId)) {
+            PayrollRunEntity original = payrollRuns.findByIdAndCompanyId(arrear.getOriginalRunId(), actor.companyId()).orElse(null);
+            EmployeeSalaryRevisionEntity revision = salaryRevisions.findByIdAndCompanyId(arrear.getRevisionId(), actor.companyId()).orElse(null);
+            if (original == null || revision == null) continue;
+            YearMonth originalPeriod = YearMonth.of(original.getPeriodYear(), original.getPeriodMonth());
+            YearMonth effectivePeriod = YearMonth.from(revision.getEffectiveFrom());
+            List<PayrollRunEntity> laterDrafts = payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(actor.companyId()).stream()
+                    .filter(run -> "DRAFT".equals(run.getStatus()))
+                    .filter(run -> YearMonth.of(run.getPeriodYear(), run.getPeriodMonth()).isAfter(originalPeriod))
+                    .filter(run -> YearMonth.of(run.getPeriodYear(), run.getPeriodMonth()).isAfter(effectivePeriod))
+                    .sorted(java.util.Comparator.comparing((PayrollRunEntity run) -> YearMonth.of(run.getPeriodYear(), run.getPeriodMonth())))
+                    .toList();
+            for (PayrollRunEntity draft : laterDrafts) {
+                PayrollRunItemEntity item = payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), draft.getId(), employeeId).orElse(null);
+                if (item != null) {
+                    attachSalaryArrear(actor, draft, item, arrear, original);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void markDraftRunsForSalaryRecalculation(String companyId, String employeeId, LocalDate effectiveFrom) {
+        List<EmployeeSalaryRevisionEntity> revisions = salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(companyId, employeeId);
+        LocalDate nextRevision = revisions.stream().map(EmployeeSalaryRevisionEntity::getEffectiveFrom)
+                .filter(date -> date.isAfter(effectiveFrom)).min(LocalDate::compareTo).orElse(null);
+        OffsetDateTime now = OffsetDateTime.now();
+        for (PayrollRunEntity run : payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(companyId)) {
+            if (!"DRAFT".equals(run.getStatus())) continue;
+            YearMonth period = YearMonth.of(run.getPeriodYear(), run.getPeriodMonth());
+            if (period.atEndOfMonth().isBefore(effectiveFrom)
+                    || (nextRevision != null && !period.atDay(1).isBefore(nextRevision))) continue;
+            if (payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(companyId, run.getId(), employeeId).isEmpty()) continue;
+            run.setNeedsRecalculation(true); run.setUpdatedAt(now); payrollRuns.save(run);
+        }
+    }
+
+    private void applyPendingArrearsToRun(HrService.Person actor, PayrollRunEntity targetRun,
+                                         PayrollRunItemEntity targetItem, YearMonth targetPeriod) {
+        for (EmployeeSalaryRevisionArrearEntity arrear : salaryRevisionArrears
+                .findAllByCompanyIdAndEmployeeIdAndAppliedRunIdIsNullOrderByCreatedAtAsc(actor.companyId(), targetItem.getEmployeeId())) {
+            PayrollRunEntity original = payrollRuns.findByIdAndCompanyId(arrear.getOriginalRunId(), actor.companyId()).orElse(null);
+            EmployeeSalaryRevisionEntity revision = salaryRevisions.findByIdAndCompanyId(arrear.getRevisionId(), actor.companyId()).orElse(null);
+            if (original == null || revision == null) continue;
+            YearMonth originalPeriod = YearMonth.of(original.getPeriodYear(), original.getPeriodMonth());
+            YearMonth effectivePeriod = YearMonth.from(revision.getEffectiveFrom());
+            if (!originalPeriod.isBefore(targetPeriod) || !effectivePeriod.isBefore(targetPeriod)) continue;
+            attachSalaryArrear(actor, targetRun, targetItem, arrear, original);
+        }
+    }
+
+    private void attachSalaryArrear(HrService.Person actor, PayrollRunEntity targetRun, PayrollRunItemEntity targetItem,
+                                    EmployeeSalaryRevisionArrearEntity arrear, PayrollRunEntity originalRun) {
+        if (!"DRAFT".equals(targetRun.getStatus())) return;
+        BigDecimal impact = money(arrear.getImpact());
+        BigDecimal nextNet = money(zeroIfNull(targetItem.getNetPay()).add(impact));
+        if (nextNet.signum() < 0) throw badRequest("Salary recovery from " + YearMonth.of(originalRun.getPeriodYear(), originalRun.getPeriodMonth())
+                + " would make net pay negative in " + YearMonth.of(targetRun.getPeriodYear(), targetRun.getPeriodMonth())
+                + ". Review the recovery before creating or updating this payroll draft.");
+        String originalPeriod = YearMonth.of(originalRun.getPeriodYear(), originalRun.getPeriodMonth()).toString();
+        String name = (impact.signum() > 0 ? "Salary revision arrears · " : "Salary revision recovery · ") + originalPeriod;
+        PayrollAdjustmentEntity adjustment = new PayrollAdjustmentEntity();
+        adjustment.setId(UUID.randomUUID().toString()); adjustment.setCompanyId(actor.companyId());
+        adjustment.setRunId(targetRun.getId()); adjustment.setRunItemId(targetItem.getId());
+        adjustment.setEmployeeId(targetItem.getEmployeeId()); adjustment.setOriginalRunId(originalRun.getId());
+        adjustment.setLineType(impact.signum() > 0 ? "ARREARS" : "RECOVERY"); adjustment.setName(name);
+        adjustment.setAmount(money(impact.abs())); adjustment.setImpact(impact); adjustment.setReason(arrear.getReason());
+        adjustment.setCreatedBy(actor.id()); adjustment.setCreatedAt(OffsetDateTime.now()); payrollAdjustments.save(adjustment);
+        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(actor.companyId(), targetRun.getId());
+        arrear.setAppliedRunId(targetRun.getId()); arrear.setAppliedAt(OffsetDateTime.now()); salaryRevisionArrears.save(arrear);
+        audit(actor, HrService.AuditAction.PAYROLL_ADJUSTMENT_ADDED, adjustment.getId(), adjustment.getName(),
+                "employee=" + targetItem.getEmployeeId() + "; type=" + adjustment.getLineType() + "; impact=" + impact
+                        + "; originalRun=" + originalRun.getId() + "; reason=" + arrear.getReason());
+    }
 
     private Settings loadSettings(String companyId) {
         PayrollSettingsEntity settings = payrollSettings.findById(companyId).orElseThrow(() -> notFound("Payroll settings not found."));
@@ -1055,6 +1421,11 @@ class PayrollService {
 
     private static void requireCompanyOwner(HrService.Person actor) {
         if (actor.role() != HrService.Role.COMPANY_ADMIN) throw forbidden("Only the Company Owner can manage payroll.");
+    }
+
+    private static void requireSalaryOwnerOrSelf(HrService.Person actor, String employeeId) {
+        if (actor.companyId() == null || (actor.role() != HrService.Role.COMPANY_ADMIN && !actor.id().equals(employeeId)))
+            throw forbidden("Salary details are available only to the Company Owner and the employee.");
     }
 
     private static ResponseStatusException forbidden(String message) { return new ResponseStatusException(HttpStatus.FORBIDDEN, message); }

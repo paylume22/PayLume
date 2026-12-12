@@ -509,6 +509,63 @@ CREATE TABLE IF NOT EXISTS employee_profiles (
     FOREIGN KEY (company_id, location_id) REFERENCES org_locations(company_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS employee_salary_revisions (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    effective_from DATE NOT NULL,
+    monthly_amount DECIMAL(14,2) NOT NULL CHECK (monthly_amount > 0),
+    currency VARCHAR(3) NOT NULL,
+    pay_frequency VARCHAR(20) NOT NULL DEFAULT 'MONTHLY' CHECK (pay_frequency = 'MONTHLY'),
+    reason VARCHAR(500) NOT NULL,
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, id),
+    UNIQUE (company_id, employee_id, effective_from),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS salary_revisions_by_employee ON employee_salary_revisions(company_id, employee_id, effective_from DESC);
+
+CREATE TABLE IF NOT EXISTS employee_salary_revision_components (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    revision_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    component_type VARCHAR(30) NOT NULL CHECK (component_type IN ('EARNING', 'EMPLOYEE_DEDUCTION', 'EMPLOYER_CONTRIBUTION')),
+    monthly_amount DECIMAL(14,2) NOT NULL CHECK (monthly_amount >= 0),
+    statutory_code VARCHAR(20),
+    counts_as_wages BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (company_id, id),
+    FOREIGN KEY (company_id, revision_id) REFERENCES employee_salary_revisions(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS salary_revision_components_by_revision ON employee_salary_revision_components(company_id, revision_id, component_type, name);
+
+CREATE TABLE IF NOT EXISTS employee_salary_revision_arrears (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    revision_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    original_run_id VARCHAR(36) NOT NULL,
+    old_monthly_total DECIMAL(14,2) NOT NULL,
+    new_monthly_total DECIMAL(14,2) NOT NULL,
+    impact DECIMAL(14,2) NOT NULL,
+    affected_days INTEGER NOT NULL CHECK (affected_days > 0),
+    reason VARCHAR(500) NOT NULL,
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    applied_run_id VARCHAR(36),
+    applied_at TIMESTAMP WITH TIME ZONE,
+    FOREIGN KEY (company_id, revision_id) REFERENCES employee_salary_revisions(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, original_run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, applied_run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS salary_revision_arrears_pending ON employee_salary_revision_arrears(company_id, employee_id, applied_run_id, created_at);
+
 CREATE TABLE IF NOT EXISTS employee_history (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL,

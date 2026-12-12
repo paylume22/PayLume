@@ -36,9 +36,16 @@ class EmployeeController {
                         @Size(max = 40) String emergencyContactPhone,
                         @NotNull EmployeeService.EmploymentType employmentType,
                         @Size(max = 36) String departmentId, @Size(max = 36) String teamId,
-                        @Size(max = 36) String locationId, LocalDate probationEndDate,
-                        @DecimalMin("0.0") BigDecimal salaryAmount, @Size(max = 3) String salaryCurrency,
-                        @Size(max = 20) String payFrequency) {}
+                        @Size(max = 36) String locationId, LocalDate probationEndDate) {}
+    record SalaryRevisionRequest(@NotNull LocalDate effectiveFrom, @NotNull @DecimalMin("0.01") BigDecimal monthlyAmount,
+                                 @NotBlank @Pattern(regexp = "[A-Za-z]{3}") String currency,
+                                 @NotBlank @Pattern(regexp = "(?i)monthly") String payFrequency,
+                                 @NotBlank @Size(max = 500) String reason,
+                                 @NotNull @DecimalMin("-999999999.99") BigDecimal previewedArrearsTotal,
+                                 @NotNull @Size(max = 100) List<@Valid SalaryComponentRequest> components) {}
+    record SalaryComponentRequest(@NotBlank @Size(max = 100) String name, @NotBlank @Size(max = 30) String componentType,
+                                  @NotNull @DecimalMin("0.00") BigDecimal monthlyAmount, @Size(max = 20) String statutoryCode,
+                                  Boolean countsAsWages) {}
     record OrgItemInput(@NotBlank @Size(max = 120) String name, @Size(max = 300) String detail,
                         @Size(max = 36) String managerId) {}
     record TaskInput(@NotBlank @Size(max = 160) String title, @Size(max = 500) String description,
@@ -64,10 +71,12 @@ class EmployeeController {
 
     private final HrService hr;
     private final EmployeeService employees;
+    private final PayrollService payroll;
 
-    EmployeeController(HrService hr, EmployeeService employees) {
+    EmployeeController(HrService hr, EmployeeService employees, PayrollService payroll) {
         this.hr = hr;
         this.employees = employees;
+        this.payroll = payroll;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -86,7 +95,7 @@ class EmployeeController {
     @GetMapping("/employee-profile")
     EmployeeService.EmployeeProfile myProfile(Principal principal) {
         HrService.Person user = me(principal);
-        return employees.profile(user, user.id());
+        return withCurrentSalary(user, employees.profile(user, user.id()));
     }
 
     @PatchMapping("/employee-profile")
@@ -98,7 +107,8 @@ class EmployeeController {
 
     @GetMapping("/people/{employeeId}/profile")
     EmployeeService.EmployeeProfile profile(Principal principal, @PathVariable String employeeId) {
-        return employees.profile(me(principal), employeeId);
+        HrService.Person actor = me(principal);
+        return withCurrentSalary(actor, employees.profile(actor, employeeId));
     }
 
     @PatchMapping("/people/{employeeId}/profile")
@@ -106,8 +116,41 @@ class EmployeeController {
     void updateProfile(Principal principal, @PathVariable String employeeId, @Valid @RequestBody AdminProfile input) {
         employees.updateAdminProfile(me(principal), employeeId, new EmployeeService.AdminProfileUpdate(input.phone(),
                 input.personalEmail(), input.address(), input.emergencyContactName(), input.emergencyContactPhone(),
-                input.employmentType(), input.departmentId(), input.teamId(), input.locationId(), input.probationEndDate(),
-                input.salaryAmount(), input.salaryCurrency(), input.payFrequency()));
+                input.employmentType(), input.departmentId(), input.teamId(), input.locationId(), input.probationEndDate()));
+    }
+
+    private EmployeeService.EmployeeProfile withCurrentSalary(HrService.Person actor, EmployeeService.EmployeeProfile profile) {
+        PayrollService.SalaryCurrent current = payroll.currentSalary(actor, profile.employeeId());
+        return new EmployeeService.EmployeeProfile(profile.employeeId(), profile.name(), profile.workEmail(), profile.jobTitle(),
+                profile.managerId(), profile.phone(), profile.personalEmail(), profile.address(), profile.emergencyContactName(),
+                profile.emergencyContactPhone(), profile.employmentType(), profile.department(), profile.departmentId(),
+                profile.team(), profile.teamId(), profile.location(), profile.locationId(), profile.probationEndDate(),
+                current.monthlyAmount(), current.currency(), current.payFrequency());
+    }
+
+    @GetMapping("/people/{employeeId}/salary-revisions")
+    List<PayrollService.SalaryRevision> salaryRevisions(Principal principal, @PathVariable String employeeId) {
+        return payroll.salaryRevisions(me(principal), employeeId);
+    }
+
+    @PostMapping("/people/{employeeId}/salary-revisions/preview")
+    PayrollService.SalaryRevisionPreview previewSalaryRevision(Principal principal, @PathVariable String employeeId,
+            @Valid @RequestBody SalaryRevisionRequest input) {
+        return payroll.previewSalaryRevision(me(principal), employeeId, toSalaryInput(input));
+    }
+
+    @PostMapping("/people/{employeeId}/salary-revisions")
+    @ResponseStatus(CREATED)
+    PayrollService.SalaryRevision createSalaryRevision(Principal principal, @PathVariable String employeeId,
+            @Valid @RequestBody SalaryRevisionRequest input) {
+        return payroll.createSalaryRevision(me(principal), employeeId, toSalaryInput(input));
+    }
+
+    private PayrollService.SalaryRevisionInput toSalaryInput(SalaryRevisionRequest input) {
+        return new PayrollService.SalaryRevisionInput(input.effectiveFrom(), input.monthlyAmount(), input.currency(),
+                input.payFrequency(), input.reason(), input.previewedArrearsTotal(), input.components().stream()
+                        .map(component -> new PayrollService.SalaryRevisionComponentInput(component.name(), component.componentType(),
+                                component.monthlyAmount(), component.statutoryCode(), component.countsAsWages())).toList());
     }
 
     @GetMapping("/people/{employeeId}/tasks")
