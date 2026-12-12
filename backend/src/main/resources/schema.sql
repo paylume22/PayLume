@@ -353,6 +353,7 @@ CREATE TABLE IF NOT EXISTS full_final_settlement_lines (
     company_id VARCHAR(36) NOT NULL,
     settlement_id VARCHAR(36) NOT NULL,
     line_type VARCHAR(12) NOT NULL CHECK (line_type IN ('EARNING', 'DEDUCTION')),
+    source_advance_id VARCHAR(36),
     name VARCHAR(120) NOT NULL,
     amount DECIMAL(14,2) NOT NULL CHECK (amount > 0),
     reason VARCHAR(500) NOT NULL,
@@ -362,6 +363,7 @@ CREATE TABLE IF NOT EXISTS full_final_settlement_lines (
     FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS full_final_lines_by_settlement ON full_final_settlement_lines(company_id, settlement_id, created_at);
+ALTER TABLE full_final_settlement_lines ADD COLUMN IF NOT EXISTS source_advance_id VARCHAR(36);
 
 CREATE TABLE IF NOT EXISTS employee_payroll_details (
     employee_id VARCHAR(36) PRIMARY KEY,
@@ -486,8 +488,8 @@ CREATE TABLE IF NOT EXISTS payroll_adjustments (
     run_id VARCHAR(36) NOT NULL,
     run_item_id VARCHAR(36) NOT NULL,
     employee_id VARCHAR(36) NOT NULL,
-    original_run_id VARCHAR(36) NOT NULL,
-    line_type VARCHAR(20) NOT NULL CHECK (line_type IN ('ARREARS', 'RECOVERY', 'CORRECTION')),
+    original_run_id VARCHAR(36),
+    line_type VARCHAR(20) NOT NULL CHECK (line_type IN ('ARREARS', 'RECOVERY', 'CORRECTION', 'BONUS', 'REIMBURSEMENT')),
     name VARCHAR(120) NOT NULL,
     amount DECIMAL(14,2) NOT NULL CHECK (amount > 0),
     impact DECIMAL(14,2) NOT NULL,
@@ -500,6 +502,10 @@ CREATE TABLE IF NOT EXISTS payroll_adjustments (
     FOREIGN KEY (company_id, original_run_id) REFERENCES payroll_runs(company_id, id),
     FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
 );
+ALTER TABLE payroll_adjustments ALTER COLUMN original_run_id DROP NOT NULL;
+ALTER TABLE payroll_adjustments DROP CONSTRAINT IF EXISTS payroll_adjustments_line_type_check;
+ALTER TABLE payroll_adjustments ADD CONSTRAINT payroll_adjustments_line_type_check
+    CHECK (line_type IN ('ARREARS', 'RECOVERY', 'CORRECTION', 'BONUS', 'REIMBURSEMENT'));
 CREATE INDEX IF NOT EXISTS payroll_adjustments_by_item ON payroll_adjustments(company_id, run_item_id, created_at);
 
 CREATE TABLE IF NOT EXISTS payroll_deduction_rules (
@@ -573,6 +579,60 @@ CREATE TABLE IF NOT EXISTS payroll_rule_lines (
     FOREIGN KEY (company_id, rule_id) REFERENCES payroll_deduction_rules(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS payroll_rule_lines_by_item ON payroll_rule_lines(company_id, run_item_id, created_at);
+
+CREATE TABLE IF NOT EXISTS employee_advances (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    advance_type VARCHAR(12) NOT NULL CHECK (advance_type IN ('ADVANCE', 'LOAN')),
+    principal_amount DECIMAL(14,2) NOT NULL CHECK (principal_amount > 0),
+    outstanding_balance DECIMAL(14,2) NOT NULL CHECK (outstanding_balance >= 0),
+    monthly_installment DECIMAL(14,2) NOT NULL CHECK (monthly_installment > 0),
+    installment_count INTEGER NOT NULL CHECK (installment_count BETWEEN 1 AND 120),
+    installments_recovered INTEGER NOT NULL DEFAULT 0 CHECK (installments_recovered >= 0),
+    first_recovery_month DATE NOT NULL CHECK (EXTRACT(DAY FROM first_recovery_month) = 1),
+    next_recovery_month DATE NOT NULL CHECK (EXTRACT(DAY FROM next_recovery_month) = 1),
+    payroll_rule_id VARCHAR(36) NOT NULL,
+    status VARCHAR(20) NOT NULL CHECK (status IN ('ACTIVE', 'PAID', 'SETTLED', 'SETTLEMENT_PAID')),
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, id),
+    UNIQUE (company_id, payroll_rule_id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, payroll_rule_id) REFERENCES payroll_deduction_rules(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS employee_advances_by_employee ON employee_advances(company_id, employee_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS payroll_one_off_earnings (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    period_year INTEGER NOT NULL,
+    period_month INTEGER NOT NULL CHECK (period_month BETWEEN 1 AND 12),
+    name VARCHAR(120) NOT NULL,
+    amount DECIMAL(14,2) NOT NULL CHECK (amount > 0),
+    reason VARCHAR(500) NOT NULL,
+    status VARCHAR(10) NOT NULL CHECK (status IN ('PENDING', 'APPLIED')),
+    run_id VARCHAR(36),
+    run_item_id VARCHAR(36),
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, run_item_id) REFERENCES payroll_run_items(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_one_off_earnings_by_period ON payroll_one_off_earnings(company_id, period_year, period_month, status);
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'full_final_lines_advance_fk') THEN
+        ALTER TABLE full_final_settlement_lines ADD CONSTRAINT full_final_lines_advance_fk
+            FOREIGN KEY (company_id, source_advance_id) REFERENCES employee_advances(company_id, id);
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS org_departments (
     id VARCHAR(36) PRIMARY KEY,

@@ -66,20 +66,36 @@ class PayrollController {
                                  @NotNull @Size(max = 120) String name,
                                  @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
                                  @NotNull @Size(max = 500) String reason) {}
+    record SettlementLineEditRequest(@NotNull @Size(max = 120) String name,
+                                     @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
+                                     @NotNull @Size(max = 500) String reason) {}
+    record AdvanceRequest(@NotNull @Size(max = 36) String employeeId,
+                          @NotNull @Pattern(regexp = "ADVANCE|LOAN") String type,
+                          @NotNull @Size(max = 120) String name,
+                          @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
+                          @NotNull @Pattern(regexp = "\\d{4}-\\d{2}") String firstRecoveryMonth,
+                          @NotNull @Min(1) @Max(120) Integer installments) {}
+    record BonusRequest(@NotNull @Size(max = 36) String employeeId, @Min(2020) @Max(2100) int periodYear,
+                        @Min(1) @Max(12) int periodMonth, @NotNull @Size(max = 120) String name,
+                        @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
+                        @NotNull @Size(max = 500) String reason) {}
 
     private final PayrollService payroll;
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
     private final FullFinalSettlementService settlements;
+    private final PayrollExtrasService payrollExtras;
 
     PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules,
-                      PayrollDeductionRulesService deductionRules, FullFinalSettlementService settlements) {
+                      PayrollDeductionRulesService deductionRules, FullFinalSettlementService settlements,
+                      PayrollExtrasService payrollExtras) {
         this.payroll = payroll;
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
         this.settlements = settlements;
+        this.payrollExtras = payrollExtras;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -208,6 +224,38 @@ class PayrollController {
     @DeleteMapping("/payroll/settlements/{settlementId}/lines/{lineId}")
     FullFinalSettlementService.Settlement removeSettlementLine(Principal principal, @PathVariable String settlementId,
             @PathVariable String lineId) { return settlements.removeLine(me(principal), settlementId, lineId); }
+
+    @PatchMapping("/payroll/settlements/{settlementId}/lines/{lineId}")
+    FullFinalSettlementService.Settlement editSettlementLine(Principal principal, @PathVariable String settlementId,
+            @PathVariable String lineId, @Valid @RequestBody SettlementLineEditRequest input) {
+        return settlements.editLine(me(principal), settlementId, lineId,
+                new FullFinalSettlementService.LineEditInput(input.name(), input.amount(), input.reason()));
+    }
+
+    @GetMapping("/payroll/advances")
+    List<PayrollExtrasService.AdvanceView> advances(Principal principal) { return payrollExtras.listAdvances(me(principal)); }
+
+    @PostMapping("/payroll/advances")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollExtrasService.AdvanceView createAdvance(Principal principal, @Valid @RequestBody AdvanceRequest input) {
+        return payrollExtras.createAdvance(me(principal), new PayrollExtrasService.AdvanceInput(input.employeeId(), input.type(),
+                input.name(), input.amount(), input.firstRecoveryMonth(), input.installments()));
+    }
+
+    @GetMapping("/payroll/bonuses")
+    List<PayrollExtrasService.BonusView> bonuses(Principal principal) { return payrollExtras.listBonuses(me(principal)); }
+
+    @PostMapping("/payroll/bonuses")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollExtrasService.BonusView createBonus(Principal principal, @Valid @RequestBody BonusRequest input) {
+        return payrollExtras.createBonus(me(principal), new PayrollExtrasService.BonusInput(input.employeeId(), input.periodYear(),
+                input.periodMonth(), input.name(), input.amount(), input.reason()));
+    }
+
+    @DeleteMapping("/payroll/bonuses/{bonusId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeBonus(Principal principal, @PathVariable String bonusId) { payrollExtras.removePendingBonus(me(principal), bonusId); }
+
 
     @PostMapping("/payroll/settlements/{settlementId}/approve")
     FullFinalSettlementService.Settlement approveSettlement(Principal principal, @PathVariable String settlementId) {

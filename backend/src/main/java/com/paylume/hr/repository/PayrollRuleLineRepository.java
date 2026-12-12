@@ -9,4 +9,5 @@ public interface PayrollRuleLineRepository extends JpaRepository<PayrollRuleLine
     List<PayrollRuleLineEntity> findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(String companyId, String runItemId);
     List<PayrollRuleLineEntity> findAllByCompanyIdAndRunIdAndEmployeeIdOrderByCreatedAtAsc(String companyId, String runId, String employeeId);
     Optional<PayrollRuleLineEntity> findByIdAndCompanyIdAndRunIdAndEmployeeId(String id, String companyId, String runId, String employeeId);
+    Optional<PayrollRuleLineEntity> findByIdAndCompanyId(String id, String companyId);
 }

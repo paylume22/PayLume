@@ -18,6 +18,8 @@ public class FullFinalSettlementLineEntity {
     private String companyId;
     @Column(name = "settlement_id", nullable = false)
     private String settlementId;
+    @Column(name = "source_advance_id")
+    private String sourceAdvanceId;
     @Column(name = "line_type", nullable = false)
     private String lineType;
     @Column(name = "name", nullable = false)
@@ -38,6 +40,8 @@ public class FullFinalSettlementLineEntity {
     public void setCompanyId(String companyId) { this.companyId = companyId; }
     public String getSettlementId() { return settlementId; }
     public void setSettlementId(String settlementId) { this.settlementId = settlementId; }
+    public String getSourceAdvanceId() { return sourceAdvanceId; }
+    public void setSourceAdvanceId(String sourceAdvanceId) { this.sourceAdvanceId = sourceAdvanceId; }
     public String getLineType() { return lineType; }
     public void setLineType(String lineType) { this.lineType = lineType; }
     public String getName() { return name; }

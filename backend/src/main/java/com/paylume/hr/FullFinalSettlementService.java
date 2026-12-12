@@ -29,7 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 class FullFinalSettlementService {
     record SettlementLine(String id, String lineType, String name, BigDecimal amount,
-                          String reason, OffsetDateTime createdAt) {}
+                          String reason, OffsetDateTime createdAt, String sourceAdvanceId) {}
     record Settlement(String id, String employeeId, String employeeName, String legalName, LocalDate employmentStartDate,
                       LocalDate lastWorkingDay, String exitReason, int noticePeriodDays, int noticeDaysServed,
                       String noticeDecision, int noticePayDays, boolean fixedTerm, String status,
@@ -50,6 +50,7 @@ class FullFinalSettlementService {
                           boolean eligible, String note, String currency) {}
     record EncashmentSetting(String leaveTypeId, String name, boolean paid, boolean encashable) {}
     record LineInput(String lineType, String name, BigDecimal amount, String reason) {}
+    record LineEditInput(String name, BigDecimal amount, String reason) {}
 
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     private final FullFinalSettlementRepository settlements;
@@ -62,13 +63,15 @@ class FullFinalSettlementService {
     private final EmployeeService employees;
     private final HrService hr;
     private final GratuityRules gratuityRules;
+    private final PayrollExtrasService payrollExtras;
 
     FullFinalSettlementService(FullFinalSettlementRepository settlements,
                                FullFinalSettlementLineRepository lines,
                                LeaveEncashmentSettingRepository encashmentSettings,
                                AccountRepository accounts, PayrollSettingsRepository payrollSettings,
                                CompanyAuditEventRepository auditEvents, PayrollService payroll,
-                               EmployeeService employees, HrService hr, GratuityRules gratuityRules) {
+                               EmployeeService employees, HrService hr, GratuityRules gratuityRules,
+                               PayrollExtrasService payrollExtras) {
         this.settlements = settlements;
         this.lines = lines;
         this.encashmentSettings = encashmentSettings;
@@ -79,6 +82,7 @@ class FullFinalSettlementService {
         this.employees = employees;
         this.hr = hr;
         this.gratuityRules = gratuityRules;
+        this.payrollExtras = payrollExtras;
     }
 
     @Transactional
@@ -163,6 +167,8 @@ class FullFinalSettlementService {
         if (noticePay > 0)
             saveLine(actor, settlement, "EARNING", "Notice pay",
                     money(dailyNoticeRate.multiply(BigDecimal.valueOf(noticePay))), "Company notice pay for " + noticePay + " day(s).");
+        for (PayrollExtrasService.SettlementRecovery recovery : payrollExtras.outstandingRecoveries(actor.companyId(), employeeId))
+            saveLine(actor, settlement, "DEDUCTION", recovery.name(), recovery.amount(), recovery.reason(), recovery.advanceId());
         recalculateTotal(settlement);
         settlements.save(settlement);
         audit(actor, HrService.AuditAction.FULL_FINAL_SETTLEMENT_CREATED, settlement,
@@ -269,8 +275,31 @@ class FullFinalSettlementService {
         FullFinalSettlementEntity settlement = findDraft(actor.companyId(), settlementId);
         FullFinalSettlementLineEntity line = lines.findByIdAndCompanyIdAndSettlementId(lineId, actor.companyId(), settlementId)
                 .orElseThrow(() -> notFound("Settlement line not found."));
+        if (line.getSourceAdvanceId() != null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The linked advance recovery must stay on the settlement. Edit its amount instead.");
         lines.delete(line); recalculateTotal(settlement); settlements.save(settlement);
         audit(actor, HrService.AuditAction.FULL_FINAL_SETTLEMENT_LINE_REMOVED, settlement, "Removed a settlement line.");
+        return view(settlement);
+    }
+
+    @Transactional
+    Settlement editLine(HrService.Person actor, String settlementId, String lineId, LineEditInput input) {
+        requireOwner(actor);
+        FullFinalSettlementEntity settlement = findDraft(actor.companyId(), settlementId);
+        FullFinalSettlementLineEntity line = lines.findByIdAndCompanyIdAndSettlementId(lineId, actor.companyId(), settlementId)
+                .orElseThrow(() -> notFound("Settlement line not found."));
+        if (input == null || input.amount() == null || input.amount().signum() <= 0 || input.amount().scale() > 2)
+            throw badRequest("Enter a positive line amount with up to two decimal places.");
+        String name = clean(input.name(), 120), reason = clean(input.reason(), 500);
+        if (name == null || reason == null) throw badRequest("Enter a line name and a reason.");
+        if (line.getSourceAdvanceId() != null
+                && input.amount().compareTo(payrollExtras.outstandingAmount(actor.companyId(), line.getSourceAdvanceId())) > 0)
+            throw badRequest("The recovery cannot exceed the advance or loan balance currently outstanding.");
+        String old = line.getName() + " · " + line.getAmount();
+        line.setName(name); line.setAmount(money(input.amount())); line.setReason(reason); lines.save(line);
+        recalculateTotal(settlement); settlements.save(settlement);
+        audit(actor, HrService.AuditAction.FULL_FINAL_SETTLEMENT_LINE_ADDED, settlement,
+                "Settlement line edited: " + old + " → " + name + " · " + line.getAmount() + ".");
         return view(settlement);
     }
 
@@ -294,6 +323,7 @@ class FullFinalSettlementService {
         if (!"APPROVED".equals(settlement.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve this settlement before marking it paid.");
         settlement.setStatus("PAID"); settlement.setPaidBy(actor.id()); settlement.setPaidAt(OffsetDateTime.now());
         settlement.setUpdatedAt(OffsetDateTime.now()); settlements.save(settlement);
+        payrollExtras.applySettlementRecoveries(actor.companyId(), settlementId);
         audit(actor, HrService.AuditAction.FULL_FINAL_SETTLEMENT_PAID, settlement, "Full and final settlement marked paid.");
         return view(settlement);
     }
@@ -340,8 +370,14 @@ class FullFinalSettlementService {
 
     private void saveLine(HrService.Person actor, FullFinalSettlementEntity settlement, String type,
                           String name, BigDecimal amount, String reason) {
+        saveLine(actor, settlement, type, name, amount, reason, null);
+    }
+
+    private void saveLine(HrService.Person actor, FullFinalSettlementEntity settlement, String type,
+                          String name, BigDecimal amount, String reason, String sourceAdvanceId) {
         FullFinalSettlementLineEntity line = new FullFinalSettlementLineEntity();
         line.setId(id()); line.setCompanyId(actor.companyId()); line.setSettlementId(settlement.getId());
+        line.setSourceAdvanceId(sourceAdvanceId);
         line.setLineType(type); line.setName(name); line.setAmount(amount); line.setReason(reason);
         line.setCreatedBy(actor.id()); line.setCreatedAt(OffsetDateTime.now()); lines.save(line);
     }
@@ -357,7 +393,8 @@ class FullFinalSettlementService {
     private Settlement view(FullFinalSettlementEntity entity) {
         var employee = accounts.findByIdAndCompanyId(entity.getEmployeeId(), entity.getCompanyId()).orElse(null);
         List<SettlementLine> detail = lines.findAllByCompanyIdAndSettlementIdOrderByCreatedAtAscIdAsc(entity.getCompanyId(), entity.getId()).stream()
-                .map(line -> new SettlementLine(line.getId(), line.getLineType(), line.getName(), line.getAmount(), line.getReason(), line.getCreatedAt())).toList();
+                .map(line -> new SettlementLine(line.getId(), line.getLineType(), line.getName(), line.getAmount(), line.getReason(),
+                        line.getCreatedAt(), line.getSourceAdvanceId())).toList();
         return new Settlement(entity.getId(), entity.getEmployeeId(), employee == null ? "Former employee" : employee.getName(),
                 payrollSettings.findById(entity.getCompanyId()).map(PayrollSettingsEntity::getLegalName).orElse(null),
                 entity.getEmploymentStartDate(), entity.getLastWorkingDay(), entity.getExitReason(), entity.getNoticePeriodDays(),

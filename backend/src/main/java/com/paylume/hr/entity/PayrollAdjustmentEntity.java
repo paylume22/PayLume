@@ -15,7 +15,7 @@ public class PayrollAdjustmentEntity {
     @Column(name = "run_id", nullable = false) private String runId;
     @Column(name = "run_item_id", nullable = false) private String runItemId;
     @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "original_run_id", nullable = false) private String originalRunId;
+    @Column(name = "original_run_id") private String originalRunId;
     @Column(name = "line_type", nullable = false) private String lineType;
     @Column(name = "name", nullable = false) private String name;
     @Column(name = "amount", nullable = false) private BigDecimal amount;

@@ -70,6 +70,7 @@ class PayrollDeductionRulesService {
     List<RuleView> list(HrService.Person actor) {
         requireOwner(actor);
         return rules.findAllByCompanyIdOrderByCreatedAtDesc(actor.companyId()).stream()
+                .filter(rule -> !"PAYLUME_ADVANCE".equals(rule.getStatutoryCode()))
                 .map(rule -> view(actor.companyId(), rule)).toList();
     }
 
@@ -441,7 +442,11 @@ class PayrollDeductionRulesService {
     private static boolean isEsiCode(String code) { return StatutoryPayrollRules.ESI_EMPLOYEE.equals(code) || StatutoryPayrollRules.ESI_EMPLOYER.equals(code); }
 
     private PayrollDeductionRuleEntity ownedRule(String companyId, String ruleId) {
-        return rules.findByIdAndCompanyId(ruleId, companyId).orElseThrow(() -> notFound("Payroll rule not found."));
+        PayrollDeductionRuleEntity rule = rules.findByIdAndCompanyId(ruleId, companyId)
+                .orElseThrow(() -> notFound("Payroll rule not found."));
+        if ("PAYLUME_ADVANCE".equals(rule.getStatutoryCode()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This managed recovery rule can only be changed through its advance or loan record.");
+        return rule;
     }
 
     private void audit(HrService.Person actor, String action, String targetId, String label, String details) {

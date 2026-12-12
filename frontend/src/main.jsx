@@ -1532,7 +1532,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
         ...(user.role === 'COMPANY_ADMIN' ? [['weeklyOffSettings', '/attendance/settings']] : []),
         ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
       : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people'],
-        ['settlements', '/payroll/settlements'], ['leaveEncashment', '/payroll/leave-encashment'], ['gratuityConfig', '/payroll/gratuity/config']]
+        ['settlements', '/payroll/settlements'], ['leaveEncashment', '/payroll/leave-encashment'], ['gratuityConfig', '/payroll/gratuity/config'],
+        ['advances', '/payroll/advances'], ['bonuses', '/payroll/bonuses']]
       : page === 'payslips' ? [['payslips', '/payroll/my-payslips'], ['settlements', '/payroll/my-settlements']]
       : [[page, pagePaths[page]]]
     Promise.all(requests.map(async ([key, path]) => [key, await api(path)]))
@@ -1573,7 +1574,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
     case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
-      settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig} refresh={refresh} />
+      settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig}
+      advances={data.advances} bonuses={data.bonuses} refresh={refresh} />
     case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
@@ -1736,6 +1738,7 @@ function BankTransferPanel({ run }) {
 function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = [], gratuityConfig, currency = 'INR', refresh }) {
   const [error, setError] = useState('')
   const [calculatorResult, setCalculatorResult] = useState(null)
+  const [editingLineId, setEditingLineId] = useState('')
   const employeeOptions = people.filter((person) => person.role === 'EMPLOYEE')
   const money = (amount, code = currency) => new Intl.NumberFormat('en-IN', {
     style: 'currency', currency: code, minimumFractionDigits: 2,
@@ -1779,6 +1782,15 @@ function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = 
     setError('')
     try { await api(`/payroll/settlements/${settlement.id}/lines/${line.id}`, { method: 'DELETE' }); refresh() }
     catch (failure) { setError(failure.message) }
+  }
+
+  async function editLine(event, settlement, line) {
+    event.preventDefault(); setError('')
+    const values = Object.fromEntries(new FormData(event.currentTarget)); values.amount = Number(values.amount)
+    try {
+      await api(`/payroll/settlements/${settlement.id}/lines/${line.id}`, { method: 'PATCH', body: values })
+      setEditingLineId(''); refresh()
+    } catch (failure) { setError(failure.message) }
   }
 
   return <>
@@ -1830,7 +1842,15 @@ function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = 
           <p className="muted">{settlement.gratuityNote}</p>
           <Table headings={['Type','Line','Amount','Reason','Action']} empty="No notice or manual lines." rows={settlement.lines.map((line) => ({ id: line.id,
             cells: [line.lineType.toLowerCase(), line.name, `${line.lineType === 'DEDUCTION' ? '−' : '+'}${money(line.amount, settlement.currency)}`, line.reason,
-              settlement.status === 'DRAFT' ? <button className="text-button danger" onClick={() => removeLine(settlement, line)}>Remove</button> : '—'] }))} />
+              settlement.status === 'DRAFT' ? <>{editingLineId === line.id ? <button className="text-button" onClick={() => setEditingLineId('')}>Cancel</button> : <button className="text-button" onClick={() => setEditingLineId(line.id)}>Edit</button>}{line.sourceAdvanceId ? <span className="muted"> · linked balance</span> : <button className="text-button danger" onClick={() => removeLine(settlement, line)}>Remove</button>}</> : '—'] }))} />
+          {settlement.status === 'DRAFT' && settlement.lines.filter((line) => editingLineId === line.id).map((line) => <form className="panel-form" key={`edit-${line.id}`} onSubmit={(event) => editLine(event, settlement, line)}>
+            <h4>Edit {line.sourceAdvanceId ? 'advance recovery' : 'settlement line'}</h4><div className="form-grid">
+              <Field label="Line name"><input name="name" maxLength={120} defaultValue={line.name} required /></Field>
+              <Field label="Amount"><input name="amount" type="number" min="0.01" step="0.01" defaultValue={line.amount} required /></Field>
+              <Field label="Reason"><input name="reason" maxLength={500} defaultValue={line.reason} required /></Field>
+            </div><button className="secondary" type="submit">Save line changes</button>
+            {line.sourceAdvanceId && <p className="muted">You can reduce this recovery. Any balance not recovered by the paid settlement remains recorded as outstanding; the recovery cannot exceed the current balance.</p>}
+          </form>)}
           {settlement.status === 'DRAFT' && <form className="panel-form" onSubmit={(event) => addLine(event, settlement)}>
             <h4>Add manual earning or recovery</h4><div className="form-grid">
               <Field label="Line type"><select name="lineType"><option value="EARNING">Earning</option><option value="DEDUCTION">Deduction / recovery</option></select></Field>
@@ -1852,12 +1872,72 @@ function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = 
           }}>Print / Save final payslip as PDF</button>}
         </div>
       </div>)}
-      <p className="muted">Outstanding advances and loans can be entered as recovery lines now. They will become automatic when the advances and loans feature is built. Past paid payroll runs are not changed by offboarding.</p>
+      <p className="muted">Outstanding advance and loan balances are added automatically as linked recovery lines. You can edit each amount up to the outstanding balance. Paid settlement recoveries update the remaining balance.</p>
     </Panel>
   </>
 }
 
-function PayrollPage({ settings, runs, people, user, settlements, leaveEncashment, gratuityConfig, refresh }) {
+function PayrollEmployeeExtrasPanel({ people, advances = [], bonuses = [], currency = 'INR', refresh }) {
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const employees = people.filter((person) => ['MANAGER', 'EMPLOYEE'].includes(person.role))
+  const money = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(Number(amount || 0))
+  async function addAdvance(event) {
+    event.preventDefault(); setError(''); setMessage('')
+    const body = Object.fromEntries(new FormData(event.currentTarget)); body.amount = Number(body.amount); body.installments = Number(body.installments)
+    try {
+      await api('/payroll/advances', { method: 'POST', body }); event.currentTarget.reset()
+      setMessage('Advance or loan saved. Its fixed repayment is now a managed payroll deduction rule.'); refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+  async function addBonus(event) {
+    event.preventDefault(); setError(''); setMessage('')
+    const body = Object.fromEntries(new FormData(event.currentTarget)); body.amount = Number(body.amount)
+    try {
+      await api('/payroll/bonuses', { method: 'POST', body }); event.currentTarget.reset()
+      setMessage('Bonus scheduled for the selected payroll month.'); refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+  async function removeBonus(bonus) {
+    setError(''); setMessage('')
+    try { await api(`/payroll/bonuses/${bonus.id}`, { method: 'DELETE' }); setMessage('Pending bonus removed.'); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+  return <Panel title="Bonuses, advances and loans" description="Schedule a named one-off bonus, or record an employee advance or loan with fixed monthly recovery installments.">
+    {error && <p className="feedback error" role="alert">{error}</p>}{message && <p className="feedback success">{message}</p>}
+    <div className="panel-inset"><h3>Schedule a bonus</h3>
+      <form className="panel-form" onSubmit={addBonus}><div className="form-grid">
+        <Field label="Employee"><select name="employeeId" required defaultValue=""><option value="" disabled>Choose an employee</option>{employees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
+        <Field label="Payroll month"><select name="periodMonth" defaultValue={String(new Date().getMonth() + 1)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
+        <Field label="Payroll year"><input name="periodYear" type="number" min="2020" max="2100" defaultValue={new Date().getFullYear()} required /></Field>
+        <Field label="Payslip line name"><input name="name" maxLength={120} required placeholder="Quarterly performance bonus" /></Field>
+        <Field label="Amount"><input name="amount" type="number" min="0.01" step="0.01" required /></Field>
+        <Field label="Reason"><input name="reason" maxLength={500} required /></Field>
+      </div><button className="secondary" type="submit" disabled={!employees.length}>Schedule bonus</button></form>
+      <p className="muted">Bonus tax treatment is not calculated here. Confirm withholding and statutory treatment with your CA. A bonus must be scheduled before the payroll draft for that month is created.</p>
+      <Table headings={['Employee','Period','Payslip line','Amount','Status','Action']} empty="No bonuses have been scheduled." rows={bonuses.map((bonus) => ({ id: bonus.id,
+        cells: [bonus.employeeName, new Date(bonus.periodYear, bonus.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), bonus.name,
+          money(bonus.amount), bonus.status.toLowerCase(), bonus.status === 'PENDING' ? <button className="text-button danger" onClick={() => removeBonus(bonus)}>Remove</button> : 'Included in payroll'] }))} />
+    </div>
+    <div className="panel-inset"><h3>Record an employee advance or loan</h3>
+      <form className="panel-form" onSubmit={addAdvance}><div className="form-grid">
+        <Field label="Employee"><select name="employeeId" required defaultValue=""><option value="" disabled>Choose an employee</option>{employees.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
+        <Field label="Type"><select name="type"><option value="ADVANCE">Salary advance</option><option value="LOAN">Loan</option></select></Field>
+        <Field label="Name"><input name="name" maxLength={120} required placeholder="Emergency advance" /></Field>
+        <Field label="Principal amount"><input name="amount" type="number" min="0.01" step="0.01" required /></Field>
+        <Field label="First recovery month"><input name="firstRecoveryMonth" type="month" defaultValue={new Date().toISOString().slice(0, 7)} required /></Field>
+        <Field label="Number of monthly installments"><input name="installments" type="number" min="1" max="120" step="1" defaultValue="3" required /></Field>
+      </div><button className="secondary" type="submit" disabled={!employees.length}>Save recovery schedule</button></form>
+      <Table headings={['Employee','Type','Advance / loan','Original','Monthly installment','Recovered','Balance','Status']} empty="No advances or loans recorded." rows={advances.map((advance) => ({ id: advance.id,
+        cells: [advance.employeeName, advance.type.toLowerCase(), advance.name, money(advance.principalAmount), money(advance.monthlyInstallment),
+          `${advance.installmentsRecovered}/${advance.installmentCount}`, money(advance.outstandingBalance), advance.status.toLowerCase()] }))} />
+      <p className="muted">The final installment is adjusted for rounding. A draft includes the scheduled installment as a named employee-deduction rule line. When the run is marked paid, the remaining balance updates. Unpaid balances are added to the employee’s full and final settlement.</p>
+    </div>
+  </Panel>
+}
+
+function PayrollPage({ settings, runs, people, user, settlements, leaveEncashment, gratuityConfig,
+                      advances = [], bonuses = [], refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
@@ -1977,6 +2057,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
       profile={{ salaryAmount: ownerRevisions[0]?.monthlyAmount ?? null, salaryCurrency: config.currency || 'INR', payFrequency: 'MONTHLY' }}
       revisions={ownerRevisions} components={ownerComponents} refresh={refresh} />}
     <BankDetailsPanel employees={people} owner />
+    <PayrollEmployeeExtrasPanel people={people} advances={advances} bonuses={bonuses} currency={config.currency || 'INR'} refresh={refresh} />
     <Panel title="Monthly pay components" description="For an employee without salary revisions, configure their starting recurring components here. Later changes belong in the employee HR record’s effective-dated salary revision.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
         <Field label="Employee"><select value={selectedEmployee} onChange={(event) => setSelectedEmployee(event.target.value)} required><option value="">Choose an employee</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
@@ -2009,7 +2090,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
         <p className="muted">A new draft copies the original payroll calculation so you can make the correction. The previous payslip stays available and is marked superseded after the revision is paid.</p><Field label="Reason for correction"><input name="reason" maxLength="500" required placeholder="Explain what must be corrected" /></Field>
       </ActionForm>}
       {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Statutory wages (confirm with CA) {item.statutoryWages == null ? '—' : `${config.currency} ${Number(item.statutoryWages).toFixed(2)}`} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
-        {item.adjustmentLines?.length > 0 && <div className="panel-inset"><h4>Net pay adjustments</h4>{item.adjustmentLines.map((line) => <p key={line.id}>{line.name} · {line.lineType.toLowerCase()} · Original: {new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} · Impact {config.currency} {Number(line.impact).toFixed(2)} · {line.reason}</p>)}</div>}
+        {item.adjustmentLines?.length > 0 && <div className="panel-inset"><h4>Net pay adjustments</h4>{item.adjustmentLines.map((line) => <p key={line.id}>{line.name} · {line.lineType.toLowerCase()}{line.originalRunId ? ` · Original: ${new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}` : ''} · Impact {config.currency} {Number(line.impact).toFixed(2)} · {line.reason}</p>)}</div>}
         {item.deductionsOverLimit && <p className="feedback warning">Employee deductions exceed the configured {config.employeeDeductionWarningPercent}% of gross earned warning threshold. Review the deductions; approval remains available.</p>}
         {[...(item.deductionLines || []), ...(item.employerContributionLines || [])].map((line) => <div className="panel-inset" key={line.id}><strong>{line.name}</strong><p>{line.category === 'employer_contribution' ? 'Employer contribution; not deducted from pay' : 'Employee deduction'} · {line.valueType === 'percentage' ? `${line.value}% of ${line.basedOn?.replaceAll('_', ' ')}` : 'Fixed amount'} · {line.roundingMode === 'CEILING_RUPEE' ? 'whole-rupee ceiling' : '2-decimal half-up'} · Calculated {config.currency} {Number(line.calculatedAmount).toFixed(2)} · Current {config.currency} {Number(line.amount).toFixed(2)}{line.adjustmentReason ? ` · Adjustment: ${line.adjustmentReason}` : ''}</p>
           {selectedRunStatus === 'DRAFT' && <ActionForm className="inline-form" button="Save line adjustment" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}/rule-lines/${line.id}`, { method: 'PATCH', body: { amount: Number(body.amount), reason: body.reason } })}>
@@ -2188,7 +2269,7 @@ function PayslipsPage({ slips, settlements = [] }) {
     {selected.revision > 1 && <p className="feedback success">Revised payslip · Revision {selected.revision}{selected.revisionDate ? ` · ${formatDate(selected.revisionDate)}` : ''}{selected.revisionReason ? ` · ${selected.revisionReason}` : ''}</p>}{selected.runStatus === 'SUPERSEDED' && <p className="feedback warning">This older payslip has been superseded. The latest paid revision is shown by default.</p>}
     <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p>{selected.statutoryWages != null && <p>Statutory wages (confirm with CA) <strong>{selected.currency} {Number(selected.statutoryWages).toFixed(2)}</strong></p>}<h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p>
       {selected.deductionLines?.length > 0 && <><h3>Additional named deductions</h3>{selected.deductionLines.map((line) => <p key={line.id}>{line.name} <strong>{selected.currency} {Number(line.amount).toFixed(2)}</strong></p>)}</>}
-      {selected.adjustmentLines?.length > 0 && <><h3>Net pay adjustments</h3>{selected.adjustmentLines.map((line) => <p key={line.id}>{line.name} ({line.lineType.toLowerCase()}, original {new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}) <strong>{selected.currency} {Number(line.impact).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}</>}
+    {selected.adjustmentLines?.length > 0 && <><h3>Net pay adjustments</h3>{selected.adjustmentLines.map((line) => <p key={line.id}>{line.name} ({line.lineType.toLowerCase()}{line.originalRunId ? `, original ${new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}` : ''}) <strong>{selected.currency} {Number(line.impact).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}</>}
       {selected.employerContributionLines?.length > 0 && <><h3>Employer contributions (not deducted from your pay)</h3>{selected.employerContributionLines.map((line) => <p key={line.id}>{line.name} <strong>{selected.currency} {Number(line.amount).toFixed(2)}</strong></p>)}</>}
       <h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
     <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>

@@ -155,6 +155,7 @@ class PayrollService {
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
+    private final PayrollExtrasService payrollExtras;
 
     PayrollService(AccountRepository accounts, AttendanceRecordRepository attendanceRecords,
                    AttendanceMonthRepository attendanceMonths, AttendanceEditHistoryRepository attendanceHistory,
@@ -166,7 +167,8 @@ class PayrollService {
                    PayrollAdjustmentRepository payrollAdjustments,
                    EmployeeSalaryRevisionRepository salaryRevisions,
                    EmployeeSalaryRevisionComponentRepository salaryRevisionComponents,
-                   EmployeeSalaryRevisionArrearRepository salaryRevisionArrears) {
+                   EmployeeSalaryRevisionArrearRepository salaryRevisionArrears,
+                   PayrollExtrasService payrollExtras) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -185,6 +187,7 @@ class PayrollService {
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
+        this.payrollExtras = payrollExtras;
     }
 
     List<AttendanceRecord> attendance(HrService.Person actor, int year, int month) {
@@ -568,6 +571,7 @@ class PayrollService {
         if (config.ownerSalaryEnabled() && configured.stream().noneMatch(employee -> actor.id().equals(employee.id())))
             throw badRequest("Owner salary is enabled. Record the Owner’s first effective-dated salary before creating this payroll draft.");
         if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee, Manager, or opted-in Company Owner before creating a payroll run.");
+        payrollExtras.validateBonusesForRun(actor.companyId(), period, configured.stream().map(PayEmployee::id).toList());
         String runId = UUID.randomUUID().toString();
         PayrollRunEntity payrollRun = new PayrollRunEntity();
         payrollRun.setId(runId); payrollRun.setCompanyId(actor.companyId()); payrollRun.setPeriodYear(year);
@@ -575,6 +579,7 @@ class PayrollService {
         payrollRun.setCreatedBy(actor.id()); payrollRun.setCreatedAt(OffsetDateTime.now()); payrollRun.setNeedsRecalculation(false);
         payrollRun.setRevision(1); payrollRun.setUpdatedAt(OffsetDateTime.now());
         payrollRuns.save(payrollRun);
+        payrollExtras.prepareRecoveryRules(actor.companyId(), period);
         for (PayEmployee employee : configured) {
             SalarySchedule salary = employee.salarySchedule();
             BigDecimal earning = salary.recurringEarnings();
@@ -606,6 +611,7 @@ class PayrollService {
                     config.statutoryRoundingMode());
             net = money(net.subtract(ruleTotals.employeeDeductions()));
             if (net.signum() < 0) throw badRequest("Payroll deductions create negative net pay for " + employee.name() + ". Review the rule lines.");
+            net = money(net.add(payrollExtras.applyBonusesToDraft(actor, payrollRun, item, period)));
             item.setNetPay(net); payrollRunItems.save(item);
             applyPendingArrearsToRun(actor, payrollRun, item, period);
         }
@@ -667,6 +673,8 @@ class PayrollService {
         PayrollRun run = run(actor.companyId(), runId);
         if (!"DRAFT".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be edited.");
         PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
+        if (payrollExtras.isManagedAdvanceRuleLine(actor.companyId(), lineId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This deduction line follows the saved advance or loan installment schedule and cannot be manually changed.");
         deductionRules.adjustLine(actor, runId, employeeId, lineId, input);
         PayrollDeductionRulesService.Totals totals = deductionRules.totals(actor.companyId(), stored.getId());
         BigDecimal net = calculateNetAfterRuleDeductions(stored, totals.employeeDeductions());
@@ -682,13 +690,17 @@ class PayrollService {
         PayrollRunEntity targetRun = storedRun(actor.companyId(), runId);
         if (!"DRAFT".equals(targetRun.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Adjustments can be added only to a draft payroll run.");
         if (input == null) throw badRequest("Provide adjustment details.");
-        PayrollRunEntity originalRun = storedRun(actor.companyId(), clean(input.originalRunId(), 36));
-        if (!List.of("PAID", "SUPERSEDED").contains(originalRun.getStatus())) throw badRequest("Choose an already paid payroll run as the original reference.");
         YearMonth targetPeriod = YearMonth.of(targetRun.getPeriodYear(), targetRun.getPeriodMonth());
-        YearMonth originalPeriod = YearMonth.of(originalRun.getPeriodYear(), originalRun.getPeriodMonth());
-        if (!originalPeriod.isBefore(targetPeriod)) throw badRequest("The original payroll period must be earlier than this adjustment period.");
         String type = input.lineType() == null ? "" : input.lineType().strip().toUpperCase(Locale.ROOT);
-        if (!List.of("ARREARS", "RECOVERY", "CORRECTION").contains(type)) throw badRequest("Choose arrears, recovery, or correction.");
+        if (!List.of("ARREARS", "RECOVERY", "CORRECTION", "REIMBURSEMENT").contains(type))
+            throw badRequest("Choose arrears, recovery, correction, or reimbursement.");
+        PayrollRunEntity originalRun = null;
+        if (!"REIMBURSEMENT".equals(type)) {
+            originalRun = storedRun(actor.companyId(), clean(input.originalRunId(), 36));
+            if (!List.of("PAID", "SUPERSEDED").contains(originalRun.getStatus())) throw badRequest("Choose an already paid payroll run as the original reference.");
+            YearMonth originalPeriod = YearMonth.of(originalRun.getPeriodYear(), originalRun.getPeriodMonth());
+            if (!originalPeriod.isBefore(targetPeriod)) throw badRequest("The original payroll period must be earlier than this adjustment period.");
+        }
         if (input.amount() == null || input.amount().signum() == 0 || input.amount().scale() > 2
                 || (!"CORRECTION".equals(type) && input.amount().signum() < 0))
             throw badRequest("Enter a non-zero amount with up to two decimal places. Arrears and recovery amounts must be positive.");
@@ -697,10 +709,10 @@ class PayrollService {
         if (name == null) throw badRequest("Enter a name for the payslip adjustment line.");
         if (reason == null) throw badRequest("Enter a reason for the payslip adjustment.");
         PayrollRunItemEntity targetItem = storedItem(actor.companyId(), runId, employeeId);
-        payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), originalRun.getId(), employeeId)
+        if (originalRun != null) payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), originalRun.getId(), employeeId)
                 .orElseThrow(() -> badRequest("The employee must have a payslip in the original payroll run."));
         BigDecimal impact = switch (type) {
-            case "ARREARS" -> input.amount();
+            case "ARREARS", "REIMBURSEMENT" -> input.amount();
             case "RECOVERY" -> input.amount().negate();
             default -> input.amount();
         };
@@ -710,13 +722,13 @@ class PayrollService {
         PayrollAdjustmentEntity adjustment = new PayrollAdjustmentEntity();
         adjustment.setId(UUID.randomUUID().toString()); adjustment.setCompanyId(actor.companyId());
         adjustment.setRunId(runId); adjustment.setRunItemId(targetItem.getId()); adjustment.setEmployeeId(employeeId);
-        adjustment.setOriginalRunId(originalRun.getId()); adjustment.setLineType(type); adjustment.setName(name);
+        adjustment.setOriginalRunId(originalRun == null ? null : originalRun.getId()); adjustment.setLineType(type); adjustment.setName(name);
         adjustment.setAmount(money(input.amount().abs())); adjustment.setImpact(impact); adjustment.setReason(reason);
         adjustment.setCreatedBy(actor.id()); adjustment.setCreatedAt(now); payrollAdjustments.save(adjustment);
         targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(actor.companyId(), runId);
         audit(actor, HrService.AuditAction.PAYROLL_ADJUSTMENT_ADDED, adjustment.getId(), name,
                 "employee=" + employeeId + "; type=" + type + "; amount=" + money(input.amount().abs())
-                        + "; impact=" + impact + "; originalRun=" + originalRun.getId() + "; reason=" + reason);
+                        + "; impact=" + impact + "; originalRun=" + (originalRun == null ? "none" : originalRun.getId()) + "; reason=" + reason);
         return item(actor.companyId(), runId, employeeId);
     }
 
@@ -752,6 +764,7 @@ class PayrollService {
                 previous.setSupersededAt(now); previous.setUpdatedAt(now); payrollRuns.save(previous);
             }
         }
+        payrollExtras.payrollRunPaid(actor.companyId(), runId);
         return run(actor.companyId(), runId);
     }
 
@@ -1508,7 +1521,8 @@ class PayrollService {
     private List<AdjustmentLine> adjustmentLines(String companyId, PayrollRunItemEntity item) {
         return payrollAdjustments.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(companyId, item.getId()).stream()
                 .map(adjustment -> {
-                    PayrollRunEntity original = payrollRuns.findByIdAndCompanyId(adjustment.getOriginalRunId(), companyId).orElse(null);
+                    PayrollRunEntity original = adjustment.getOriginalRunId() == null ? null
+                            : payrollRuns.findByIdAndCompanyId(adjustment.getOriginalRunId(), companyId).orElse(null);
                     return new AdjustmentLine(adjustment.getId(), adjustment.getEmployeeId(), adjustment.getOriginalRunId(),
                             original == null ? 0 : original.getPeriodYear(), original == null ? 0 : original.getPeriodMonth(),
                             adjustment.getLineType(), adjustment.getName(), adjustment.getAmount(), adjustment.getImpact(),
