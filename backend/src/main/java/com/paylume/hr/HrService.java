@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.entity.CompanyAuditEventEntity;
@@ -96,8 +97,9 @@ class HrService {
 
     @org.springframework.context.annotation.Bean
     ApplicationRunner initializeOwner(@Value("${app.owner.email}") String email,
-                                      @Value("${app.owner.password}") String password) {
-        return (ApplicationArguments args) -> {
+                                      @Value("${app.owner.password}") String password,
+                                      TransactionTemplate transactionTemplate) {
+        return (ApplicationArguments args) -> transactionTemplate.executeWithoutResult(status -> {
             List<OwnerAccount> owners = jpa.sql("SELECT c.id AS company_id, a.email FROM companies c JOIN accounts a ON a.company_id = c.id AND a.role = 'COMPANY_ADMIN' WHERE c.owner_email_domain IS NULL")
                     .query(OwnerAccount.class).list();
             for (OwnerAccount owner : owners) {
@@ -115,7 +117,7 @@ class HrService {
                     .query(Long.class).single() == 0) {
                 createAccount(OWNER_ID, null, null, "Platform owner", email, password, Role.OWNER);
             }
-        };
+        });
     }
 
     List<Company> companies() {
@@ -178,6 +180,7 @@ class HrService {
         return person;
     }
 
+    @Transactional
     List<Person> people(Person admin) {
         jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE company_id = :company AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
                 .param("company", admin.companyId()).update();
@@ -835,6 +838,7 @@ class HrService {
         leaveRequests.save(request);
     }
 
+    @Transactional
     void changePassword(Person person, String current, String replacement) {
         String stored = jpa.sql("SELECT password_hash FROM accounts WHERE id = :id")
                 .param("id", person.id()).query(String.class).single();
