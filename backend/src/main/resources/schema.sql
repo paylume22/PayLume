@@ -288,6 +288,8 @@ ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_tan VARCHAR(10);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS registered_address VARCHAR(500);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_establishment_code VARCHAR(40);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_code VARCHAR(40);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS owner_salary_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS owner_salary_start_date DATE;
 
 CREATE TABLE IF NOT EXISTS employee_payroll_details (
     employee_id VARCHAR(36) PRIMARY KEY,

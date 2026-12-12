@@ -34,12 +34,14 @@ class PayrollController {
                            @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal employeeDeductionWarningPercent,
                            String statutoryRoundingMode, @Size(max = 10) String companyPan, @Size(max = 10) String companyTan,
                            @Size(max = 500) String registeredAddress, @Size(max = 40) String pfEstablishmentCode,
-                           @Size(max = 40) String esiCode) {
+                           @Size(max = 40) String esiCode, Boolean ownerSalaryEnabled,
+                           LocalDate ownerSalaryStartDate) {
         PayrollService.SettingsInput toInput() {
             return new PayrollService.SettingsInput(legalName, stateCode, currency, lopDayDivisor, ptEnabled,
                     ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEnabled, lwfEmployeeAmount,
                     lwfEmployerAmount, lwfDeductionMonth, employeeDeductionWarningPercent, statutoryRoundingMode,
-                    companyPan, companyTan, registeredAddress, pfEstablishmentCode, esiCode);
+                    companyPan, companyTan, registeredAddress, pfEstablishmentCode, esiCode,
+                    ownerSalaryEnabled, ownerSalaryStartDate);
         }
     }
     record ComponentRequest(@Size(max = 100) String name, String componentType,

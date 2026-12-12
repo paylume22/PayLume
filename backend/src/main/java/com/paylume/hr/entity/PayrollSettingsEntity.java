@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
 import org.hibernate.annotations.DynamicInsert;
 
 @Entity
@@ -28,6 +29,10 @@ public class PayrollSettingsEntity {
     private String pfEstablishmentCode;
     @Column(name = "esi_code")
     private String esiCode;
+    @Column(name = "owner_salary_enabled", nullable = false)
+    private Boolean ownerSalaryEnabled;
+    @Column(name = "owner_salary_start_date")
+    private LocalDate ownerSalaryStartDate;
     @Column(name = "state_code", nullable = false)
     private String stateCode;
     @Column(name = "currency", nullable = false)
@@ -73,6 +78,10 @@ public class PayrollSettingsEntity {
     public void setPfEstablishmentCode(String pfEstablishmentCode) { this.pfEstablishmentCode = pfEstablishmentCode; }
     public String getEsiCode() { return esiCode; }
     public void setEsiCode(String esiCode) { this.esiCode = esiCode; }
+    public Boolean getOwnerSalaryEnabled() { return ownerSalaryEnabled; }
+    public void setOwnerSalaryEnabled(Boolean ownerSalaryEnabled) { this.ownerSalaryEnabled = ownerSalaryEnabled; }
+    public LocalDate getOwnerSalaryStartDate() { return ownerSalaryStartDate; }
+    public void setOwnerSalaryStartDate(LocalDate ownerSalaryStartDate) { this.ownerSalaryStartDate = ownerSalaryStartDate; }
     public String getStateCode() { return stateCode; }
     public void setStateCode(String stateCode) { this.stateCode = stateCode; }
     public String getCurrency() { return currency; }

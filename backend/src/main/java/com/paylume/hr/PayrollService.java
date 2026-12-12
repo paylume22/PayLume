@@ -55,13 +55,15 @@ class PayrollService {
                     BigDecimal ptFebruaryAmount, boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
                     BigDecimal lwfEmployerAmount, int lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
                     String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
-                    String pfEstablishmentCode, String esiCode) {}
+                    String pfEstablishmentCode, String esiCode, boolean ownerSalaryEnabled,
+                    LocalDate ownerSalaryStartDate) {}
     record SettingsInput(String legalName, String stateCode, String currency, BigDecimal lopDayDivisor,
                          Boolean ptEnabled, BigDecimal ptSalaryThreshold, BigDecimal ptMonthlyAmount,
                          BigDecimal ptFebruaryAmount, Boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
                          BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
                          String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
-                         String pfEstablishmentCode, String esiCode) {}
+                         String pfEstablishmentCode, String esiCode, Boolean ownerSalaryEnabled,
+                         LocalDate ownerSalaryStartDate) {}
     record AttendanceRecord(String id, String employeeId, String employeeName, LocalDate workDate,
                             LocalTime checkIn, LocalTime checkOut, String status, String note,
                             OffsetDateTime updatedAt, String source, String confirmedBy, OffsetDateTime confirmedAt) {}
@@ -468,8 +470,13 @@ class PayrollService {
                 : input.statutoryRoundingMode().strip().toUpperCase(Locale.ROOT);
         if (!List.of(StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS, StatutoryPayrollRules.ROUND_CEILING_RUPEE).contains(roundingMode))
             throw badRequest("Choose a supported statutory rounding mode.");
+        boolean ownerSalaryEnabled = Boolean.TRUE.equals(input.ownerSalaryEnabled());
+        if (ownerSalaryEnabled && (input.ownerSalaryStartDate() == null || input.ownerSalaryStartDate().isAfter(LocalDate.now(BUSINESS_ZONE))))
+            throw badRequest("Enter a Company Owner salary start date on or before today before enabling Owner salary.");
         ensureSettings(actor.companyId());
         PayrollSettingsEntity settings = payrollSettings.findById(actor.companyId()).orElseThrow(() -> notFound("Payroll settings not found."));
+        boolean ownerSalarySettingChanged = !java.util.Objects.equals(Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), ownerSalaryEnabled)
+                || (input.ownerSalaryStartDate() != null && !java.util.Objects.equals(settings.getOwnerSalaryStartDate(), input.ownerSalaryStartDate()));
         boolean companyDetailsChanged = !java.util.Objects.equals(settings.getLegalName(), clean(input.legalName(), 160))
                 || !java.util.Objects.equals(settings.getCompanyPan(), companyPan)
                 || !java.util.Objects.equals(settings.getCompanyTan(), companyTan)
@@ -478,6 +485,8 @@ class PayrollService {
                 || !java.util.Objects.equals(settings.getPfEstablishmentCode(), pfEstablishmentCode)
                 || !java.util.Objects.equals(settings.getEsiCode(), esiCode);
         settings.setLegalName(clean(input.legalName(), 160)); settings.setStateCode(state); settings.setCurrency(currency);
+        settings.setOwnerSalaryEnabled(ownerSalaryEnabled);
+        if (input.ownerSalaryStartDate() != null) settings.setOwnerSalaryStartDate(input.ownerSalaryStartDate());
         settings.setCompanyPan(companyPan); settings.setCompanyTan(companyTan); settings.setRegisteredAddress(registeredAddress);
         settings.setPfEstablishmentCode(pfEstablishmentCode); settings.setEsiCode(esiCode);
         settings.setLopDayDivisor(input.lopDayDivisor()); settings.setPtEnabled(Boolean.TRUE.equals(input.ptEnabled()));
@@ -494,6 +503,8 @@ class PayrollService {
         payrollSettings.save(settings);
         if (companyDetailsChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
                 actor.companyId(), "Company payroll details", "Company identifiers or registered details updated; sensitive values omitted.");
+        if (ownerSalarySettingChanged) audit(actor, HrService.AuditAction.OWNER_SALARY_SETTING_UPDATED,
+                actor.id(), "Owner salary participation", "enabled=" + ownerSalaryEnabled + "; start date=" + settings.getOwnerSalaryStartDate());
         return loadSettings(actor.companyId());
     }
 
@@ -508,26 +519,36 @@ class PayrollService {
         ensureSettings(actor.companyId());
         if (payrollRuns.existsByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll run already exists for this month.");
+        Settings config = loadSettings(actor.companyId());
         Map<String, EmployeeProfileEntity> profiles = employeeProfiles.findAllByCompanyId(actor.companyId()).stream()
                 .collect(java.util.stream.Collectors.toMap(EmployeeProfileEntity::getEmployeeId, profile -> profile));
         List<PayEmployee> employees = accounts.findAllByCompanyId(actor.companyId()).stream()
-                .filter(employee -> List.of("MANAGER", "EMPLOYEE").contains(employee.getRole()))
+                .filter(employee -> List.of("MANAGER", "EMPLOYEE").contains(employee.getRole())
+                        || (config.ownerSalaryEnabled() && "COMPANY_ADMIN".equals(employee.getRole())
+                        && actor.id().equals(employee.getId())))
                 .filter(employee -> List.of("ACTIVE", "ON_LEAVE").contains(employee.getEmploymentStatus()))
-                .filter(employee -> employee.getStartDate() == null || !employee.getStartDate().isAfter(period.atEndOfMonth()))
+                .filter(employee -> {
+                    LocalDate employmentStart = "COMPANY_ADMIN".equals(employee.getRole())
+                            ? config.ownerSalaryStartDate() : employee.getStartDate();
+                    return employmentStart == null || !employmentStart.isAfter(period.atEndOfMonth());
+                })
                 .filter(employee -> employee.getEndDate() == null || !employee.getEndDate().isBefore(period.atDay(1)))
                 .map(employee -> {
                     EmployeeProfileEntity profile = profiles.get(employee.getId());
                     BigDecimal legacySalary = profile == null ? null : profile.getSalaryAmount();
                     String legacyFrequency = profile == null ? null : profile.getPayFrequency();
                     SalarySchedule schedule = salarySchedule(actor.companyId(), employee.getId(), period, legacySalary, legacyFrequency);
+                    LocalDate employmentStart = "COMPANY_ADMIN".equals(employee.getRole())
+                            ? config.ownerSalaryStartDate() : employee.getStartDate();
                     return new PayEmployee(employee.getId(), employee.getName(), employee.getEmail(), employee.getEmploymentStatus(),
-                            employee.getStartDate(), employee.getEndDate(), schedule.baseSalary(), schedule.payFrequency(), schedule);
+                            employmentStart, employee.getEndDate(), schedule.baseSalary(), schedule.payFrequency(), schedule);
                 }).sorted(java.util.Comparator.comparing(PayEmployee::name)).toList();
         List<PayEmployee> configured = employees.stream().filter(employee -> employee.salaryAmount() != null
                 && employee.salaryAmount().signum() > 0 && employee.payFrequency() != null
                 && employee.payFrequency().toUpperCase(Locale.ROOT).startsWith("MONTH")).toList();
-        if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee or Manager before creating a payroll run.");
-        Settings config = loadSettings(actor.companyId());
+        if (config.ownerSalaryEnabled() && configured.stream().noneMatch(employee -> actor.id().equals(employee.id())))
+            throw badRequest("Owner salary is enabled. Record the Owner’s first effective-dated salary before creating this payroll draft.");
+        if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee, Manager, or opted-in Company Owner before creating a payroll run.");
         String runId = UUID.randomUUID().toString();
         PayrollRunEntity payrollRun = new PayrollRunEntity();
         payrollRun.setId(runId); payrollRun.setCompanyId(actor.companyId()); payrollRun.setPeriodYear(year);
@@ -786,14 +807,14 @@ class PayrollService {
 
     List<SalaryRevision> salaryRevisions(HrService.Person actor, String employeeId) {
         requireSalaryOwnerOrSelf(actor, employeeId);
-        requireCompanyEmployee(actor, employeeId);
+        if (!isOwnerSelf(actor, employeeId)) requireCompanyEmployee(actor, employeeId);
         return salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(actor.companyId(), employeeId)
                 .stream().map(this::toSalaryRevision).toList();
     }
 
     SalaryCurrent currentSalary(HrService.Person actor, String employeeId) {
         requireSalaryOwnerOrSelf(actor, employeeId);
-        requireCompanyEmployee(actor, employeeId);
+        if (!isOwnerSelf(actor, employeeId)) requireCompanyEmployee(actor, employeeId);
         String companyCurrency = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getCurrency).orElse("INR");
         return salaryRevisions.findTopByCompanyIdAndEmployeeIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
                         actor.companyId(), employeeId, LocalDate.now(BUSINESS_ZONE))
@@ -809,14 +830,14 @@ class PayrollService {
 
     SalaryRevisionPreview previewSalaryRevision(HrService.Person actor, String employeeId, SalaryRevisionInput input) {
         requireCompanyOwner(actor);
-        requireCompanyEmployee(actor, employeeId);
+        requireSalaryTarget(actor, employeeId, true);
         return calculateSalaryRevisionPreview(actor.companyId(), employeeId, validateSalaryRevisionInput(actor.companyId(), employeeId, input));
     }
 
     @Transactional
     SalaryRevision createSalaryRevision(HrService.Person actor, String employeeId, SalaryRevisionInput input) {
         requireCompanyOwner(actor);
-        requireCompanyEmployee(actor, employeeId);
+        requireSalaryTarget(actor, employeeId, true);
         SalaryRevisionInput normalized = validateSalaryRevisionInput(actor.companyId(), employeeId, input);
         if (salaryRevisions.existsByCompanyIdAndEmployeeIdAndEffectiveFrom(actor.companyId(), employeeId, normalized.effectiveFrom()))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A salary revision already exists for this effective date.");
@@ -1142,7 +1163,8 @@ class PayrollService {
                 settings.getEmployeeDeductionWarningPercent() == null ? new BigDecimal("50") : settings.getEmployeeDeductionWarningPercent(),
                 settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode(),
                 settings.getCompanyPan(), settings.getCompanyTan(), settings.getRegisteredAddress(),
-                settings.getPfEstablishmentCode(), settings.getEsiCode());
+                settings.getPfEstablishmentCode(), settings.getEsiCode(),
+                Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), settings.getOwnerSalaryStartDate());
     }
 
     private void ensureSettings(String companyId) {
@@ -1229,6 +1251,23 @@ class PayrollService {
         AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
         if (employee == null || !List.of("MANAGER", "EMPLOYEE").contains(employee.getRole()))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found.");
+    }
+
+    private boolean isOwnerSelf(HrService.Person actor, String employeeId) {
+        return actor.role() == HrService.Role.COMPANY_ADMIN && actor.id().equals(employeeId);
+    }
+
+    private void requireSalaryTarget(HrService.Person actor, String employeeId, boolean requireOwnerSalaryEnabled) {
+        if (isOwnerSelf(actor, employeeId)) {
+            if (requireOwnerSalaryEnabled) {
+                PayrollSettingsEntity config = payrollSettings.findById(actor.companyId())
+                        .orElseThrow(() -> notFound("Payroll settings not found."));
+                if (!Boolean.TRUE.equals(config.getOwnerSalaryEnabled()) || config.getOwnerSalaryStartDate() == null)
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Enable “I also receive a salary” and set the salary start date first.");
+            }
+            return;
+        }
+        requireCompanyEmployee(actor, employeeId);
     }
 
     private PayrollRunEntity storedRun(String companyId, String runId) {

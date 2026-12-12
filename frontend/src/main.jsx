@@ -33,7 +33,7 @@ const routes = {
 }
 const sections = {
   OWNER: ['companies'],
-  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll'],
+  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll', 'payslips'],
   MANAGER: ['holidays', 'leave', 'reviews', 'people', 'attendance', 'payslips'],
   EMPLOYEE: ['holidays', 'leave', 'attendance', 'payslips'],
 }
@@ -1565,7 +1565,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
     case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
-    case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} refresh={refresh} />
+    case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user} refresh={refresh} />
     case 'payslips': return <PayslipsPage slips={data.payslips} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
@@ -1725,7 +1725,7 @@ function BankTransferPanel({ run }) {
   </Panel>
 }
 
-function PayrollPage({ settings, runs, people, refresh }) {
+function PayrollPage({ settings, runs, people, user, refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
@@ -1737,10 +1737,20 @@ function PayrollPage({ settings, runs, people, refresh }) {
   const [selectedEmployee, setSelectedEmployee] = useState('')
   const [components, setComponents] = useState([])
   const [hasSalaryRevisions, setHasSalaryRevisions] = useState(false)
+  const [ownerRevisions, setOwnerRevisions] = useState([])
+  const [ownerComponents, setOwnerComponents] = useState([])
   const [payPeriod, setPayPeriod] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 })
   const [readiness, setReadiness] = useState(null)
   const [acknowledgeUnconfirmed, setAcknowledgeUnconfirmed] = useState(false)
   useEffect(() => { setConfig(settings) }, [settings])
+  useEffect(() => {
+    if (user?.role !== 'COMPANY_ADMIN') return
+    let active = true
+    Promise.all([api(`/people/${user.id}/salary-revisions`), api(`/people/${user.id}/pay-components`)]).then(([revisions, rows]) => {
+      if (active) { setOwnerRevisions(revisions); setOwnerComponents(rows.filter((item) => item.active)) }
+    }).catch(() => { if (active) { setOwnerRevisions([]); setOwnerComponents([]) } })
+    return () => { active = false }
+  }, [user?.id, settings.ownerSalaryEnabled, runs])
   useEffect(() => {
     let active = true
     setReadiness(null)
@@ -1768,7 +1778,8 @@ function PayrollPage({ settings, runs, people, refresh }) {
   async function saveSettings(event) {
     event.preventDefault()
     const body = Object.fromEntries(new FormData(event.currentTarget))
-    for (const key of ['ptEnabled','lwfEnabled']) body[key] = body[key] === 'true'
+    for (const key of ['ptEnabled','lwfEnabled','ownerSalaryEnabled']) body[key] = body[key] === 'true'
+    body.ownerSalaryStartDate = body.ownerSalaryStartDate || null
     for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth','employeeDeductionWarningPercent']) body[key] = Number(body[key])
     try { await api('/payroll/settings', { method: 'PUT', body }); setError(''); refresh() }
     catch (failure) { setError(failure.message) }
@@ -1814,6 +1825,8 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="PF establishment code (optional)"><input name="pfEstablishmentCode" maxLength="40" defaultValue={config.pfEstablishmentCode || ''} /></Field>
         <Field label="ESI code (optional)"><input name="esiCode" maxLength="40" defaultValue={config.esiCode || ''} /></Field>
         <Field label="Loss-of-pay divisor (days)"><input name="lopDayDivisor" type="number" min="1" max="31" step="0.01" defaultValue={config.lopDayDivisor} required /></Field>
+        <Field label="I also receive a salary"><select name="ownerSalaryEnabled" defaultValue={String(Boolean(config.ownerSalaryEnabled))}><option value="false">No</option><option value="true">Yes — include me in payroll</option></select></Field>
+        <Field label="Owner salary start date"><input name="ownerSalaryStartDate" type="date" defaultValue={config.ownerSalaryStartDate || ''} /></Field>
         <Field label="Karnataka professional tax"><select name="ptEnabled" defaultValue={String(config.ptEnabled)}><option value="true">Calculate automatically</option><option value="false">Disabled</option></select></Field>
         <Field label="PT monthly threshold (₹)"><input name="ptSalaryThreshold" type="number" min="0" step="0.01" defaultValue={config.ptSalaryThreshold} required /></Field>
         <Field label="PT monthly amount (₹)"><input name="ptMonthlyAmount" type="number" min="0" step="0.01" defaultValue={config.ptMonthlyAmount} required /></Field>
@@ -1824,8 +1837,11 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="LWF deduction month"><select name="lwfDeductionMonth" defaultValue={String(config.lwfDeductionMonth)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
         <Field label="Deduction warning threshold (% of earned pay)"><input name="employeeDeductionWarningPercent" type="number" min="0" max="100" step="0.01" defaultValue={config.employeeDeductionWarningPercent ?? 50} required /></Field>
         <Field label="Statutory rule rounding (confirm with CA)"><select name="statutoryRoundingMode" defaultValue={config.statutoryRoundingMode || 'HALF_UP_2_DECIMALS'}><option value="HALF_UP_2_DECIMALS">2 decimals, half up</option><option value="CEILING_RUPEE">Round up to whole rupee</option></select></Field>
-      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
+    {config.ownerSalaryEnabled && user && <SalaryRevisionPanel employee={{ id: user.id, name: user.name }}
+      profile={{ salaryAmount: ownerRevisions[0]?.monthlyAmount ?? null, salaryCurrency: config.currency || 'INR', payFrequency: 'MONTHLY' }}
+      revisions={ownerRevisions} components={ownerComponents} refresh={refresh} />}
     <BankDetailsPanel employees={people} owner />
     <Panel title="Monthly pay components" description="For an employee without salary revisions, configure their starting recurring components here. Later changes belong in the employee HR record’s effective-dated salary revision.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
