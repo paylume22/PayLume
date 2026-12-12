@@ -2,6 +2,7 @@ package com.paylume.hr;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -26,11 +27,13 @@ class PayrollController {
                            @NotNull @DecimalMin("0.0") BigDecimal ptMonthlyAmount,
                            @NotNull @DecimalMin("0.0") BigDecimal ptFebruaryAmount, Boolean lwfEnabled,
                            @NotNull @DecimalMin("0.0") BigDecimal lwfEmployeeAmount,
-                           @NotNull @DecimalMin("0.0") BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth) {
+                           @NotNull @DecimalMin("0.0") BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal employeeDeductionWarningPercent,
+                           String statutoryRoundingMode) {
         PayrollService.SettingsInput toInput() {
             return new PayrollService.SettingsInput(legalName, stateCode, currency, lopDayDivisor, ptEnabled,
                     ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEnabled, lwfEmployeeAmount,
-                    lwfEmployerAmount, lwfDeductionMonth);
+                    lwfEmployerAmount, lwfDeductionMonth, employeeDeductionWarningPercent, statutoryRoundingMode);
         }
     }
     record ComponentRequest(@Size(max = 100) String name, String componentType,
@@ -46,11 +49,14 @@ class PayrollController {
     private final PayrollService payroll;
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
+    private final PayrollDeductionRulesService deductionRules;
 
-    PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules) {
+    PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules,
+                      PayrollDeductionRulesService deductionRules) {
         this.payroll = payroll;
         this.hr = hr;
         this.workSchedules = workSchedules;
+        this.deductionRules = deductionRules;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -142,6 +148,31 @@ class PayrollController {
         return payroll.updateSettings(me(principal), input.toInput());
     }
 
+    @GetMapping("/payroll/rules")
+    List<PayrollDeductionRulesService.RuleView> rules(Principal principal) { return deductionRules.list(me(principal)); }
+
+    @GetMapping("/payroll/rule-presets")
+    PayrollDeductionRulesService.Presets rulePresets(Principal principal) { return deductionRules.presets(me(principal)); }
+
+    @PostMapping("/payroll/rules")
+    @ResponseStatus(HttpStatus.CREATED)
+    PayrollDeductionRulesService.RuleView createRule(Principal principal,
+            @RequestBody PayrollDeductionRulesService.RuleInput input) { return deductionRules.create(me(principal), input); }
+
+    @PutMapping("/payroll/rules/{ruleId}")
+    PayrollDeductionRulesService.RuleView updateRule(Principal principal, @PathVariable String ruleId,
+            @RequestBody PayrollDeductionRulesService.RuleInput input) { return deductionRules.update(me(principal), ruleId, input); }
+
+    @PatchMapping("/payroll/rules/{ruleId}/active")
+    PayrollDeductionRulesService.RuleView setRuleActive(Principal principal, @PathVariable String ruleId,
+            @RequestBody PayrollDeductionRulesService.ActiveInput input) { return deductionRules.setActive(me(principal), ruleId, input); }
+
+    @PutMapping("/payroll/rules/{ruleId}/assignments/{employeeId}")
+    PayrollDeductionRulesService.RuleView setRuleAssignment(Principal principal, @PathVariable String ruleId,
+            @PathVariable String employeeId, @RequestBody PayrollDeductionRulesService.AssignmentInput input) {
+        return deductionRules.setAssignment(me(principal), ruleId, employeeId, input);
+    }
+
     @GetMapping("/payroll/runs")
     List<PayrollService.PayrollRun> runs(Principal principal) { return payroll.runs(me(principal)); }
 
@@ -168,6 +199,13 @@ class PayrollController {
             @Valid @RequestBody AdjustmentRequest input) {
         return payroll.adjustItem(me(principal), runId, employeeId,
                 new PayrollService.PayrollAdjustment(input.variableEarnings(), input.lopDays(), input.taxWithheld(), input.otherDeductions(), input.notes()));
+    }
+
+    @PatchMapping("/payroll/runs/{runId}/items/{employeeId}/rule-lines/{lineId}")
+    PayrollService.PayrollItem adjustRuleLine(Principal principal, @PathVariable String runId,
+            @PathVariable String employeeId, @PathVariable String lineId,
+            @RequestBody PayrollDeductionRulesService.LineInput input) {
+        return payroll.adjustRuleLine(me(principal), runId, employeeId, lineId, input);
     }
 
     @PostMapping("/payroll/runs/{runId}/approve")

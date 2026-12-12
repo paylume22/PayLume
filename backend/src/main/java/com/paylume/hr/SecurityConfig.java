@@ -85,6 +85,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/pay-components/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/payroll/attendance-readiness").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/settings", "/api/payroll/runs", "/api/payroll/runs/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/payroll/rules", "/api/payroll/rules/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/payroll/rule-presets").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/my-payslips", "/api/payroll/payslips/*").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/my-tasks").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/templates/**").hasRole("COMPANY_ADMIN")

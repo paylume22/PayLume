@@ -39,6 +39,10 @@ public class PayrollSettingsEntity {
     private BigDecimal lwfEmployerAmount;
     @Column(name = "lwf_deduction_month", nullable = false)
     private Integer lwfDeductionMonth;
+    @Column(name = "employee_deduction_warning_percent", nullable = false)
+    private BigDecimal employeeDeductionWarningPercent;
+    @Column(name = "statutory_rounding_mode", nullable = false)
+    private String statutoryRoundingMode;
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
@@ -70,6 +74,10 @@ public class PayrollSettingsEntity {
     public void setLwfEmployerAmount(BigDecimal lwfEmployerAmount) { this.lwfEmployerAmount = lwfEmployerAmount; }
     public Integer getLwfDeductionMonth() { return lwfDeductionMonth; }
     public void setLwfDeductionMonth(Integer lwfDeductionMonth) { this.lwfDeductionMonth = lwfDeductionMonth; }
+    public BigDecimal getEmployeeDeductionWarningPercent() { return employeeDeductionWarningPercent; }
+    public void setEmployeeDeductionWarningPercent(BigDecimal employeeDeductionWarningPercent) { this.employeeDeductionWarningPercent = employeeDeductionWarningPercent; }
+    public String getStatutoryRoundingMode() { return statutoryRoundingMode; }
+    public void setStatutoryRoundingMode(String statutoryRoundingMode) { this.statutoryRoundingMode = statutoryRoundingMode; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
 }

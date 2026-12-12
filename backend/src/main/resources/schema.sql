@@ -275,8 +275,14 @@ CREATE TABLE IF NOT EXISTS payroll_settings (
     lwf_employee_amount DECIMAL(10,2) NOT NULL DEFAULT 50,
     lwf_employer_amount DECIMAL(10,2) NOT NULL DEFAULT 100,
     lwf_deduction_month INTEGER NOT NULL DEFAULT 12 CHECK (lwf_deduction_month BETWEEN 1 AND 12),
+    employee_deduction_warning_percent DECIMAL(5,2) NOT NULL DEFAULT 50 CHECK (employee_deduction_warning_percent BETWEEN 0 AND 100),
+    statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS' CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE')),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS employee_deduction_warning_percent DECIMAL(5,2) NOT NULL DEFAULT 50
+    CHECK (employee_deduction_warning_percent BETWEEN 0 AND 100);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS'
+    CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE'));
 
 CREATE TABLE IF NOT EXISTS payroll_runs (
     id VARCHAR(36) PRIMARY KEY,
@@ -328,6 +334,79 @@ CREATE TABLE IF NOT EXISTS payroll_run_items (
 CREATE INDEX IF NOT EXISTS payroll_items_by_employee ON payroll_run_items(company_id, employee_id, run_id);
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS statutory_wages DECIMAL(14,2);
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS wage_components_before_lop DECIMAL(14,2) NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS payroll_items_company_item_unique ON payroll_run_items(company_id, id);
+
+CREATE TABLE IF NOT EXISTS payroll_deduction_rules (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    name VARCHAR(120) NOT NULL,
+    category VARCHAR(32) NOT NULL CHECK (category IN ('employee_deduction', 'employer_contribution')),
+    kind VARCHAR(32) NOT NULL CHECK (kind IN ('statutory_preset', 'custom')),
+    value_type VARCHAR(16) NOT NULL CHECK (value_type IN ('percentage', 'fixed')),
+    value DECIMAL(12,4) NOT NULL CHECK (value > 0),
+    based_on VARCHAR(24) CHECK (based_on IS NULL OR based_on IN ('basic', 'gross_earned', 'statutory_wages')),
+    applies_to VARCHAR(24) NOT NULL CHECK (applies_to IN ('all_employees', 'selected_employees')),
+    start_month DATE NOT NULL CHECK (EXTRACT(DAY FROM start_month) = 1),
+    end_month DATE CHECK (end_month IS NULL OR EXTRACT(DAY FROM end_month) = 1),
+    max_cap DECIMAL(14,2) CHECK (max_cap IS NULL OR max_cap > 0),
+    prorate_fixed BOOLEAN NOT NULL DEFAULT FALSE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    statutory_code VARCHAR(32),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, id),
+    CHECK (end_month IS NULL OR end_month >= start_month),
+    CHECK ((value_type = 'percentage' AND based_on IS NOT NULL) OR (value_type = 'fixed' AND based_on IS NULL))
+);
+CREATE INDEX IF NOT EXISTS payroll_rules_by_company_active ON payroll_deduction_rules(company_id, active, start_month, end_month);
+
+CREATE TABLE IF NOT EXISTS payroll_deduction_assignments (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    rule_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    included BOOLEAN NOT NULL,
+    reason VARCHAR(500),
+    updated_by VARCHAR(36) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, rule_id, employee_id),
+    FOREIGN KEY (company_id, rule_id) REFERENCES payroll_deduction_rules(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, updated_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_rule_assignments_by_employee ON payroll_deduction_assignments(company_id, employee_id, rule_id);
+
+CREATE TABLE IF NOT EXISTS payroll_rule_lines (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    run_id VARCHAR(36) NOT NULL,
+    run_item_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    rule_id VARCHAR(36) NOT NULL,
+    statutory_code VARCHAR(32),
+    eligibility_ceiling DECIMAL(14,2),
+    rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS',
+    rule_name VARCHAR(120) NOT NULL,
+    category VARCHAR(32) NOT NULL CHECK (category IN ('employee_deduction', 'employer_contribution')),
+    kind VARCHAR(32) NOT NULL,
+    value_type VARCHAR(16) NOT NULL,
+    rule_value DECIMAL(12,4) NOT NULL,
+    based_on VARCHAR(24),
+    max_cap DECIMAL(14,2),
+    prorate_fixed BOOLEAN NOT NULL DEFAULT FALSE,
+    proration_ratio DECIMAL(8,6) NOT NULL DEFAULT 1,
+    base_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    calculated_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    adjustment_reason VARCHAR(500),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, run_item_id, rule_id),
+    FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, run_item_id) REFERENCES payroll_run_items(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, rule_id) REFERENCES payroll_deduction_rules(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_rule_lines_by_item ON payroll_rule_lines(company_id, run_item_id, created_at);
 
 CREATE TABLE IF NOT EXISTS org_departments (
     id VARCHAR(36) PRIMARY KEY,
