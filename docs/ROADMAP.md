@@ -1,7 +1,7 @@
 # PayLume Master Roadmap — checklist
 
 - [x] 1. Small fixes — commit: 4670c8f
-- [ ] 2. Attendance confirmation and locking (Spec Part B) — commit: pending
+- [x] 2. Attendance confirmation and locking (Spec Part B) — commit: 7426193
 - [ ] 3. Leave fills attendance (Spec Part C) — commit: pending
 - [ ] 4. Statutory wage base (50% rule) — commit: pending
 - [ ] 5. Configurable deduction rules (Spec Part A) — commit: pending
