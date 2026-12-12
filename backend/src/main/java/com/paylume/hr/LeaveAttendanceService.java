@@ -10,7 +10,6 @@ import com.paylume.hr.repository.AttendanceMonthRepository;
 import com.paylume.hr.repository.AttendanceRecordRepository;
 import com.paylume.hr.repository.HolidayRepository;
 import com.paylume.hr.repository.PayrollRunRepository;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
@@ -31,16 +30,19 @@ class LeaveAttendanceService {
     private final AttendanceEditHistoryRepository attendanceHistory;
     private final HolidayRepository holidays;
     private final PayrollRunRepository payrollRuns;
+    private final CompanyWorkScheduleService workSchedules;
 
     LeaveAttendanceService(AttendanceRecordRepository attendanceRecords,
                            AttendanceMonthRepository attendanceMonths,
                            AttendanceEditHistoryRepository attendanceHistory,
-                           HolidayRepository holidays, PayrollRunRepository payrollRuns) {
+                           HolidayRepository holidays, PayrollRunRepository payrollRuns,
+                           CompanyWorkScheduleService workSchedules) {
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
         this.attendanceHistory = attendanceHistory;
         this.holidays = holidays;
         this.payrollRuns = payrollRuns;
+        this.workSchedules = workSchedules;
     }
 
     @Transactional
@@ -50,10 +52,11 @@ class LeaveAttendanceService {
         Set<LocalDate> holidayDates = new HashSet<>(holidays
                 .findAllByCompanyIdAndHolidayOnBetween(reviewer.companyId(), start, end).stream()
                 .map(HolidayEntity::getHolidayOn).toList());
+        Set<java.time.DayOfWeek> weeklyOffDays = workSchedules.daysFor(reviewer.companyId());
         List<LocalDate> workingDays = new ArrayList<>();
         List<LocalDate> conflicts = new ArrayList<>();
         for (LocalDate date = start; !date.isAfter(end); date = date.plusDays(1)) {
-            if (date.getDayOfWeek() == DayOfWeek.SUNDAY || holidayDates.contains(date)) continue;
+            if (weeklyOffDays.contains(date.getDayOfWeek()) || holidayDates.contains(date)) continue;
             ensureMonthOpen(reviewer.companyId(), date);
             if (attendanceRecords.findByCompanyIdAndEmployeeIdAndWorkDate(reviewer.companyId(), request.getEmployeeId(), date).isPresent()) {
                 conflicts.add(date);

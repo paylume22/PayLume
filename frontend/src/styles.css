@@ -82,6 +82,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .attendance-warning p { color: #685622; margin-bottom: .5rem; }
 .checkbox-line { display: flex; gap: .55rem; align-items: flex-start; margin-top: .9rem; font-size: .9rem; font-weight: 650; line-height: 1.45; }
 .checkbox-line input { flex: 0 0 auto; width: 1rem; height: 1rem; margin-top: .15rem; accent-color: #315c43; }
+.weekly-off-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .25rem 1rem; }
 .workspace { min-height: 100svh; display: grid; grid-template-columns: 228px minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; height: 100svh; overflow-y: auto; display: flex; flex-direction: column; background: #142d26; color: white; padding: 1.65rem 1rem 1rem; }
 .sidebar .brand { margin: 0 .45rem 2rem; }

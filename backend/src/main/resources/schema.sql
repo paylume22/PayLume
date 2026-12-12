@@ -202,6 +202,11 @@ CREATE TABLE IF NOT EXISTS attendance_months (
 );
 CREATE INDEX IF NOT EXISTS attendance_months_by_company ON attendance_months(company_id, period_year, period_month);
 
+CREATE TABLE IF NOT EXISTS company_work_schedules (
+    company_id VARCHAR(36) PRIMARY KEY REFERENCES companies(id),
+    weekly_off_days VARCHAR(100) NOT NULL DEFAULT 'SUNDAY'
+);
+
 CREATE TABLE IF NOT EXISTS attendance_edit_history (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL REFERENCES companies(id),

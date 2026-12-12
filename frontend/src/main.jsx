@@ -1281,6 +1281,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
         ['development', pagePaths['employee-development']], ['history', pagePaths['employment-history']]]
       : page === 'attendance' ? [['attendance', `/attendance?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`],
+        ...(user.role === 'COMPANY_ADMIN' ? [['weeklyOffSettings', '/attendance/settings']] : []),
         ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
       : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people']]
       : page === 'payslips' ? [['payslips', '/payroll/my-payslips']]
@@ -1321,7 +1322,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'security': return <SecuritySessions list={data.sessions} refresh={refresh} />
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
-    case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} refresh={refresh} />
+    case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} refresh={refresh} />
     case 'payslips': return <PayslipsPage slips={data.payslips} />
     case 'companies': return <Panel title="Registered companies">
@@ -1338,8 +1339,10 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
   }
 }
 
-function AttendancePage({ records, people, user, refresh }) {
+function AttendancePage({ records, people, user, weeklyOffSettings, refresh }) {
   const [error, setError] = useState('')
+  const [weeklyOffDays, setWeeklyOffDays] = useState(weeklyOffSettings?.weeklyOffDays || ['SUNDAY'])
+  const [scheduleMessage, setScheduleMessage] = useState('')
   const today = new Date()
   const [year, setYear] = useState(today.getFullYear())
   const [month, setMonth] = useState(today.getMonth() + 1)
@@ -1351,6 +1354,7 @@ function AttendancePage({ records, people, user, refresh }) {
   const owner = user.role === 'COMPANY_ADMIN'
   const locked = monthState.status === 'LOCKED'
   const monthQuery = `year=${year}&month=${month}`
+  useEffect(() => { if (weeklyOffSettings) setWeeklyOffDays(weeklyOffSettings.weeklyOffDays) }, [weeklyOffSettings])
   useEffect(() => {
     let active = true
     Promise.all([
@@ -1386,6 +1390,16 @@ function AttendancePage({ records, people, user, refresh }) {
     try { await api(`/attendance/reopen?${monthQuery}`, { method: 'POST', body: { reason } }); event.currentTarget.reset(); setError(''); refresh() }
     catch (failure) { setError(failure.message) }
   }
+  async function saveWeeklyOffDays(event) {
+    event.preventDefault()
+    setScheduleMessage('')
+    try {
+      const result = await api('/attendance/settings', { method: 'PUT', body: { weeklyOffDays } })
+      setWeeklyOffDays(result.weeklyOffDays)
+      setScheduleMessage('Weekly off days saved. Leave attendance and loss-of-pay will use this schedule for new calculations.')
+      refresh()
+    } catch (failure) { setScheduleMessage(failure.message) }
+  }
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`
   const maxMonth = year === today.getFullYear() && month === today.getMonth() + 1 ? localToday() :
     year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth() + 1) ? localToday() : undefined
@@ -1411,6 +1425,17 @@ function AttendancePage({ records, people, user, refresh }) {
       <Table headings={['Date','Team member','Status','Source','Confirmation','Check-in','Check-out','Note']} empty="No attendance has been recorded for this month."
         rows={monthRecords.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, attendanceLabel(item.status), attendanceLabel(item.source || 'OWNER'), item.confirmedAt ? `Confirmed by ${item.confirmedBy || 'approver'} · ${auditTime.format(new Date(item.confirmedAt))}` : 'Unconfirmed', item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
     </Panel>
+    {owner && <Panel title="Weekly off days" description="Choose any combination. New companies default to Sunday only. These days are skipped when approved leave creates attendance and when loss-of-pay days are calculated.">
+      <form className="panel-form" onSubmit={saveWeeklyOffDays}>
+        <div className="weekly-off-days">{[
+          ['MONDAY', 'Monday'], ['TUESDAY', 'Tuesday'], ['WEDNESDAY', 'Wednesday'], ['THURSDAY', 'Thursday'],
+          ['FRIDAY', 'Friday'], ['SATURDAY', 'Saturday'], ['SUNDAY', 'Sunday'],
+        ].map(([value, label]) => <label className="checkbox-line" key={value}><input type="checkbox" checked={weeklyOffDays.includes(value)}
+          onChange={(event) => setWeeklyOffDays((current) => event.target.checked ? [...current, value] : current.filter((day) => day !== value))} />{label}</label>)}</div>
+        {scheduleMessage && <p className="feedback" role="status">{scheduleMessage}</p>}
+        <button className="primary" type="submit">Save weekly schedule</button>
+      </form>
+    </Panel>}
     <Panel title="Attendance edit history" description="Shows old and new values, who made each change, and when it was made.">
       <Table headings={['When','Employee','Date','Old status','New status','Old times','New times','Old note','New note','Old source','New source','Old confirmation','New confirmation','Edited by']} empty="No attendance edits have been recorded for this month."
         rows={history.map((item) => ({ id: item.id, cells: [auditTime.format(new Date(item.editedAt)), item.employeeName, formatDate(item.workDate), attendanceLabel(item.oldStatus || 'NEW'), attendanceLabel(item.newStatus), `${item.oldCheckIn || '—'}–${item.oldCheckOut || '—'}`, `${item.newCheckIn || '—'}–${item.newCheckOut || '—'}`, item.oldNote || '—', item.newNote || '—', item.oldSource ? attendanceLabel(item.oldSource) : '—', attendanceLabel(item.newSource), item.oldConfirmedBy ? `${item.oldConfirmedBy} · ${item.oldConfirmedAt ? auditTime.format(new Date(item.oldConfirmedAt)) : 'time unavailable'}` : '—', item.newConfirmedBy ? `${item.newConfirmedBy} · ${item.newConfirmedAt ? auditTime.format(new Date(item.newConfirmedAt)) : 'time unavailable'}` : 'Unconfirmed', item.editedBy] }))} />

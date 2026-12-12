@@ -72,6 +72,7 @@ class SecurityConfig {
                         .requestMatchers("/api/mfa", "/api/mfa/**").hasAnyRole("COMPANY_ADMIN", "MANAGER", "OWNER")
                         .requestMatchers("/api/invitations", "/api/invitations/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/attendance").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/attendance/settings").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/attendance/month", "/api/attendance/history").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers(HttpMethod.GET, "/api/attendance/readiness").hasAnyRole("COMPANY_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/attendance/confirm").hasAnyRole("COMPANY_ADMIN", "MANAGER")

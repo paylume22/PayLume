@@ -3,6 +3,7 @@ package com.paylume.hr;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.security.Principal;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 class PayrollController {
     record AttendanceRequest(@NotNull LocalDate workDate, LocalTime checkIn, LocalTime checkOut,
                              String status, @Size(max = 500) String note) {}
+    record WeeklyOffSettingsRequest(@NotNull List<@Pattern(regexp = "MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY") String> weeklyOffDays) {}
     record ReopenAttendanceRequest(@Size(max = 500) String reason) {}
     record SettingsRequest(@Size(max = 160) String legalName, String stateCode, String currency,
                            @NotNull @DecimalMin("0.01") BigDecimal lopDayDivisor, Boolean ptEnabled,
@@ -42,13 +44,26 @@ class PayrollController {
 
     private final PayrollService payroll;
     private final HrService hr;
+    private final CompanyWorkScheduleService workSchedules;
 
-    PayrollController(PayrollService payroll, HrService hr) {
+    PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules) {
         this.payroll = payroll;
         this.hr = hr;
+        this.workSchedules = workSchedules;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
+
+    @GetMapping("/attendance/settings")
+    CompanyWorkScheduleService.Settings weeklyOffSettings(Principal principal) {
+        return workSchedules.settings(me(principal));
+    }
+
+    @PutMapping("/attendance/settings")
+    CompanyWorkScheduleService.Settings updateWeeklyOffSettings(Principal principal,
+            @Valid @RequestBody WeeklyOffSettingsRequest input) {
+        return workSchedules.update(me(principal), input.weeklyOffDays());
+    }
 
     @GetMapping("/attendance")
     List<PayrollService.AttendanceRecord> attendance(Principal principal,

@@ -98,13 +98,15 @@ class PayrollService {
     private final PayrollSettingsRepository payrollSettings;
     private final CompanyRepository companies;
     private final HrService hr;
+    private final CompanyWorkScheduleService workSchedules;
 
     PayrollService(AccountRepository accounts, AttendanceRecordRepository attendanceRecords,
                    AttendanceMonthRepository attendanceMonths, AttendanceEditHistoryRepository attendanceHistory,
                    CompanyAuditEventRepository auditEvents,
                    EmployeePayComponentRepository payComponents, EmployeeProfileRepository employeeProfiles,
                    PayrollRunRepository payrollRuns, PayrollRunItemRepository payrollRunItems,
-                   PayrollSettingsRepository payrollSettings, CompanyRepository companies, HrService hr) {
+                   PayrollSettingsRepository payrollSettings, CompanyRepository companies, HrService hr,
+                   CompanyWorkScheduleService workSchedules) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -117,6 +119,7 @@ class PayrollService {
         this.payrollSettings = payrollSettings;
         this.companies = companies;
         this.hr = hr;
+        this.workSchedules = workSchedules;
     }
 
     List<AttendanceRecord> attendance(HrService.Person actor, int year, int month) {
@@ -552,8 +555,10 @@ class PayrollService {
     }
 
     private BigDecimal attendanceLop(String companyId, String employeeId, YearMonth period) {
+        var weeklyOffDays = workSchedules.daysFor(companyId);
         BigDecimal days = attendanceRecords.findAllByCompanyIdAndEmployeeIdAndWorkDateBetween(companyId, employeeId,
                         period.atDay(1), period.atEndOfMonth()).stream()
+                .filter(record -> !weeklyOffDays.contains(record.getWorkDate().getDayOfWeek()))
                 .map(record -> switch (record.getStatus()) {
                     case "ABSENT", "ON_UNPAID_LEAVE" -> BigDecimal.ONE;
                     case "HALF_DAY" -> new BigDecimal("0.5");
