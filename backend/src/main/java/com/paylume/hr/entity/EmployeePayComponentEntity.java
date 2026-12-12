@@ -29,6 +29,8 @@ public class EmployeePayComponentEntity {
     private String statutoryCode;
     @Column(name = "active", nullable = false)
     private Boolean active;
+    @Column(name = "counts_as_wages", nullable = false)
+    private Boolean countsAsWages;
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -50,6 +52,8 @@ public class EmployeePayComponentEntity {
     public void setStatutoryCode(String statutoryCode) { this.statutoryCode = statutoryCode; }
     public Boolean getActive() { return active; }
     public void setActive(Boolean active) { this.active = active; }
+    public Boolean getCountsAsWages() { return countsAsWages; }
+    public void setCountsAsWages(Boolean countsAsWages) { this.countsAsWages = countsAsWages; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

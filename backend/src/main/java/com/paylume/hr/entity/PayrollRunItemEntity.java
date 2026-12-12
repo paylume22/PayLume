@@ -49,6 +49,10 @@ public class PayrollRunItemEntity {
     private BigDecimal employerContributions;
     @Column(name = "gross_pay", nullable = false)
     private BigDecimal grossPay;
+    @Column(name = "statutory_wages")
+    private BigDecimal statutoryWages;
+    @Column(name = "wage_components_before_lop", nullable = false)
+    private BigDecimal wageComponentsBeforeLop;
     @Column(name = "net_pay", nullable = false)
     private BigDecimal netPay;
     @Column(name = "notes", nullable = true)
@@ -94,6 +98,10 @@ public class PayrollRunItemEntity {
     public void setEmployerContributions(BigDecimal employerContributions) { this.employerContributions = employerContributions; }
     public BigDecimal getGrossPay() { return grossPay; }
     public void setGrossPay(BigDecimal grossPay) { this.grossPay = grossPay; }
+    public BigDecimal getStatutoryWages() { return statutoryWages; }
+    public void setStatutoryWages(BigDecimal statutoryWages) { this.statutoryWages = statutoryWages; }
+    public BigDecimal getWageComponentsBeforeLop() { return wageComponentsBeforeLop; }
+    public void setWageComponentsBeforeLop(BigDecimal wageComponentsBeforeLop) { this.wageComponentsBeforeLop = wageComponentsBeforeLop; }
     public BigDecimal getNetPay() { return netPay; }
     public void setNetPay(BigDecimal netPay) { this.netPay = netPay; }
     public String getNotes() { return notes; }

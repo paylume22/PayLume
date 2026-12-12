@@ -251,6 +251,15 @@ CREATE TABLE IF NOT EXISTS employee_pay_components (
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS pay_components_by_employee ON employee_pay_components(company_id, employee_id, active);
+ALTER TABLE employee_pay_components ADD COLUMN IF NOT EXISTS counts_as_wages BOOLEAN;
+UPDATE employee_pay_components
+SET counts_as_wages = (
+    LOWER(TRIM(name)) IN ('basic', 'basic pay', 'basic salary', 'dearness allowance', 'da')
+    OR UPPER(COALESCE(statutory_code, '')) IN ('BASIC', 'DA')
+)
+WHERE counts_as_wages IS NULL;
+ALTER TABLE employee_pay_components ALTER COLUMN counts_as_wages SET DEFAULT FALSE;
+ALTER TABLE employee_pay_components ALTER COLUMN counts_as_wages SET NOT NULL;
 
 CREATE TABLE IF NOT EXISTS payroll_settings (
     company_id VARCHAR(36) PRIMARY KEY REFERENCES companies(id),
@@ -317,6 +326,8 @@ CREATE TABLE IF NOT EXISTS payroll_run_items (
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS payroll_items_by_employee ON payroll_run_items(company_id, employee_id, run_id);
+ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS statutory_wages DECIMAL(14,2);
+ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS wage_components_before_lop DECIMAL(14,2) NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS org_departments (
     id VARCHAR(36) PRIMARY KEY,

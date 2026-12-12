@@ -35,7 +35,8 @@ class PayrollController {
     }
     record ComponentRequest(@Size(max = 100) String name, String componentType,
                             @NotNull @DecimalMin("0.0") BigDecimal monthlyAmount,
-                            @Size(max = 20) String statutoryCode) {}
+                            @Size(max = 20) String statutoryCode, Boolean countsAsWages) {}
+    record WageClassificationRequest(@NotNull Boolean countsAsWages) {}
     record AdjustmentRequest(@NotNull @DecimalMin("0.0") BigDecimal variableEarnings,
                              @NotNull @DecimalMin("0.0") BigDecimal lopDays,
                              @NotNull @DecimalMin("0.0") BigDecimal taxWithheld,
@@ -119,7 +120,14 @@ class PayrollController {
     PayrollService.PayComponent addComponent(Principal principal, @PathVariable String employeeId,
             @Valid @RequestBody ComponentRequest input) {
         return payroll.addComponent(me(principal), employeeId,
-                new PayrollService.PayComponentInput(input.name(), input.componentType(), input.monthlyAmount(), input.statutoryCode()));
+                new PayrollService.PayComponentInput(input.name(), input.componentType(), input.monthlyAmount(), input.statutoryCode(), input.countsAsWages()));
+    }
+
+    @PatchMapping("/pay-components/{componentId}/wage-classification")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateComponentWageClassification(Principal principal, @PathVariable String componentId,
+            @Valid @RequestBody WageClassificationRequest input) {
+        payroll.updateComponentWageClassification(me(principal), componentId, input.countsAsWages());
     }
 
     @DeleteMapping("/pay-components/{componentId}")

@@ -62,8 +62,9 @@ class PayrollService {
                          OffsetDateTime newConfirmedAt, String editedBy, OffsetDateTime editedAt) {}
     record AttendanceInput(LocalDate workDate, LocalTime checkIn, LocalTime checkOut, String status, String note) {}
     record PayComponent(String id, String employeeId, String name, String componentType,
-                        BigDecimal monthlyAmount, String statutoryCode, boolean active) {}
-    record PayComponentInput(String name, String componentType, BigDecimal monthlyAmount, String statutoryCode) {}
+                        BigDecimal monthlyAmount, String statutoryCode, boolean countsAsWages, boolean active) {}
+    record PayComponentInput(String name, String componentType, BigDecimal monthlyAmount, String statutoryCode,
+                             Boolean countsAsWages) {}
     record PayrollRun(String id, int periodYear, int periodMonth, String currency, String status,
                       int employeeCount, BigDecimal grossTotal, BigDecimal netTotal,
                       OffsetDateTime createdAt, OffsetDateTime approvedAt, OffsetDateTime paidAt,
@@ -73,13 +74,13 @@ class PayrollService {
                        BigDecimal lopDays, BigDecimal lopDeduction, BigDecimal professionalTax,
                        BigDecimal lwfEmployee, BigDecimal recurringDeductions, BigDecimal taxWithheld,
                        BigDecimal otherDeductions, BigDecimal employerContributions, BigDecimal grossPay,
-                       BigDecimal netPay, String notes) {}
+                       BigDecimal statutoryWages, BigDecimal netPay, String notes) {}
     record PayrollAdjustment(BigDecimal variableEarnings, BigDecimal lopDays,
                              BigDecimal taxWithheld, BigDecimal otherDeductions, String notes) {}
     record Payslip(String id, String employeeId, String employeeName, String workEmail,
                    String companyName, String legalName, String currency, int periodYear, int periodMonth,
                    BigDecimal baseSalary, BigDecimal recurringEarnings, BigDecimal variableEarnings,
-                   BigDecimal grossPay, BigDecimal lopDays, BigDecimal lopDeduction, BigDecimal professionalTax,
+                   BigDecimal grossPay, BigDecimal statutoryWages, BigDecimal lopDays, BigDecimal lopDeduction, BigDecimal professionalTax,
                    BigDecimal lwfEmployee, BigDecimal recurringDeductions, BigDecimal taxWithheld,
                    BigDecimal otherDeductions, BigDecimal netPay, BigDecimal employerContributions,
                    OffsetDateTime paidAt) {}
@@ -294,6 +295,10 @@ class PayrollService {
             BigDecimal lop = attendanceLop(actor.companyId(), item.getEmployeeId(), period);
             BigDecimal gross = money(item.getBaseSalary().add(item.getRecurringEarnings()).add(item.getVariableEarnings()));
             BigDecimal lopDeduction = lopAmount(gross, lop, config.lopDayDivisor());
+            if (item.getStatutoryWages() != null) {
+                BigDecimal wageComponents = zeroIfNull(item.getWageComponentsBeforeLop()).add(item.getVariableEarnings());
+                item.setStatutoryWages(calculateStatutoryWages(gross, wageComponents, lopDeduction));
+            }
             BigDecimal pt = professionalTax(config, period, gross.subtract(lopDeduction));
             BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(item.getLwfEmployee())
                     .subtract(item.getRecurringDeductions()).subtract(item.getTaxWithheld()).subtract(item.getOtherDeductions()));
@@ -307,7 +312,9 @@ class PayrollService {
     }
 
     List<PayComponent> components(HrService.Person actor, String employeeId) {
-        assertOwnerOrSelfOrManager(actor, employeeId);
+        if (actor.role() != HrService.Role.COMPANY_ADMIN && !actor.id().equals(employeeId)) {
+            throw forbidden("You can view only your own pay components.");
+        }
         return payComponents.findAllByCompanyIdAndEmployeeIdOrderByComponentTypeAscNameAsc(actor.companyId(), employeeId).stream()
                 .map(this::toComponent).toList();
     }
@@ -317,6 +324,7 @@ class PayrollService {
         requireCompanyOwner(actor);
         String type = input.componentType() == null ? "" : input.componentType().strip().toUpperCase(Locale.ROOT);
         if (!List.of("EARNING", "EMPLOYEE_DEDUCTION", "EMPLOYER_CONTRIBUTION").contains(type)) throw badRequest("Choose an earning, employee deduction, or employer contribution.");
+        if (!"EARNING".equals(type) && Boolean.TRUE.equals(input.countsAsWages())) throw badRequest("Only earning components can count toward statutory wages.");
         if (input.monthlyAmount() == null || input.monthlyAmount().signum() < 0 || input.monthlyAmount().scale() > 2) throw badRequest("Enter a monthly amount with up to two decimal places.");
         if (clean(input.name(), 100) == null) throw badRequest("Enter a component name.");
         requireCompanyEmployee(actor, employeeId);
@@ -326,7 +334,25 @@ class PayrollService {
         component.setId(id); component.setCompanyId(actor.companyId()); component.setEmployeeId(employeeId);
         component.setName(clean(input.name(), 100)); component.setComponentType(type); component.setMonthlyAmount(money(input.monthlyAmount()));
         component.setStatutoryCode(code); component.setActive(true);
+        component.setCountsAsWages("EARNING".equals(type) && (input.countsAsWages() == null
+                ? defaultCountsAsWages(component.getName(), code) : input.countsAsWages()));
         return toComponent(payComponents.save(component));
+    }
+
+    @Transactional
+    void updateComponentWageClassification(HrService.Person actor, String componentId, Boolean countsAsWages) {
+        requireCompanyOwner(actor);
+        if (countsAsWages == null) throw badRequest("Choose whether this component counts as wages.");
+        EmployeePayComponentEntity component = payComponents.findByIdAndCompanyId(componentId, actor.companyId())
+                .orElseThrow(() -> notFound("Pay component not found."));
+        if (!"EARNING".equals(component.getComponentType()) && countsAsWages) throw badRequest("Only earning components can count toward statutory wages.");
+        boolean previous = Boolean.TRUE.equals(component.getCountsAsWages());
+        component.setCountsAsWages(countsAsWages);
+        payComponents.save(component);
+        if (previous != countsAsWages) {
+            audit(actor, HrService.AuditAction.PAY_COMPONENT_WAGE_FLAG_CHANGED, componentId, component.getName(),
+                    "Counts as wages changed from " + previous + " to " + countsAsWages + ". New payroll drafts will use this classification.");
+        }
     }
 
     @Transactional
@@ -407,11 +433,14 @@ class PayrollService {
         payrollRuns.save(payrollRun);
         for (PayEmployee employee : configured) {
             BigDecimal earning = componentTotal(actor.companyId(), employee.id(), "EARNING");
+            BigDecimal wageComponentsBeforeLop = money(employee.salaryAmount()
+                    .add(componentWageTotal(actor.companyId(), employee.id())));
             BigDecimal employeeDeduction = componentTotal(actor.companyId(), employee.id(), "EMPLOYEE_DEDUCTION");
             BigDecimal employerContribution = componentTotal(actor.companyId(), employee.id(), "EMPLOYER_CONTRIBUTION");
             BigDecimal gross = money(employee.salaryAmount().add(earning));
             BigDecimal lop = attendanceLop(actor.companyId(), employee.id(), period);
             BigDecimal lopDeduction = lopAmount(gross, lop, config.lopDayDivisor());
+            BigDecimal statutoryWages = calculateStatutoryWages(gross, wageComponentsBeforeLop, lopDeduction);
             BigDecimal pt = professionalTax(config, period, gross.subtract(lopDeduction));
             BigDecimal lwfEmployee = Boolean.TRUE.equals(config.lwfEnabled()) && month == config.lwfDeductionMonth()
                     && employeeActiveOn(employee, period.atEndOfMonth()) ? config.lwfEmployeeAmount() : ZERO;
@@ -424,7 +453,8 @@ class PayrollService {
             item.setBaseSalary(money(employee.salaryAmount())); item.setRecurringEarnings(earning); item.setVariableEarnings(ZERO);
             item.setLopDays(lop); item.setLopDeduction(lopDeduction); item.setProfessionalTax(pt); item.setLwfEmployee(lwfEmployee);
             item.setRecurringDeductions(employeeDeduction); item.setTaxWithheld(ZERO); item.setOtherDeductions(ZERO);
-            item.setEmployerContributions(money(employerContribution.add(lwfEmployer))); item.setGrossPay(gross); item.setNetPay(net);
+            item.setEmployerContributions(money(employerContribution.add(lwfEmployer))); item.setGrossPay(gross);
+            item.setStatutoryWages(statutoryWages); item.setWageComponentsBeforeLop(wageComponentsBeforeLop); item.setNetPay(net);
             item.setCreatedAt(OffsetDateTime.now());
             payrollRunItems.save(item);
         }
@@ -448,20 +478,27 @@ class PayrollService {
         if (input.variableEarnings().signum() < 0 || input.lopDays().signum() < 0 || input.taxWithheld().signum() < 0 || input.otherDeductions().signum() < 0)
             throw badRequest("Payroll values cannot be negative.");
         Settings settings = loadSettings(actor.companyId());
-        PayrollItem current = item(actor.companyId(), runId, employeeId);
+        PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
+        PayrollItem current = toItem(stored);
         if (input.lopDays().compareTo(settings.lopDayDivisor()) > 0) throw badRequest("Loss-of-pay days cannot exceed the configured divisor.");
         BigDecimal gross = money(current.baseSalary().add(current.recurringEarnings()).add(input.variableEarnings()));
         BigDecimal lopDeduction = lopAmount(gross, input.lopDays(), settings.lopDayDivisor());
+        BigDecimal wageComponentsBeforeLop = zeroIfNull(stored.getWageComponentsBeforeLop());
+        if (stored.getStatutoryWages() == null && wageComponentsBeforeLop.signum() == 0) {
+            wageComponentsBeforeLop = money(stored.getBaseSalary().add(componentWageTotal(actor.companyId(), employeeId)));
+        }
+        BigDecimal statutoryWages = calculateStatutoryWages(gross,
+                money(wageComponentsBeforeLop.add(input.variableEarnings())), lopDeduction);
         BigDecimal pt = professionalTax(settings, YearMonth.of(run.periodYear(), run.periodMonth()), gross.subtract(lopDeduction));
         BigDecimal lwfEmployee = current.lwfEmployee();
         BigDecimal employeeDeductions = current.recurringDeductions();
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions).add(input.taxWithheld()).add(input.otherDeductions());
         BigDecimal net = money(gross.subtract(totalDeductions));
         if (net.signum() < 0) throw badRequest("Total deductions cannot exceed pay after loss-of-pay adjustment.");
-        PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
         stored.setVariableEarnings(money(input.variableEarnings())); stored.setLopDays(input.lopDays());
         stored.setLopDeduction(lopDeduction); stored.setProfessionalTax(pt); stored.setTaxWithheld(money(input.taxWithheld()));
-        stored.setOtherDeductions(money(input.otherDeductions())); stored.setGrossPay(gross); stored.setNetPay(net);
+        stored.setOtherDeductions(money(input.otherDeductions())); stored.setGrossPay(gross);
+        stored.setWageComponentsBeforeLop(wageComponentsBeforeLop); stored.setStatutoryWages(statutoryWages); stored.setNetPay(net);
         stored.setNotes(clean(input.notes(), 500));
         payrollRunItems.save(stored);
         return item(actor.companyId(), runId, employeeId);
@@ -554,6 +591,33 @@ class PayrollService {
         return money(amount);
     }
 
+    private BigDecimal componentWageTotal(String companyId, String employeeId) {
+        return money(payComponents.findAllByCompanyIdAndEmployeeIdAndActiveTrueAndComponentType(companyId, employeeId, "EARNING")
+                .stream().filter(component -> Boolean.TRUE.equals(component.getCountsAsWages()))
+                .map(EmployeePayComponentEntity::getMonthlyAmount).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    private static boolean defaultCountsAsWages(String name, String statutoryCode) {
+        String normalizedName = name == null ? "" : name.strip().toLowerCase(Locale.ROOT);
+        String normalizedCode = statutoryCode == null ? "" : statutoryCode.strip().toUpperCase(Locale.ROOT);
+        return List.of("basic", "basic pay", "basic salary", "dearness allowance", "da").contains(normalizedName)
+                || List.of("BASIC", "DA").contains(normalizedCode);
+    }
+
+    private static BigDecimal calculateStatutoryWages(BigDecimal remunerationBeforeLop,
+                                                       BigDecimal wageComponentsBeforeLop,
+                                                       BigDecimal lopDeduction) {
+        // Statutory wage-base formula; confirm with CA before relying on it for statutory filing.
+        BigDecimal total = money(remunerationBeforeLop);
+        BigDecimal earned = money(total.subtract(zeroIfNull(lopDeduction)).max(BigDecimal.ZERO));
+        if (total.signum() <= 0 || earned.signum() <= 0) return ZERO;
+        BigDecimal earnedWageComponents = money(zeroIfNull(wageComponentsBeforeLop)
+                .multiply(earned).divide(total, 8, RoundingMode.HALF_UP));
+        BigDecimal minimumWageBase = money(earned.multiply(new BigDecimal("0.50")));
+        return money(earnedWageComponents.max(minimumWageBase));
+    }
+
     private BigDecimal attendanceLop(String companyId, String employeeId, YearMonth period) {
         var weeklyOffDays = workSchedules.daysFor(companyId);
         BigDecimal days = attendanceRecords.findAllByCompanyIdAndEmployeeIdAndWorkDateBetween(companyId, employeeId,
@@ -592,13 +656,6 @@ class PayrollService {
         return toItem(storedItem(company, run, employee));
     }
 
-    private void assertOwnerOrSelfOrManager(HrService.Person actor, String employeeId) {
-        if (actor.role() == HrService.Role.COMPANY_ADMIN || actor.id().equals(employeeId)) return;
-        AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
-        if (actor.role() == HrService.Role.MANAGER && employee != null && actor.id().equals(employee.getManagerId())) return;
-        throw forbidden("You can view only your own pay components or those of your direct reports.");
-    }
-
     private void requireCompanyEmployee(HrService.Person actor, String employeeId) {
         AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElse(null);
         if (employee == null || !List.of("MANAGER", "EMPLOYEE").contains(employee.getRole()))
@@ -632,14 +689,16 @@ class PayrollService {
 
     private PayComponent toComponent(EmployeePayComponentEntity component) {
         return new PayComponent(component.getId(), component.getEmployeeId(), component.getName(), component.getComponentType(),
-                component.getMonthlyAmount(), component.getStatutoryCode(), Boolean.TRUE.equals(component.getActive()));
+                component.getMonthlyAmount(), component.getStatutoryCode(), Boolean.TRUE.equals(component.getCountsAsWages()),
+                Boolean.TRUE.equals(component.getActive()));
     }
 
     private PayrollItem toItem(PayrollRunItemEntity item) {
         return new PayrollItem(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), item.getBaseSalary(),
                 item.getRecurringEarnings(), item.getVariableEarnings(), item.getLopDays(), item.getLopDeduction(),
                 item.getProfessionalTax(), item.getLwfEmployee(), item.getRecurringDeductions(), item.getTaxWithheld(),
-                item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getNetPay(), item.getNotes());
+                item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getStatutoryWages(),
+                item.getNetPay(), item.getNotes());
     }
 
     private PayrollRun toRun(PayrollRunEntity run, List<PayrollRunItemEntity> items) {
@@ -735,6 +794,7 @@ class PayrollService {
         return new Payslip(item.getId(), item.getEmployeeId(), item.getEmployeeName(), item.getWorkEmail(), company.getName(),
                 legalName == null ? company.getName() : legalName, run.getCurrency(), run.getPeriodYear(),
                 run.getPeriodMonth(), item.getBaseSalary(), item.getRecurringEarnings(), item.getVariableEarnings(), item.getGrossPay(),
+                item.getStatutoryWages(),
                 item.getLopDays(), item.getLopDeduction(), item.getProfessionalTax(), item.getLwfEmployee(),
                 item.getRecurringDeductions(), item.getTaxWithheld(), item.getOtherDeductions(), item.getNetPay(),
                 item.getEmployerContributions(), run.getPaidAt());
@@ -750,6 +810,8 @@ class PayrollService {
     private static BigDecimal money(BigDecimal amount) {
         return (amount == null ? ZERO : amount).setScale(2, RoundingMode.HALF_UP);
     }
+
+    private static BigDecimal zeroIfNull(BigDecimal amount) { return amount == null ? BigDecimal.ZERO : amount; }
 
     private static BigDecimal nonNegative(BigDecimal amount, String label) {
         if (amount == null || amount.signum() < 0 || amount.scale() > 2) throw badRequest("Enter a valid " + label + ".");

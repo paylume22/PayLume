@@ -56,6 +56,8 @@ const auditActions = {
   HOLIDAY_UPDATED: 'Holiday edited',
   HOLIDAY_REMOVED: 'Holiday removed',
   LEAVE_TYPE_ADDED: 'Leave type added',
+  WEEKLY_OFF_DAYS_UPDATED: 'Weekly off days updated',
+  PAY_COMPONENT_WAGE_FLAG_CHANGED: 'Pay component wage classification changed',
   ATTENDANCE_WARNING_ACKNOWLEDGED: 'Payroll created with unconfirmed attendance',
   ATTENDANCE_MONTH_REOPENED: 'Attendance month reopened',
 }
@@ -1449,6 +1451,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
   const [items, setItems] = useState([])
   const [error, setError] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState('')
+  const [components, setComponents] = useState([])
   const [payPeriod, setPayPeriod] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1 })
   const [readiness, setReadiness] = useState(null)
   const [acknowledgeUnconfirmed, setAcknowledgeUnconfirmed] = useState(false)
@@ -1468,6 +1471,13 @@ function PayrollPage({ settings, runs, people, refresh }) {
     api(`/payroll/runs/${selectedRun}/items`).then((result) => { if (active) setItems(result) }).catch((failure) => setError(failure.message))
     return () => { active = false }
   }, [selectedRun, runs])
+  useEffect(() => {
+    if (!selectedEmployee) { setComponents([]); return }
+    let active = true
+    api(`/people/${selectedEmployee}/pay-components`).then((result) => { if (active) setComponents(result) })
+      .catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [selectedEmployee, runs])
   async function saveSettings(event) {
     event.preventDefault()
     const body = Object.fromEntries(new FormData(event.currentTarget))
@@ -1488,8 +1498,21 @@ function PayrollPage({ settings, runs, people, refresh }) {
   async function addComponent(event) {
     event.preventDefault()
     const body = Object.fromEntries(new FormData(event.currentTarget)); body.monthlyAmount = Number(body.monthlyAmount)
-    try { await api(`/people/${selectedEmployee}/pay-components`, { method: 'POST', body }); event.currentTarget.reset(); setError('') }
+    body.countsAsWages = body.countsAsWages === 'on' ? true : null
+    try {
+      const component = await api(`/people/${selectedEmployee}/pay-components`, { method: 'POST', body })
+      setComponents((current) => [...current, component].sort((left, right) => left.componentType.localeCompare(right.componentType) || left.name.localeCompare(right.name)))
+      event.currentTarget.reset(); setError('')
+    }
     catch (failure) { setError(failure.message) }
+  }
+  async function toggleComponentWageFlag(component) {
+    const countsAsWages = !component.countsAsWages
+    try {
+      await api(`/pay-components/${component.id}/wage-classification`, { method: 'PATCH', body: { countsAsWages } })
+      setComponents((current) => current.map((item) => item.id === component.id ? { ...item, countsAsWages } : item))
+      setError('')
+    } catch (failure) { setError(failure.message) }
   }
   return <>
     {error && <p className="feedback error" role="alert">{error}</p>}
@@ -1507,7 +1530,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="LWF employee share (₹)"><input name="lwfEmployeeAmount" type="number" min="0" step="0.01" defaultValue={config.lwfEmployeeAmount} required /></Field>
         <Field label="LWF employer share (₹)"><input name="lwfEmployerAmount" type="number" min="0" step="0.01" defaultValue={config.lwfEmployerAmount} required /></Field>
         <Field label="LWF deduction month"><select name="lwfDeductionMonth" defaultValue={String(config.lwfDeductionMonth)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
-      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
     <Panel title="Monthly pay components" description="Add recurring earnings, employee deductions, or employer contributions. Base salary is maintained in each employee’s profile.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
@@ -1516,7 +1539,12 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="Type"><select name="componentType"><option value="EARNING">Earning</option><option value="EMPLOYEE_DEDUCTION">Employee deduction</option><option value="EMPLOYER_CONTRIBUTION">Employer contribution</option></select></Field>
         <Field label="Monthly amount"><input name="monthlyAmount" type="number" min="0" step="0.01" required /></Field>
         <Field label="Reference code (optional)"><input name="statutoryCode" maxLength="20" /></Field>
+        <label className="checkbox-line"><input type="checkbox" name="countsAsWages" /> Count this earning as wages</label>
       </div><button className="secondary" type="submit" disabled={!selectedEmployee}>Add component</button></form>
+      <p className="muted">Base salary always counts as wages. Basic and dearness allowance components default to included; other earning components default to excluded. Change the classification below when needed.</p>
+      {selectedEmployee && <div className="panel-inset"><h3>Existing components</h3><Table headings={['Name','Type','Monthly amount','Statutory wage base','Action']} empty="No pay components have been added for this employee."
+        rows={components.map((component) => ({ id: component.id, cells: [component.name, component.componentType.replaceAll('_', ' ').toLowerCase(), `${config.currency} ${Number(component.monthlyAmount).toFixed(2)}`, component.countsAsWages ? 'Included' : 'Excluded',
+          <button className="text-button" onClick={() => toggleComponentWageFlag(component)}>{component.countsAsWages ? 'Exclude from wage base' : 'Include in wage base'}</button>] }))} /></div>}
     </Panel>
     <Panel title="Create payroll run" description="Review attendance first. Creating a draft locks that month until the Owner reopens it with a reason.">
       <form className="panel-form" onSubmit={createRun}><div className="inline-form"><Field label="Month"><select value={payPeriod.month} onChange={(event) => setPayPeriod((period) => ({ ...period, month: Number(event.target.value) }))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input type="number" min="2020" max="2100" value={payPeriod.year} onChange={(event) => setPayPeriod((period) => ({ ...period, year: Number(event.target.value) }))} /></Field></div>
@@ -1527,7 +1555,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
     </Panel>
     <Panel title="Payroll history"><Table headings={['Period','Employees','Gross','Net','Status','Attendance','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
     {selectedRun && <Panel title="Review payroll details" description="Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.">
-      {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
+      {items.map((item) => <div className="payroll-row" key={item.id}><h3>{item.employeeName} <span>{item.workEmail}</span></h3><p>Base {config.currency} {Number(item.baseSalary).toFixed(2)} · Recurring earnings {Number(item.recurringEarnings).toFixed(2)} · Gross {Number(item.grossPay).toFixed(2)} · Statutory wages (confirm with CA) {item.statutoryWages == null ? '—' : `${config.currency} ${Number(item.statutoryWages).toFixed(2)}`} · Net {Number(item.netPay).toFixed(2)} · PT {Number(item.professionalTax).toFixed(2)} · LOP {Number(item.lopDays).toFixed(2)} day(s)</p>
         <ActionForm className="panel-form" button="Save payroll row" onSuccess={refresh} onSave={(body) => api(`/payroll/runs/${selectedRun}/items/${item.employeeId}`, { method: 'PATCH', body: { variableEarnings: Number(body.variableEarnings), lopDays: Number(body.lopDays), taxWithheld: Number(body.taxWithheld), otherDeductions: Number(body.otherDeductions), notes: body.notes } })}>
           <div className="form-grid"><Field label="Variable earnings"><input name="variableEarnings" type="number" min="0" step="0.01" defaultValue={item.variableEarnings} /></Field><Field label="Loss-of-pay days"><input name="lopDays" type="number" min="0" step="0.5" defaultValue={item.lopDays} /></Field><Field label="Tax withheld"><input name="taxWithheld" type="number" min="0" step="0.01" defaultValue={item.taxWithheld} /></Field><Field label="Other deductions"><input name="otherDeductions" type="number" min="0" step="0.01" defaultValue={item.otherDeductions} /></Field><Field label="Payroll note"><input name="notes" maxLength="500" defaultValue={item.notes || ''} /></Field></div>
         </ActionForm></div>)}
@@ -1538,7 +1566,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
 function PayslipsPage({ slips }) {
   const [selected, setSelected] = useState(null)
   if (selected) return <Panel title={`${new Date(selected.periodYear, selected.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} payslip`} description={`${selected.legalName || selected.companyName} · Paid ${selected.paidAt ? auditTime.format(new Date(selected.paidAt)) : ''}`}>
-    <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p><h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p><h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
+    <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p>{selected.statutoryWages != null && <p>Statutory wages (confirm with CA) <strong>{selected.currency} {Number(selected.statutoryWages).toFixed(2)}</strong></p>}<h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p><h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
     <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
   </Panel>
   return <Panel title="My payslips" description="Payslips are available after the Company Owner marks a payroll run as paid."><Table headings={['Pay period','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={slips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
