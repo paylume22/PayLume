@@ -19,9 +19,12 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Configuration
 class SecurityConfig {
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
     @Bean
     SessionRegistry sessionRegistry() {
         return new SessionRegistryImpl();
@@ -139,7 +142,11 @@ class SecurityConfig {
                         .loginProcessingUrl("/api/login")
                         .usernameParameter("email")
                         .successHandler((request, response, authentication) -> response.setStatus(204))
-                        .failureHandler((request, response, error) -> response.setStatus(401)))
+                        .failureHandler((request, response, error) -> {
+                            // Do not log the submitted email/password or expose exception details to the client.
+                            log.warn("Sign-in failed ({}).", error.getClass().getSimpleName(), error);
+                            response.setStatus(401);
+                        }))
                 .logout(logout -> logout.logoutUrl("/api/logout")
                         .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)))
                 .sessionManagement(session -> session.maximumSessions(-1)

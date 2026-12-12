@@ -15,6 +15,8 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +28,7 @@ import com.paylume.hr.repository.MfaRecoveryCodeRepository;
 
 @Service
 class MfaService {
+    private static final Logger log = LoggerFactory.getLogger(MfaService.class);
     record Account(String id, String role, boolean enabled, String secret, String pending, int failedAttempts, OffsetDateTime lockedUntil) {}
     record Status(boolean mfaRequired, boolean enabled, boolean verified) {}
     record Enrollment(String secret, String otpauthUrl) {}
@@ -239,6 +242,7 @@ class MfaService {
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(encryptionKey, "AES"), new GCMParameterSpec(128, iv));
             return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
         } catch (java.security.GeneralSecurityException | IllegalArgumentException failure) {
+            log.error("Could not decrypt the stored MFA secret. Check the configured MFA encryption key and stored ciphertext format.", failure);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "The MFA secret could not be decrypted. Check the encryption key.");
         }
     }
