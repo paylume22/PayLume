@@ -833,12 +833,18 @@ function People({ list, refresh, managerMode = false, organization, invitations 
         <button type="button" className="text-button" onClick={() => setEmployeeId(null)}>Cancel</button>
       </ActionForm>
     </Panel>}
-    {offboardingEmployee && <Panel title={`Offboard ${offboardingEmployee.name}`} description="This disables sign-in and preserves the employee’s leave and audit history.">
+    {offboardingEmployee && <Panel title={`Offboard ${offboardingEmployee.name}`} description="This records the employee’s exit, creates a full and final settlement draft, and starts the configured read-only payslip access period.">
       <ActionForm key={offboardingEmployee.id} className="panel-form" button="Confirm offboarding"
         onSuccess={() => { setOffboardingId(null); refresh() }}
         onSave={(body) => api(`/people/${offboardingEmployee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'OFFBOARDED' } })}>
         <div className="form-grid">
           <Field label="Last working day" name="effectiveDate" type="date" defaultValue={localToday()} min={offboardingEmployee.startDate || undefined} max={localToday()} />
+          <Field label="Exit reason"><select name="exitReason" defaultValue="RESIGNATION"><option value="RESIGNATION">Resignation</option><option value="TERMINATION">Termination</option><option value="END_OF_CONTRACT">End of contract</option><option value="OTHER">Other</option></select></Field>
+          <Field label="Notice period required (days)"><input name="noticePeriodDays" type="number" min="0" max="3650" defaultValue="0" /></Field>
+          <Field label="Notice days served"><input name="noticeDaysServed" type="number" min="0" max="3650" defaultValue="0" /></Field>
+          <Field label="Notice shortfall"><select name="noticeDecision" defaultValue="WAIVE"><option value="WAIVE">Waive recovery</option><option value="RECOVER">Recover from settlement</option></select></Field>
+          <Field label="Notice pay from company (days)"><input name="noticePayDays" type="number" min="0" max="3650" defaultValue="0" /></Field>
+          <Field label="Employment type"><select name="fixedTerm" defaultValue="false"><option value="false">Regular employee</option><option value="true">Fixed-term employee</option></select></Field>
           <Field label="Reason"><textarea name="reason" maxLength={500} required rows={3} placeholder="Record the reason for offboarding" /></Field>
         </div>
         <button type="button" className="text-button" onClick={() => setOffboardingId(null)}>Cancel</button>
@@ -1525,8 +1531,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'attendance' ? [['attendance', `/attendance?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`],
         ...(user.role === 'COMPANY_ADMIN' ? [['weeklyOffSettings', '/attendance/settings']] : []),
         ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
-      : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people']]
-      : page === 'payslips' ? [['payslips', '/payroll/my-payslips']]
+      : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people'],
+        ['settlements', '/payroll/settlements'], ['leaveEncashment', '/payroll/leave-encashment'], ['gratuityConfig', '/payroll/gratuity/config']]
+      : page === 'payslips' ? [['payslips', '/payroll/my-payslips'], ['settlements', '/payroll/my-settlements']]
       : [[page, pagePaths[page]]]
     Promise.all(requests.map(async ([key, path]) => [key, await api(path)]))
       .then((values) => { if (active) { setData(Object.fromEntries(values)); setError('') } })
@@ -1565,8 +1572,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
     case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
-    case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user} refresh={refresh} />
-    case 'payslips': return <PayslipsPage slips={data.payslips} />
+    case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
+      settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig} refresh={refresh} />
+    case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
         rows={data.companies.map((company) => ({ id: company.id, cells: [company.name, formatDate(company.createdOn), company.peopleCount] }))} />
@@ -1725,7 +1733,131 @@ function BankTransferPanel({ run }) {
   </Panel>
 }
 
-function PayrollPage({ settings, runs, people, user, refresh }) {
+function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = [], gratuityConfig, currency = 'INR', refresh }) {
+  const [error, setError] = useState('')
+  const [calculatorResult, setCalculatorResult] = useState(null)
+  const employeeOptions = people.filter((person) => person.role === 'EMPLOYEE')
+  const money = (amount, code = currency) => new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: code, minimumFractionDigits: 2,
+  }).format(Number(amount || 0))
+
+  async function toggleEncashment(setting) {
+    try {
+      await api(`/payroll/leave-encashment/${setting.leaveTypeId}`, { method: 'PUT', body: { encashable: !setting.encashable } })
+      setError(''); refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+
+  async function calculateGratuity(event) {
+    event.preventDefault(); setError(''); setCalculatorResult(null)
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    try {
+      const result = await api('/payroll/gratuity/calculate', { method: 'POST', body: {
+        employeeId: values.employeeId, lastWorkingDay: values.lastWorkingDay, fixedTerm: values.fixedTerm === 'true',
+      } })
+      setCalculatorResult(result)
+    } catch (failure) { setError(failure.message) }
+  }
+
+  async function addLine(event, settlement) {
+    event.preventDefault(); setError('')
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    values.amount = Number(values.amount)
+    try {
+      await api(`/payroll/settlements/${settlement.id}/lines`, { method: 'POST', body: values })
+      event.currentTarget.reset(); refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+
+  async function transition(settlement, action) {
+    setError('')
+    try { await api(`/payroll/settlements/${settlement.id}/${action}`, { method: 'POST', body: {} }); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+
+  async function removeLine(settlement, line) {
+    setError('')
+    try { await api(`/payroll/settlements/${settlement.id}/lines/${line.id}`, { method: 'DELETE' }); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
+
+  return <>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    <Panel title="Leave encashment setup" description="Choose which paid leave types can be encashed when an employee exits. The salary basis and access window are company settings above.">
+      <p className="muted">Per-day leave rate = Basic or Gross monthly salary ÷ the loss-of-pay divisor. For example, ₹30,000 ÷ 30 = ₹1,000 per leave day. Confirm your policy with your CA.</p>
+      <Table headings={['Leave type','Paid','Encashable','Action']} empty="No leave types are configured."
+        rows={leaveEncashment.map((setting) => ({ id: setting.leaveTypeId, cells: [setting.name, setting.paid ? 'Yes' : 'No', setting.encashable ? 'Yes' : 'No',
+          setting.paid ? <button className="text-button" onClick={() => toggleEncashment(setting)}>{setting.encashable ? 'Disable encashment' : 'Allow encashment'}</button> : 'Unavailable for unpaid leave'] }))} />
+    </Panel>
+    <Panel title="Standalone gratuity calculator" description="Calculate from the employee’s last drawn statutory wage base (Item 4). This calculator does not create a settlement.">
+      <form className="panel-form" onSubmit={calculateGratuity}><div className="form-grid">
+        <Field label="Employee"><select name="employeeId" required defaultValue=""><option value="" disabled>Choose an employee</option>{employeeOptions.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.startDate || 'start date missing'}</option>)}</select></Field>
+        <Field label="Calculation date"><input name="lastWorkingDay" type="date" defaultValue={localToday()} required /></Field>
+        <Field label="Employment type"><select name="fixedTerm" defaultValue="false"><option value="false">Regular employee</option><option value="true">Fixed-term employee</option></select></Field>
+      </div><button className="secondary" type="submit">Calculate gratuity</button></form>
+      {gratuityConfig && <p className="feedback warning">Central assumptions (confirm with CA): company headcount {gratuityConfig.minimumCompanyEmployees}+; service {gratuityConfig.regularMinimumServiceYears} years regular / {gratuityConfig.fixedTermMinimumServiceYears} year fixed-term; cap {money(gratuityConfig.maximumBenefitInr, 'INR')}; wage base is statutory wages.</p>}
+      {calculatorResult && <div className="panel-inset" aria-live="polite"><h3>{calculatorResult.eligible ? 'Gratuity estimate' : 'Not currently eligible'}</h3>
+        <p>{calculatorResult.employeeName} · {calculatorResult.completedServiceYears} completed year(s) · {calculatorResult.companyEmployeeCount} company employees</p>
+        <p>Monthly statutory wages <strong>{money(calculatorResult.monthlyStatutoryWages, calculatorResult.currency)}</strong></p>
+        <p>Uncapped formula amount <strong>{money(calculatorResult.uncappedGratuity, calculatorResult.currency)}</strong></p>
+        <p>Configured cap <strong>{money(calculatorResult.capInr, 'INR')}</strong></p>
+        <p>Estimated gratuity <strong>{money(calculatorResult.gratuity, calculatorResult.currency)}</strong></p>
+        <p className="muted">{calculatorResult.note}</p></div>}
+    </Panel>
+    <Panel title="Full and final settlements" description="Offboarding creates a draft for the Company Owner to review. Check each amount, add other earnings or deductions with a reason, approve, then mark it paid.">
+      {settlements.length === 0 && <p className="empty">No final settlements yet. Start one by offboarding an employee from People.</p>}
+      {settlements.map((settlement) => <div className="payroll-row" key={settlement.id}>
+        <h3>{settlement.employeeName} <span className="badge">{settlement.status}</span></h3>
+        {settlement.status === 'PAID' && <div className="payslip" id={`final-settlement-slip-${settlement.id}`}>
+          <header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} />
+            <div><h2>{settlement.legalName || 'Full and final settlement'}</h2><p>Full and final settlement · {settlement.employeeName} · {settlement.currency} · Last working day {formatDate(settlement.lastWorkingDay)}</p></div></header>
+          <h3>Final settlement calculation</h3>
+          <p>Salary for worked days ({settlement.workedCalendarDays} calendar days) <strong>{money(settlement.salaryWorkedAmount, settlement.currency)}</strong></p>
+          <p>Loss-of-pay ({settlement.salaryLopDays} days) <strong>-{money(settlement.salaryLopDeduction, settlement.currency)}</strong></p>
+          <p>Salary payable <strong>{money(settlement.salaryPayable, settlement.currency)}</strong></p>
+          <p>Leave encashment ({settlement.leaveEncashmentDays} days · {settlement.leaveEncashmentBasis.toLowerCase()} basis) <strong>{money(settlement.leaveEncashmentAmount, settlement.currency)}</strong></p>
+          <p>Gratuity ({settlement.gratuityServiceYears} completed years · statutory wage base) <strong>{money(settlement.gratuityAmount, settlement.currency)}</strong></p>
+          {settlement.lines.map((line) => <p key={line.id}>{line.name} {line.lineType === 'DEDUCTION' ? '−' : '+'}<strong>{money(line.amount, settlement.currency)}</strong></p>)}
+          <h2>Final amount <strong>{money(settlement.netAmount, settlement.currency)}</strong></h2>
+        </div>}
+        <p>Last working day {formatDate(settlement.lastWorkingDay)} · {settlement.exitReason.toLowerCase().replaceAll('_', ' ')} · Notice {settlement.noticeDaysServed}/{settlement.noticePeriodDays} days</p>
+        <div className="panel-inset">
+          <h4>Calculation review</h4>
+          <p>Salary for worked days ({settlement.workedCalendarDays} calendar days): {money(settlement.salaryWorkedAmount, settlement.currency)}</p>
+          <p>Loss of pay ({settlement.salaryLopDays} days): −{money(settlement.salaryLopDeduction, settlement.currency)} · Salary payable: {money(settlement.salaryPayable, settlement.currency)}</p>
+          <p>Leave encashment ({settlement.leaveEncashmentDays} days at {money(settlement.leaveEncashmentRate, settlement.currency)}/day): {money(settlement.leaveEncashmentAmount, settlement.currency)}</p>
+          <p>Gratuity ({settlement.gratuityServiceYears} completed years on ₹{Number(settlement.gratuityWageBase).toFixed(2)} statutory wages): {money(settlement.gratuityAmount, settlement.currency)}</p>
+          <p className="muted">{settlement.gratuityNote}</p>
+          <Table headings={['Type','Line','Amount','Reason','Action']} empty="No notice or manual lines." rows={settlement.lines.map((line) => ({ id: line.id,
+            cells: [line.lineType.toLowerCase(), line.name, `${line.lineType === 'DEDUCTION' ? '−' : '+'}${money(line.amount, settlement.currency)}`, line.reason,
+              settlement.status === 'DRAFT' ? <button className="text-button danger" onClick={() => removeLine(settlement, line)}>Remove</button> : '—'] }))} />
+          {settlement.status === 'DRAFT' && <form className="panel-form" onSubmit={(event) => addLine(event, settlement)}>
+            <h4>Add manual earning or recovery</h4><div className="form-grid">
+              <Field label="Line type"><select name="lineType"><option value="EARNING">Earning</option><option value="DEDUCTION">Deduction / recovery</option></select></Field>
+              <Field label="Name"><input name="name" maxLength="120" required placeholder="For example, outstanding advance" /></Field>
+              <Field label="Amount"><input name="amount" type="number" min="0.01" step="0.01" required /></Field>
+              <Field label="Reason"><input name="reason" maxLength="500" required /></Field>
+            </div><button className="secondary" type="submit">Add line</button>
+          </form>}
+          <h3>Settlement total: {money(settlement.netAmount, settlement.currency)}</h3>
+          {settlement.status === 'DRAFT' && <button className="primary" onClick={() => transition(settlement, 'approve')}>Approve settlement</button>}
+          {settlement.status === 'APPROVED' && <button className="primary" onClick={() => transition(settlement, 'paid')}>Mark paid and issue final payslip</button>}
+          {settlement.status === 'PAID' && <button className="secondary" onClick={() => {
+            const slip = document.getElementById(`final-settlement-slip-${settlement.id}`)
+            if (!slip) return
+            const originalId = slip.id
+            slip.id = 'payslip'
+            window.addEventListener('afterprint', () => { slip.id = originalId }, { once: true })
+            window.print()
+          }}>Print / Save final payslip as PDF</button>}
+        </div>
+      </div>)}
+      <p className="muted">Outstanding advances and loans can be entered as recovery lines now. They will become automatic when the advances and loans feature is built. Past paid payroll runs are not changed by offboarding.</p>
+    </Panel>
+  </>
+}
+
+function PayrollPage({ settings, runs, people, user, settlements, leaveEncashment, gratuityConfig, refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
@@ -1780,7 +1912,7 @@ function PayrollPage({ settings, runs, people, user, refresh }) {
     const body = Object.fromEntries(new FormData(event.currentTarget))
     for (const key of ['ptEnabled','lwfEnabled','ownerSalaryEnabled']) body[key] = body[key] === 'true'
     body.ownerSalaryStartDate = body.ownerSalaryStartDate || null
-    for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth','employeeDeductionWarningPercent']) body[key] = Number(body[key])
+    for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth','employeeDeductionWarningPercent','formerEmployeeReadOnlyDays']) body[key] = Number(body[key])
     try { await api('/payroll/settings', { method: 'PUT', body }); setError(''); refresh() }
     catch (failure) { setError(failure.message) }
   }
@@ -1827,6 +1959,8 @@ function PayrollPage({ settings, runs, people, user, refresh }) {
         <Field label="Loss-of-pay divisor (days)"><input name="lopDayDivisor" type="number" min="1" max="31" step="0.01" defaultValue={config.lopDayDivisor} required /></Field>
         <Field label="I also receive a salary"><select name="ownerSalaryEnabled" defaultValue={String(Boolean(config.ownerSalaryEnabled))}><option value="false">No</option><option value="true">Yes — include me in payroll</option></select></Field>
         <Field label="Owner salary start date"><input name="ownerSalaryStartDate" type="date" defaultValue={config.ownerSalaryStartDate || ''} /></Field>
+        <Field label="Leave encashment salary basis"><select name="leaveEncashmentBasis" defaultValue={config.leaveEncashmentBasis || 'BASIC'}><option value="BASIC">Basic salary</option><option value="GROSS">Gross salary</option></select></Field>
+        <Field label="Former employee read-only payslip access (days)"><input name="formerEmployeeReadOnlyDays" type="number" min="0" max="365" defaultValue={config.formerEmployeeReadOnlyDays ?? 90} required /></Field>
         <Field label="Karnataka professional tax"><select name="ptEnabled" defaultValue={String(config.ptEnabled)}><option value="true">Calculate automatically</option><option value="false">Disabled</option></select></Field>
         <Field label="PT monthly threshold (₹)"><input name="ptSalaryThreshold" type="number" min="0" step="0.01" defaultValue={config.ptSalaryThreshold} required /></Field>
         <Field label="PT monthly amount (₹)"><input name="ptMonthlyAmount" type="number" min="0" step="0.01" defaultValue={config.ptMonthlyAmount} required /></Field>
@@ -1837,7 +1971,7 @@ function PayrollPage({ settings, runs, people, user, refresh }) {
         <Field label="LWF deduction month"><select name="lwfDeductionMonth" defaultValue={String(config.lwfDeductionMonth)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
         <Field label="Deduction warning threshold (% of earned pay)"><input name="employeeDeductionWarningPercent" type="number" min="0" max="100" step="0.01" defaultValue={config.employeeDeductionWarningPercent ?? 50} required /></Field>
         <Field label="Statutory rule rounding (confirm with CA)"><select name="statutoryRoundingMode" defaultValue={config.statutoryRoundingMode || 'HALF_UP_2_DECIMALS'}><option value="HALF_UP_2_DECIMALS">2 decimals, half up</option><option value="CEILING_RUPEE">Round up to whole rupee</option></select></Field>
-      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">Leave encashment uses the loss-of-pay divisor as its per-day rate divisor. Former employees can view only paid payslips and paid full and final settlements for the configured period, then sign-in is disabled.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
     {config.ownerSalaryEnabled && user && <SalaryRevisionPanel employee={{ id: user.id, name: user.name }}
       profile={{ salaryAmount: ownerRevisions[0]?.monthlyAmount ?? null, salaryCurrency: config.currency || 'INR', payFrequency: 'MONTHLY' }}
@@ -1859,6 +1993,8 @@ function PayrollPage({ settings, runs, people, user, refresh }) {
           <button className="text-button" disabled={hasSalaryRevisions} onClick={() => toggleComponentWageFlag(component)}>{component.countsAsWages ? 'Exclude from wage base' : 'Include in wage base'}</button>] }))} /></div>}
     </Panel>
     <PayrollRulesPanel people={people} />
+    <FullFinalSettlementPanel people={people} settlements={settlements} leaveEncashment={leaveEncashment}
+      gratuityConfig={gratuityConfig} currency={config.currency || 'INR'} refresh={refresh} />
     <Panel title="Create payroll run" description="Review attendance first. Creating a draft locks that month until the Owner reopens it with a reason.">
       <form className="panel-form" onSubmit={createRun}><div className="inline-form"><Field label="Month"><select value={payPeriod.month} onChange={(event) => setPayPeriod((period) => ({ ...period, month: Number(event.target.value) }))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input type="number" min="2020" max="2100" value={payPeriod.year} onChange={(event) => setPayPeriod((period) => ({ ...period, year: Number(event.target.value) }))} /></Field></div>
         {readiness && readiness.unconfirmed.length > 0 && <div className="panel-inset attendance-warning"><h3>Attendance needs attention</h3><p>{readiness.unconfirmed.length} employee(s) have no attendance recorded or have unconfirmed entries for this month.</p><Table headings={['Employee','Reporting manager','Issue']} empty="All attendance is confirmed." rows={readiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} />
@@ -2026,8 +2162,9 @@ function PayrollRulesPanel({ people }) {
   </Panel>
 }
 
-function PayslipsPage({ slips }) {
+function PayslipsPage({ slips, settlements = [] }) {
   const [selected, setSelected] = useState(null)
+  const [selectedSettlement, setSelectedSettlement] = useState(null)
   const [showHistory, setShowHistory] = useState(false)
   const [historySlips, setHistorySlips] = useState(null)
   const [historyError, setHistoryError] = useState('')
@@ -2036,6 +2173,17 @@ function PayslipsPage({ slips }) {
     try { const result = await api('/payroll/my-payslips?includeSuperseded=true'); setHistorySlips(result); setShowHistory(true); setHistoryError('') }
     catch (failure) { setHistoryError(failure.message) }
   }
+  if (selectedSettlement) return <Panel title="Full and final settlement payslip" description={`Paid ${selectedSettlement.paidAt ? auditTime.format(new Date(selectedSettlement.paidAt)) : ''} · Last working day ${formatDate(selectedSettlement.lastWorkingDay)}`}>
+    <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selectedSettlement.legalName || 'Full and final settlement'}</h2><p>Full and final settlement · {selectedSettlement.employeeName} · {selectedSettlement.currency}</p></div></header>
+      <h3>Final calculation</h3><p>Salary for worked days ({selectedSettlement.workedCalendarDays} calendar days) <strong>{selectedSettlement.currency} {Number(selectedSettlement.salaryWorkedAmount).toFixed(2)}</strong></p>
+      <p>Loss of pay ({selectedSettlement.salaryLopDays} days) <strong>−{selectedSettlement.currency} {Number(selectedSettlement.salaryLopDeduction).toFixed(2)}</strong></p>
+      <p>Salary payable <strong>{selectedSettlement.currency} {Number(selectedSettlement.salaryPayable).toFixed(2)}</strong></p>
+      <p>Leave encashment ({selectedSettlement.leaveEncashmentDays} days) <strong>{selectedSettlement.currency} {Number(selectedSettlement.leaveEncashmentAmount).toFixed(2)}</strong></p>
+      <p>Gratuity · statutory wages ({selectedSettlement.gratuityServiceYears} completed years) <strong>{selectedSettlement.currency} {Number(selectedSettlement.gratuityAmount).toFixed(2)}</strong></p>
+      {selectedSettlement.lines.map((line) => <p key={line.id}>{line.name} {line.lineType === 'DEDUCTION' ? '−' : '+'}<strong>{selectedSettlement.currency} {Number(line.amount).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}
+      <h2>Final amount <strong>{selectedSettlement.currency} {Number(selectedSettlement.netAmount).toFixed(2)}</strong></h2>
+    </div><button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelectedSettlement(null)}>Back to payslips</button>
+  </Panel>
   if (selected) return <Panel title={`${new Date(selected.periodYear, selected.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} payslip`} description={`${selected.legalName || selected.companyName} · Paid ${selected.paidAt ? auditTime.format(new Date(selected.paidAt)) : ''}`}>
     {selected.revision > 1 && <p className="feedback success">Revised payslip · Revision {selected.revision}{selected.revisionDate ? ` · ${formatDate(selected.revisionDate)}` : ''}{selected.revisionReason ? ` · ${selected.revisionReason}` : ''}</p>}{selected.runStatus === 'SUPERSEDED' && <p className="feedback warning">This older payslip has been superseded. The latest paid revision is shown by default.</p>}
     <div className="payslip" id="payslip"><header className="payslip-header"><img src="/api/company-profile/logo" alt="Company logo" onError={(event) => { event.currentTarget.hidden = true }} /><div><h2>{selected.legalName || selected.companyName}</h2><p>{selected.employeeName} · {selected.workEmail}</p></div></header><h3>Earnings</h3><p>Base salary <strong>{selected.currency} {Number(selected.baseSalary).toFixed(2)}</strong></p><p>Recurring earnings <strong>{selected.currency} {Number(selected.recurringEarnings).toFixed(2)}</strong></p><p>Variable earnings <strong>{selected.currency} {Number(selected.variableEarnings).toFixed(2)}</strong></p><p>Gross pay <strong>{selected.currency} {Number(selected.grossPay).toFixed(2)}</strong></p>{selected.statutoryWages != null && <p>Statutory wages (confirm with CA) <strong>{selected.currency} {Number(selected.statutoryWages).toFixed(2)}</strong></p>}<h3>Deductions</h3><p>Loss of pay ({selected.lopDays} days) <strong>{selected.currency} {Number(selected.lopDeduction).toFixed(2)}</strong></p><p>Professional tax <strong>{selected.currency} {Number(selected.professionalTax).toFixed(2)}</strong></p><p>Labour Welfare Fund <strong>{selected.currency} {Number(selected.lwfEmployee).toFixed(2)}</strong></p><p>Recurring deductions <strong>{selected.currency} {Number(selected.recurringDeductions).toFixed(2)}</strong></p><p>Tax withheld <strong>{selected.currency} {Number(selected.taxWithheld).toFixed(2)}</strong></p><p>Other deductions <strong>{selected.currency} {Number(selected.otherDeductions).toFixed(2)}</strong></p>
@@ -2046,7 +2194,15 @@ function PayslipsPage({ slips }) {
     <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
   </Panel>
   const visibleSlips = showHistory ? historySlips || slips : slips
-  return <Panel title="My payslips" description="Only the latest paid payslip is shown by default. Superseded versions stay available in payslip history."><button className="secondary" onClick={toggleHistory}>{showHistory ? 'Show latest only' : 'Show payslip history'}</button>{historyError && <p className="feedback error" role="alert">{historyError}</p>}<Table headings={['Pay period','Revision','Status','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={visibleSlips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), slip.revision > 1 ? `Revision ${slip.revision}` : 'Original', statusLabel(slip.runStatus), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
+  return <>
+    <Panel title="My payslips" description="Only the latest paid payslip is shown by default. Superseded versions stay available in payslip history."><button className="secondary" onClick={toggleHistory}>{showHistory ? 'Show latest only' : 'Show payslip history'}</button>{historyError && <p className="feedback error" role="alert">{historyError}</p>}<Table headings={['Pay period','Revision','Status','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={visibleSlips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), slip.revision > 1 ? `Revision ${slip.revision}` : 'Original', statusLabel(slip.runStatus), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
+    {settlements.length > 0 && <Panel title="Paid full and final settlements" description="Your final settlement payslip remains available during the Company Owner’s configured read-only access period.">
+      <Table headings={['Last working day','Status','Final amount','Paid on','Payslip']} empty="No final settlements are available."
+        rows={settlements.map((settlement) => ({ id: settlement.id, cells: [formatDate(settlement.lastWorkingDay), settlement.status,
+          `${settlement.currency} ${Number(settlement.netAmount).toFixed(2)}`, settlement.paidAt ? auditTime.format(new Date(settlement.paidAt)) : '—',
+          <button className="text-button" onClick={() => setSelectedSettlement(settlement)}>View / download</button>] }))} />
+    </Panel>}
+  </>
 }
 
 function SecuritySessions({ list, refresh }) {
@@ -2133,6 +2289,13 @@ function Workspace({ user, onSignOut }) {
       setSigningOut(false)
     }
   }
+  if (user.employmentStatus === 'OFFBOARDED') return <div className="former-workspace">
+    <Brand /><main className="main" id="main" tabIndex="-1"><header className="page-header"><div><p className="eyebrow">{user.companyName}</p>
+      <h1>Read-only payslips</h1><p className="muted">Your company has ended your employment. You can view paid payslips and your paid final settlement during the configured access period.</p></div>
+      <button className="secondary" disabled={signingOut} onClick={signOut}>Sign out</button></header>
+      {error && <p className="feedback error" role="alert">{error}</p>}
+      <Page page="payslips" user={user} navigate={() => {}} onSignOut={onSignOut} requestedDate="" onRequest={() => {}} />
+    </main></div>
   if (user.role === 'COMPANY_ADMIN' && !user.companySetupComplete) {
     return <CompanySetup user={user} onSignOut={signOut} onComplete={onSignOut} />
   }

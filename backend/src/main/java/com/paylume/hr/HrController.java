@@ -14,6 +14,8 @@ import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDate;
@@ -65,7 +67,10 @@ class HrController {
                           @Size(max = 120) String jobTitle,
                           @Size(max = 120) String department) {}
     record EmployeeLifecycle(@NotNull HrService.EmploymentStatus status, @NotNull LocalDate effectiveDate,
-                             @Size(max = 500) String reason, LocalDate returnDate) {}
+                             @Size(max = 500) String reason, LocalDate returnDate,
+                             String exitReason, @Min(0) @Max(3650) Integer noticePeriodDays,
+                             @Min(0) @Max(3650) Integer noticeDaysServed, Boolean fixedTerm,
+                             String noticeDecision, @Min(0) @Max(3650) Integer noticePayDays) {}
     record Rehire(@NotBlank @Size(max = 36) String managerId, @NotNull LocalDate startDate,
                   @NotBlank @Size(max = 120) String jobTitle, @NotBlank @Size(max = 120) String department) {}
     record NewLeave(@NotBlank @Size(max = 36) String type, @NotNull LocalDate start, @NotNull LocalDate end) {}
@@ -83,16 +88,19 @@ class HrController {
     private final PasswordResetService passwordResets;
     private final PasswordResetIpRateLimiter passwordResetIpRateLimiter;
     private final SessionRegistry sessions;
+    private final FullFinalSettlementService settlements;
 
     HrController(HrService hr, EmployeeService employees, TeamMemberProvisioningService teamMembers,
                  PasswordResetService passwordResets,
-                 PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions) {
+                 PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions,
+                 FullFinalSettlementService settlements) {
         this.hr = hr;
         this.employees = employees;
         this.teamMembers = teamMembers;
         this.passwordResets = passwordResets;
         this.passwordResetIpRateLimiter = passwordResetIpRateLimiter;
         this.sessions = sessions;
+        this.settlements = settlements;
     }
 
     @GetMapping("/health")
@@ -213,7 +221,16 @@ class HrController {
     @ResponseStatus(NO_CONTENT)
     void changeEmployeeLifecycle(Principal principal, @PathVariable String id,
                                  @Valid @RequestBody EmployeeLifecycle input) {
-        hr.changeEmployeeLifecycle(me(principal), id, input.status(), input.effectiveDate(), input.reason(), input.returnDate());
+        HrService.Person actor = me(principal);
+        if (input.status() == HrService.EmploymentStatus.OFFBOARDED) {
+            settlements.validateOffboarding(actor, id, input.effectiveDate(), input.exitReason(), input.noticePeriodDays(),
+                    input.noticeDaysServed(), input.fixedTerm(), input.noticeDecision(), input.noticePayDays(), input.reason());
+            hr.changeEmployeeLifecycle(actor, id, input.status(), input.effectiveDate(), input.reason(), input.returnDate());
+            settlements.createDraft(actor, id, input.effectiveDate(), input.exitReason(), input.noticePeriodDays(),
+                    input.noticeDaysServed(), input.fixedTerm(), input.noticeDecision(), input.noticePayDays());
+        } else {
+            hr.changeEmployeeLifecycle(actor, id, input.status(), input.effectiveDate(), input.reason(), input.returnDate());
+        }
     }
 
     @PostMapping("/people/{id}/rehire")

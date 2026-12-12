@@ -56,14 +56,16 @@ class PayrollService {
                     BigDecimal lwfEmployerAmount, int lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
                     String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
                     String pfEstablishmentCode, String esiCode, boolean ownerSalaryEnabled,
-                    LocalDate ownerSalaryStartDate) {}
+                    LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
+                    int formerEmployeeReadOnlyDays) {}
     record SettingsInput(String legalName, String stateCode, String currency, BigDecimal lopDayDivisor,
                          Boolean ptEnabled, BigDecimal ptSalaryThreshold, BigDecimal ptMonthlyAmount,
                          BigDecimal ptFebruaryAmount, Boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
                          BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
                          String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
                          String pfEstablishmentCode, String esiCode, Boolean ownerSalaryEnabled,
-                         LocalDate ownerSalaryStartDate) {}
+                         LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
+                         Integer formerEmployeeReadOnlyDays) {}
     record AttendanceRecord(String id, String employeeId, String employeeName, LocalDate workDate,
                             LocalTime checkIn, LocalTime checkOut, String status, String note,
                             OffsetDateTime updatedAt, String source, String confirmedBy, OffsetDateTime confirmedAt) {}
@@ -115,6 +117,11 @@ class PayrollService {
     record SalaryRevisionInput(LocalDate effectiveFrom, BigDecimal monthlyAmount, String currency,
                                String payFrequency, String reason, BigDecimal previewedArrearsTotal,
                                List<SalaryRevisionComponentInput> components) {}
+    record SettlementPayBasis(String currency, BigDecimal monthlyBasic, BigDecimal monthlyGross,
+                              BigDecimal monthlyStatutoryWages, int workedCalendarDays,
+                              BigDecimal salaryWorkedAmount, BigDecimal lopDays,
+                              BigDecimal lopDeduction, BigDecimal salaryPayable,
+                              BigDecimal lopDayDivisor) {}
     record PayrollAdjustment(BigDecimal variableEarnings, BigDecimal lopDays,
                              BigDecimal taxWithheld, BigDecimal otherDeductions, String notes) {}
     record Payslip(String id, String employeeId, String employeeName, String workEmail,
@@ -473,10 +480,18 @@ class PayrollService {
         boolean ownerSalaryEnabled = Boolean.TRUE.equals(input.ownerSalaryEnabled());
         if (ownerSalaryEnabled && (input.ownerSalaryStartDate() == null || input.ownerSalaryStartDate().isAfter(LocalDate.now(BUSINESS_ZONE))))
             throw badRequest("Enter a Company Owner salary start date on or before today before enabling Owner salary.");
+        String leaveEncashmentBasis = input.leaveEncashmentBasis() == null ? "BASIC"
+                : input.leaveEncashmentBasis().strip().toUpperCase(Locale.ROOT);
+        if (!List.of("BASIC", "GROSS").contains(leaveEncashmentBasis))
+            throw badRequest("Choose Basic or Gross as the leave encashment salary basis.");
+        int formerEmployeeReadOnlyDays = input.formerEmployeeReadOnlyDays() == null ? 90 : input.formerEmployeeReadOnlyDays();
+        if (formerEmployeeReadOnlyDays < 0 || formerEmployeeReadOnlyDays > 365)
+            throw badRequest("Set former employee payslip access between 0 and 365 days.");
         ensureSettings(actor.companyId());
         PayrollSettingsEntity settings = payrollSettings.findById(actor.companyId()).orElseThrow(() -> notFound("Payroll settings not found."));
         boolean ownerSalarySettingChanged = !java.util.Objects.equals(Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), ownerSalaryEnabled)
                 || (input.ownerSalaryStartDate() != null && !java.util.Objects.equals(settings.getOwnerSalaryStartDate(), input.ownerSalaryStartDate()));
+        boolean formerAccessChanged = !java.util.Objects.equals(settings.getFormerEmployeeReadOnlyDays() == null ? 90 : settings.getFormerEmployeeReadOnlyDays(), formerEmployeeReadOnlyDays);
         boolean companyDetailsChanged = !java.util.Objects.equals(settings.getLegalName(), clean(input.legalName(), 160))
                 || !java.util.Objects.equals(settings.getCompanyPan(), companyPan)
                 || !java.util.Objects.equals(settings.getCompanyTan(), companyTan)
@@ -487,6 +502,8 @@ class PayrollService {
         settings.setLegalName(clean(input.legalName(), 160)); settings.setStateCode(state); settings.setCurrency(currency);
         settings.setOwnerSalaryEnabled(ownerSalaryEnabled);
         if (input.ownerSalaryStartDate() != null) settings.setOwnerSalaryStartDate(input.ownerSalaryStartDate());
+        settings.setLeaveEncashmentBasis(leaveEncashmentBasis);
+        settings.setFormerEmployeeReadOnlyDays(formerEmployeeReadOnlyDays);
         settings.setCompanyPan(companyPan); settings.setCompanyTan(companyTan); settings.setRegisteredAddress(registeredAddress);
         settings.setPfEstablishmentCode(pfEstablishmentCode); settings.setEsiCode(esiCode);
         settings.setLopDayDivisor(input.lopDayDivisor()); settings.setPtEnabled(Boolean.TRUE.equals(input.ptEnabled()));
@@ -505,6 +522,8 @@ class PayrollService {
                 actor.companyId(), "Company payroll details", "Company identifiers or registered details updated; sensitive values omitted.");
         if (ownerSalarySettingChanged) audit(actor, HrService.AuditAction.OWNER_SALARY_SETTING_UPDATED,
                 actor.id(), "Owner salary participation", "enabled=" + ownerSalaryEnabled + "; start date=" + settings.getOwnerSalaryStartDate());
+        if (formerAccessChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
+                actor.companyId(), "Former employee payslip access", "Read-only access window set to " + formerEmployeeReadOnlyDays + " days.");
         return loadSettings(actor.companyId());
     }
 
@@ -893,6 +912,51 @@ class PayrollService {
                 .toList();
     }
 
+    SettlementPayBasis settlementPayBasis(String companyId, String employeeId, LocalDate lastWorkingDay) {
+        AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, companyId)
+                .orElseThrow(() -> notFound("Employee not found."));
+        LocalDate employmentStart = employee.getStartDate();
+        if (employmentStart == null) throw badRequest("Set the employee’s start date before preparing a final settlement.");
+        if (lastWorkingDay.isBefore(employmentStart)) throw badRequest("The last working day cannot be before the employee’s start date.");
+        YearMonth period = YearMonth.from(lastWorkingDay);
+        EmployeeProfileEntity profile = employeeProfiles.findAllByCompanyId(companyId).stream()
+                .filter(value -> employeeId.equals(value.getEmployeeId())).findFirst().orElse(null);
+        BigDecimal legacySalary = profile == null ? null : profile.getSalaryAmount();
+        List<EmployeeSalaryRevisionEntity> revisions = salaryRevisions.findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(companyId, employeeId);
+        List<ComponentRate> liveComponents = legacyComponents(currentPayComponents(companyId, employeeId));
+        LocalDate paidStart = employmentStart.isAfter(period.atDay(1)) ? employmentStart : period.atDay(1);
+        BigDecimal earnedGross = BigDecimal.ZERO;
+        for (LocalDate date = paidStart; !date.isAfter(lastWorkingDay); date = date.plusDays(1)) {
+            SalaryDay day = salaryDay(companyId, employeeId, date, revisions, legacySalary, liveComponents);
+            if (day != null) earnedGross = earnedGross.add(day.baseSalary().add(day.recurringEarnings())
+                    .divide(BigDecimal.valueOf(period.lengthOfMonth()), 10, RoundingMode.HALF_UP));
+        }
+        SalaryDay lastDay = salaryDay(companyId, employeeId, lastWorkingDay, revisions, legacySalary, liveComponents);
+        if (lastDay == null) throw badRequest("Set a salary effective on the employee’s last working day before preparing a final settlement.");
+        BigDecimal monthlyBasic = money(lastDay.baseSalary());
+        BigDecimal monthlyGross = money(lastDay.baseSalary().add(lastDay.recurringEarnings()));
+        BigDecimal monthlyStatutoryWages = calculateStatutoryWages(monthlyGross,
+                lastDay.baseSalary().add(lastDay.countedWageEarnings()), ZERO);
+        PayrollSettingsEntity payrollConfig = payrollSettings.findById(companyId).orElseThrow(() -> notFound("Payroll settings not found."));
+        BigDecimal divisor = payrollConfig.getLopDayDivisor();
+        var weeklyOffs = workSchedules.daysFor(companyId);
+        BigDecimal lopDays = attendanceRecords.findAllByCompanyIdAndEmployeeIdAndWorkDateBetween(companyId, employeeId,
+                        paidStart, lastWorkingDay).stream()
+                .filter(record -> !weeklyOffs.contains(record.getWorkDate().getDayOfWeek()))
+                .map(record -> switch (record.getStatus()) {
+                    case "ABSENT", "ON_UNPAID_LEAVE" -> BigDecimal.ONE;
+                    case "HALF_DAY" -> new BigDecimal("0.5");
+                    default -> ZERO;
+                }).reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal lopDeduction = lopAmount(monthlyGross, lopDays, divisor);
+        BigDecimal salaryWorkedAmount = money(earnedGross);
+        BigDecimal salaryPayable = money(salaryWorkedAmount.subtract(lopDeduction).max(ZERO));
+        int workedDays = Math.toIntExact(java.time.temporal.ChronoUnit.DAYS.between(paidStart, lastWorkingDay) + 1);
+        String currency = payrollConfig.getCurrency() == null ? "INR" : payrollConfig.getCurrency();
+        return new SettlementPayBasis(currency, monthlyBasic, monthlyGross, monthlyStatutoryWages,
+                workedDays, salaryWorkedAmount, lopDays, lopDeduction, salaryPayable, divisor);
+    }
+
     Payslip payslip(HrService.Person actor, String itemId) {
         PayrollRunItemEntity item = actor.role() == HrService.Role.COMPANY_ADMIN
                 ? payrollRunItems.findByIdAndCompanyId(itemId, actor.companyId())
@@ -1164,7 +1228,9 @@ class PayrollService {
                 settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode(),
                 settings.getCompanyPan(), settings.getCompanyTan(), settings.getRegisteredAddress(),
                 settings.getPfEstablishmentCode(), settings.getEsiCode(),
-                Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), settings.getOwnerSalaryStartDate());
+                Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), settings.getOwnerSalaryStartDate(),
+                settings.getLeaveEncashmentBasis() == null ? "BASIC" : settings.getLeaveEncashmentBasis(),
+                settings.getFormerEmployeeReadOnlyDays() == null ? 90 : settings.getFormerEmployeeReadOnlyDays());
     }
 
     private void ensureSettings(String companyId) {

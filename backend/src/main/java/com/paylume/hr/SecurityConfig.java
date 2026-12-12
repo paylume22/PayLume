@@ -2,7 +2,9 @@ package com.paylume.hr;
 
 import jakarta.servlet.DispatcherType;
 import java.util.Locale;
+import java.time.LocalDate;
 import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.PayrollSettingsRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -36,17 +38,26 @@ class SecurityConfig {
     }
 
     @Bean
-    UserDetailsService users(AccountRepository accounts) {
+    UserDetailsService users(AccountRepository accounts, PayrollSettingsRepository payrollSettings) {
         return email -> accounts.findByEmailIgnoreCase(email.strip().toLowerCase(Locale.ROOT))
-                .map(account -> User.withUsername(account.getEmail())
-                        .password(account.getPasswordHash())
-                        .disabled("OFFBOARDED".equals(account.getEmploymentStatus()))
-                        .roles(account.getRole()).build())
+                .map(account -> {
+                    boolean offboarded = "OFFBOARDED".equals(account.getEmploymentStatus());
+                    int accessDays = account.getCompanyId() == null ? 90 : payrollSettings.findById(account.getCompanyId())
+                            .map(value -> value.getFormerEmployeeReadOnlyDays() == null ? 90 : value.getFormerEmployeeReadOnlyDays())
+                            .orElse(90);
+                    boolean accessOpen = offboarded && account.getEndDate() != null
+                            && !LocalDate.now().isAfter(account.getEndDate().plusDays(accessDays));
+                    return User.withUsername(account.getEmail())
+                            .password(account.getPasswordHash())
+                            .disabled(offboarded && !accessOpen)
+                            .roles(accessOpen ? "FORMER_EMPLOYEE" : account.getRole()).build();
+                })
                 .orElseThrow(() -> new UsernameNotFoundException("Account not found"));
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, AccountRepository accounts,
+                                 PayrollSettingsRepository payrollSettings) throws Exception {
         http.authorizeHttpRequests(routes -> routes
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/terms.html", "/privacy.html", "/swagger.html", "/assets/**",
@@ -55,7 +66,7 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/registration/check").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/password/forgot", "/api/password/reset").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/company-profile/logo")
-                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                                .hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE", "FORMER_EMPLOYEE")
                         .requestMatchers("/api/company-profile", "/api/company-profile/logo", "/api/company-setup/**")
                                 .hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/companies").hasRole("OWNER")
@@ -94,9 +105,13 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/pay-components/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/payroll/attendance-readiness").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/settings", "/api/payroll/runs", "/api/payroll/runs/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/payroll/settlements", "/api/payroll/settlements/**",
+                                "/api/payroll/leave-encashment", "/api/payroll/leave-encashment/**",
+                                "/api/payroll/gratuity/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/rules", "/api/payroll/rules/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/rule-presets").hasRole("COMPANY_ADMIN")
-                        .requestMatchers("/api/payroll/my-payslips", "/api/payroll/payslips/*").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
+                        .requestMatchers("/api/payroll/my-payslips", "/api/payroll/payslips/*", "/api/payroll/my-settlements").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE", "FORMER_EMPLOYEE")
+                        .requestMatchers(HttpMethod.POST, "/api/password").hasAnyRole("OWNER", "COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/my-tasks").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/onboarding/templates/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/people/*/profile", "/api/people/*/tasks", "/api/people/*/tasks/*",
@@ -132,6 +147,7 @@ class SecurityConfig {
                         .expiredSessionStrategy(event -> event.getResponse().sendError(401)))
                 .addFilterBefore(new MfaEnforcementFilter(new com.fasterxml.jackson.databind.ObjectMapper()),
                         org.springframework.security.web.access.intercept.AuthorizationFilter.class)
+                .addFilterBefore(new FormerEmployeeAccessFilter(accounts, payrollSettings), MfaEnforcementFilter.class)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, error) -> response.setStatus(401))

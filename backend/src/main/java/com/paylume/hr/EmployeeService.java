@@ -510,7 +510,12 @@ class EmployeeService {
     }
 
     List<LeaveBalance> leaveBalances(HrService.Person actor, String employeeId) {
+        return leaveBalances(actor, employeeId, LocalDate.now());
+    }
+
+    List<LeaveBalance> leaveBalances(HrService.Person actor, String employeeId, LocalDate asOf) {
         requireSelfOrAdmin(actor, employeeId);
+        LocalDate today = asOf == null ? LocalDate.now() : asOf;
         List<LeavePolicy> policies = jpa.sql("""
                 SELECT p.id, p.leave_type_id,
                        COALESCE(t.name, CASE p.leave_type_id WHEN 'ANNUAL' THEN 'Annual leave' WHEN 'CASUAL' THEN 'Casual leave'
@@ -522,7 +527,6 @@ class EmployeeService {
                 FROM leave_policies p LEFT JOIN company_leave_types t ON t.id = p.leave_type_id AND t.company_id = p.company_id
                 WHERE p.company_id = :company ORDER BY t.name
                 """).param("company", actor.companyId()).query(LeavePolicy.class).list();
-        LocalDate today = LocalDate.now();
         LocalDate employmentStart = accounts.findByIdAndCompanyId(employeeId, actor.companyId())
                 .map(AccountEntity::getStartDate).orElse(null);
         LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);

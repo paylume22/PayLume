@@ -290,6 +290,78 @@ ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_establishment_code VARC
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_code VARCHAR(40);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS owner_salary_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS owner_salary_start_date DATE;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS leave_encashment_basis VARCHAR(10) NOT NULL DEFAULT 'BASIC'
+    CHECK (leave_encashment_basis IN ('BASIC', 'GROSS'));
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS former_employee_read_only_days INTEGER NOT NULL DEFAULT 90
+    CHECK (former_employee_read_only_days BETWEEN 0 AND 365);
+
+CREATE TABLE IF NOT EXISTS leave_encashment_settings (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    leave_type_id VARCHAR(36) NOT NULL,
+    encashable BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, leave_type_id)
+);
+
+CREATE TABLE IF NOT EXISTS full_final_settlements (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    last_working_day DATE NOT NULL,
+    employment_start_date DATE NOT NULL,
+    exit_reason VARCHAR(30) NOT NULL CHECK (exit_reason IN ('RESIGNATION', 'TERMINATION', 'END_OF_CONTRACT', 'OTHER')),
+    notice_period_days INTEGER NOT NULL DEFAULT 0 CHECK (notice_period_days >= 0),
+    notice_days_served INTEGER NOT NULL DEFAULT 0 CHECK (notice_days_served >= 0),
+    notice_decision VARCHAR(10) NOT NULL DEFAULT 'WAIVE' CHECK (notice_decision IN ('RECOVER', 'WAIVE')),
+    notice_pay_days INTEGER NOT NULL DEFAULT 0 CHECK (notice_pay_days >= 0),
+    fixed_term BOOLEAN NOT NULL DEFAULT FALSE,
+    status VARCHAR(12) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'APPROVED', 'PAID')),
+    currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+    worked_calendar_days INTEGER NOT NULL DEFAULT 0,
+    salary_worked_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    salary_lop_days DECIMAL(8,2) NOT NULL DEFAULT 0,
+    salary_lop_deduction DECIMAL(14,2) NOT NULL DEFAULT 0,
+    salary_payable DECIMAL(14,2) NOT NULL DEFAULT 0,
+    leave_encashment_basis VARCHAR(10) NOT NULL DEFAULT 'BASIC' CHECK (leave_encashment_basis IN ('BASIC', 'GROSS')),
+    leave_encashment_days DECIMAL(8,2) NOT NULL DEFAULT 0,
+    leave_encashment_rate DECIMAL(14,2) NOT NULL DEFAULT 0,
+    leave_encashment_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    gratuity_wage_base DECIMAL(14,2) NOT NULL DEFAULT 0,
+    gratuity_service_years INTEGER NOT NULL DEFAULT 0,
+    gratuity_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    gratuity_note VARCHAR(500),
+    net_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    created_by VARCHAR(36) NOT NULL,
+    approved_by VARCHAR(36),
+    approved_at TIMESTAMP WITH TIME ZONE,
+    paid_by VARCHAR(36),
+    paid_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, employee_id, last_working_day),
+    UNIQUE (company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, approved_by) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, paid_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS full_final_settlements_by_company ON full_final_settlements(company_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS full_final_settlement_lines (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    settlement_id VARCHAR(36) NOT NULL,
+    line_type VARCHAR(12) NOT NULL CHECK (line_type IN ('EARNING', 'DEDUCTION')),
+    name VARCHAR(120) NOT NULL,
+    amount DECIMAL(14,2) NOT NULL CHECK (amount > 0),
+    reason VARCHAR(500) NOT NULL,
+    created_by VARCHAR(36) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id, settlement_id) REFERENCES full_final_settlements(company_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (company_id, created_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS full_final_lines_by_settlement ON full_final_settlement_lines(company_id, settlement_id, created_at);
 
 CREATE TABLE IF NOT EXISTS employee_payroll_details (
     employee_id VARCHAR(36) PRIMARY KEY,

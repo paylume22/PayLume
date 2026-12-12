@@ -6,6 +6,8 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDate;
@@ -35,13 +37,14 @@ class PayrollController {
                            String statutoryRoundingMode, @Size(max = 10) String companyPan, @Size(max = 10) String companyTan,
                            @Size(max = 500) String registeredAddress, @Size(max = 40) String pfEstablishmentCode,
                            @Size(max = 40) String esiCode, Boolean ownerSalaryEnabled,
-                           LocalDate ownerSalaryStartDate) {
+                           LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
+                           @Min(0) @Max(365) Integer formerEmployeeReadOnlyDays) {
         PayrollService.SettingsInput toInput() {
             return new PayrollService.SettingsInput(legalName, stateCode, currency, lopDayDivisor, ptEnabled,
                     ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEnabled, lwfEmployeeAmount,
                     lwfEmployerAmount, lwfDeductionMonth, employeeDeductionWarningPercent, statutoryRoundingMode,
                     companyPan, companyTan, registeredAddress, pfEstablishmentCode, esiCode,
-                    ownerSalaryEnabled, ownerSalaryStartDate);
+                    ownerSalaryEnabled, ownerSalaryStartDate, leaveEncashmentBasis, formerEmployeeReadOnlyDays);
         }
     }
     record ComponentRequest(@Size(max = 100) String name, String componentType,
@@ -56,18 +59,27 @@ class PayrollController {
     record NamedAdjustmentRequest(String originalRunId, String lineType, @Size(max = 120) String name,
                                   @NotNull BigDecimal amount, @Size(max = 500) String reason) {}
     record ReopenPayrollRunRequest(@Size(max = 500) String reason) {}
+    record GratuityCalculationRequest(@NotNull @Size(max = 36) String employeeId,
+                                     @NotNull LocalDate lastWorkingDay, Boolean fixedTerm) {}
+    record LeaveEncashmentRequest(@NotNull Boolean encashable) {}
+    record SettlementLineRequest(@NotNull @Pattern(regexp = "EARNING|DEDUCTION") String lineType,
+                                 @NotNull @Size(max = 120) String name,
+                                 @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
+                                 @NotNull @Size(max = 500) String reason) {}
 
     private final PayrollService payroll;
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
+    private final FullFinalSettlementService settlements;
 
     PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules,
-                      PayrollDeductionRulesService deductionRules) {
+                      PayrollDeductionRulesService deductionRules, FullFinalSettlementService settlements) {
         this.payroll = payroll;
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
+        this.settlements = settlements;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -157,6 +169,54 @@ class PayrollController {
     @PutMapping("/payroll/settings")
     PayrollService.Settings updateSettings(Principal principal, @Valid @RequestBody SettingsRequest input) {
         return payroll.updateSettings(me(principal), input.toInput());
+    }
+
+    @GetMapping("/payroll/settlements")
+    List<FullFinalSettlementService.Settlement> settlements(Principal principal) { return settlements.list(me(principal)); }
+
+    @GetMapping("/payroll/my-settlements")
+    List<FullFinalSettlementService.Settlement> mySettlements(Principal principal) { return settlements.myPaidSettlements(me(principal)); }
+
+    @GetMapping("/payroll/gratuity/config")
+    FullFinalSettlementService.GratuityConfig gratuityConfig(Principal principal) { return settlements.gratuityConfig(me(principal)); }
+
+    @PostMapping("/payroll/gratuity/calculate")
+    FullFinalSettlementService.GratuityResult calculateGratuity(Principal principal,
+            @Valid @RequestBody GratuityCalculationRequest input) {
+        return settlements.calculateGratuity(me(principal), input.employeeId(), input.lastWorkingDay(), Boolean.TRUE.equals(input.fixedTerm()));
+    }
+
+    @GetMapping("/payroll/leave-encashment")
+    List<FullFinalSettlementService.EncashmentSetting> leaveEncashmentSettings(Principal principal) {
+        return settlements.encashmentSettings(me(principal));
+    }
+
+    @PutMapping("/payroll/leave-encashment/{leaveTypeId}")
+    FullFinalSettlementService.EncashmentSetting updateLeaveEncashment(Principal principal,
+            @PathVariable String leaveTypeId, @Valid @RequestBody LeaveEncashmentRequest input) {
+        return settlements.setEncashable(me(principal), leaveTypeId, input.encashable());
+    }
+
+    @PostMapping("/payroll/settlements/{settlementId}/lines")
+    @ResponseStatus(HttpStatus.CREATED)
+    FullFinalSettlementService.Settlement addSettlementLine(Principal principal, @PathVariable String settlementId,
+            @Valid @RequestBody SettlementLineRequest input) {
+        return settlements.addLine(me(principal), settlementId,
+                new FullFinalSettlementService.LineInput(input.lineType(), input.name(), input.amount(), input.reason()));
+    }
+
+    @DeleteMapping("/payroll/settlements/{settlementId}/lines/{lineId}")
+    FullFinalSettlementService.Settlement removeSettlementLine(Principal principal, @PathVariable String settlementId,
+            @PathVariable String lineId) { return settlements.removeLine(me(principal), settlementId, lineId); }
+
+    @PostMapping("/payroll/settlements/{settlementId}/approve")
+    FullFinalSettlementService.Settlement approveSettlement(Principal principal, @PathVariable String settlementId) {
+        return settlements.approve(me(principal), settlementId);
+    }
+
+    @PostMapping("/payroll/settlements/{settlementId}/paid")
+    FullFinalSettlementService.Settlement markSettlementPaid(Principal principal, @PathVariable String settlementId) {
+        return settlements.markPaid(me(principal), settlementId);
     }
 
     @GetMapping("/payroll/rules")

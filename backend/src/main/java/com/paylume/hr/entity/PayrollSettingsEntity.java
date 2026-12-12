@@ -33,6 +33,10 @@ public class PayrollSettingsEntity {
     private Boolean ownerSalaryEnabled;
     @Column(name = "owner_salary_start_date")
     private LocalDate ownerSalaryStartDate;
+    @Column(name = "leave_encashment_basis", nullable = false)
+    private String leaveEncashmentBasis;
+    @Column(name = "former_employee_read_only_days", nullable = false)
+    private Integer formerEmployeeReadOnlyDays;
     @Column(name = "state_code", nullable = false)
     private String stateCode;
     @Column(name = "currency", nullable = false)
@@ -82,6 +86,10 @@ public class PayrollSettingsEntity {
     public void setOwnerSalaryEnabled(Boolean ownerSalaryEnabled) { this.ownerSalaryEnabled = ownerSalaryEnabled; }
     public LocalDate getOwnerSalaryStartDate() { return ownerSalaryStartDate; }
     public void setOwnerSalaryStartDate(LocalDate ownerSalaryStartDate) { this.ownerSalaryStartDate = ownerSalaryStartDate; }
+    public String getLeaveEncashmentBasis() { return leaveEncashmentBasis; }
+    public void setLeaveEncashmentBasis(String leaveEncashmentBasis) { this.leaveEncashmentBasis = leaveEncashmentBasis; }
+    public Integer getFormerEmployeeReadOnlyDays() { return formerEmployeeReadOnlyDays; }
+    public void setFormerEmployeeReadOnlyDays(Integer formerEmployeeReadOnlyDays) { this.formerEmployeeReadOnlyDays = formerEmployeeReadOnlyDays; }
     public String getStateCode() { return stateCode; }
     public void setStateCode(String stateCode) { this.stateCode = stateCode; }
     public String getCurrency() { return currency; }
