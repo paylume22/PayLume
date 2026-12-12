@@ -48,6 +48,7 @@ const auditActions = {
   BANK_DETAILS_CHANGE_APPROVED: 'Payroll detail change approved',
   BANK_DETAILS_CHANGE_REJECTED: 'Payroll detail change rejected',
   BANK_DETAILS_REVEALED: 'Payroll details explicitly revealed',
+  BANK_TRANSFER_EXPORTED: 'Bank transfer file exported',
   COMPANY_LOGO_UPLOADED: 'Company logo uploaded',
   COMPANY_LOGO_REMOVED: 'Company logo removed',
   ACCOUNT_CREATED: 'Account created',
@@ -1684,6 +1685,46 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh }) {
   </>
 }
 
+function BankTransferPanel({ run }) {
+  const [readiness, setReadiness] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function load() {
+    setError('')
+    try { setReadiness(await api(`/payroll/runs/${run.id}/bank-transfer/readiness`)) }
+    catch (failure) { setError(failure.message) }
+  }
+  useEffect(() => { load() }, [run.id])
+  async function download() {
+    setBusy(true); setError('')
+    try {
+      const response = await fetch(`/api/payroll/runs/${run.id}/bank-transfer.csv`, { cache: 'no-store' })
+      if (!response.ok) {
+        const details = await response.json().catch(() => ({}))
+        throw new Error(details.message || 'Could not download the bank transfer file.')
+      }
+      const file = await response.blob()
+      const href = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = href; link.download = `paylume-bank-transfer-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(href)
+      await load()
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
+  return <Panel title="Bank transfer file" description="Download a CSV for this approved or paid payroll. PayLume does not connect to or submit payments to a bank.">
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    {readiness && <>
+      <p className={readiness.canDownload ? 'feedback success' : 'feedback warning'} role="status">{readiness.message}</p>
+      {readiness.missingEmployees.length > 0 && <Table headings={['Employee','Missing details']} empty="All employee bank details are complete."
+        rows={readiness.missingEmployees.map((item) => ({ id: item.employeeId, cells: [item.employeeName,
+          [item.missingAccountNumber && 'account number', item.missingIfsc && 'IFSC'].filter(Boolean).join(', ')] }))} />}
+      <div className="form-actions"><button className="secondary" onClick={load}>Refresh readiness</button>
+        <button className="primary" disabled={!readiness.canDownload || busy} onClick={download}>{busy ? 'Preparing…' : 'Download bank transfer CSV'}</button></div>
+    </>}
+  </Panel>
+}
+
 function PayrollPage({ settings, runs, people, refresh }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
@@ -1810,6 +1851,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <button className="primary" type="submit" disabled={!readiness || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
     </Panel>
     <Panel title="Payroll history"><Table headings={['Period','Revision','Employees','Gross','Net','Status','Attendance','Deduction warning','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${run.revision || 1}${run.revision > 1 && run.revisionDate ? ` · ${formatDate(run.revisionDate)}` : ''}`, run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', run.deductionWarningCount > 0 ? <span className="feedback warning">{run.deductionWarningCount} employee(s) over threshold</span> : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
+    {selectedRunPeriod && ['APPROVED', 'PAID'].includes(selectedRunStatus) && <BankTransferPanel run={selectedRunPeriod} />}
     {selectedRun && <Panel title="Review payroll details" description={selectedRunStatus === 'PAID' ? 'This run is paid. You can open a reasoned correction revision; the original payslips remain in history.' : 'Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.'}>
       {selectedRunStatus === 'PAID' && <ActionForm className="panel-form" button="Open correction revision" onSave={(body) => api(`/payroll/runs/${selectedRun}/reopen`, { method: 'POST', body: { reason: body.reason } })} onSuccess={(revised) => { setSelectedRun(revised.id); refresh() }} successMessage="A new draft revision was created from the paid payroll snapshot.">
         <p className="muted">A new draft copies the original payroll calculation so you can make the correction. The previous payslip stays available and is marked superseded after the revision is paid.</p><Field label="Reason for correction"><input name="reason" maxLength="500" required placeholder="Explain what must be corrected" /></Field>
