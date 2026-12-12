@@ -134,6 +134,10 @@ class HrService {
             throw badRequest("The password and confirmation do not match.");
         }
         String normalizedEmail = normalizedEmail(email);
+        if (accountRepository.findByEmailIgnoreCase(normalizedEmail).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "An account already uses this email address. Sign in or choose another email.");
+        }
         String domain = normalizedEmail.substring(normalizedEmail.lastIndexOf('@') + 1);
         RegistrationCheck matches = checkRegistration(company, normalizedEmail);
         if (matches.duplicateName()) {
