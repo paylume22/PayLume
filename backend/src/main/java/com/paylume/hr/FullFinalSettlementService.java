@@ -315,8 +315,9 @@ class FullFinalSettlementService {
         boolean companyEligible = headcount >= gratuityRules.minimumCompanyEmployees;
         // Apply the minimum continuous-service threshold before rounding part-years for the amount.
         boolean serviceEligible = service.getYears() >= requiredYears;
+        int yearsForFormula = serviceEligible ? completedYears : service.getYears();
         BigDecimal uncapped = monthlyStatutoryWages.multiply(BigDecimal.valueOf(15))
-                .divide(BigDecimal.valueOf(26), 8, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(completedYears));
+                .divide(BigDecimal.valueOf(26), 8, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(yearsForFormula));
         BigDecimal cap = gratuityRules.maximumBenefitInr;
         boolean eligible = companyEligible && serviceEligible;
         BigDecimal amount = eligible ? money(uncapped.min(cap)) : ZERO;
@@ -324,7 +325,7 @@ class FullFinalSettlementService {
                 : !serviceEligible ? "No gratuity line: completed service is below the configured eligibility threshold. Confirm with your CA."
                 : "Calculated on Item 4 statutory wages, subject to the configured cap. Confirm with your CA.";
         return new GratuityResult(employee.getId(), employee.getName(), employee.getStartDate(), lastWorkingDay,
-                fixedTerm, headcount, completedYears, requiredYears, money(monthlyStatutoryWages), money(uncapped),
+                fixedTerm, headcount, yearsForFormula, requiredYears, money(monthlyStatutoryWages), money(uncapped),
                 cap, amount, eligible, note, currency);
     }
 
