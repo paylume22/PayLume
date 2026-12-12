@@ -1,33 +1,29 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "employee_documents")
+@JdbcTable("employee_documents")
 public class EmployeeDocumentEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "file_name", nullable = false)
+    @JdbcColumn("file_name")
     private String fileName;
-    @Column(name = "category", nullable = false)
+    @JdbcColumn("category")
     private String category;
-    @Column(name = "content_type", nullable = false)
+    @JdbcColumn("content_type")
     private String contentType;
-    @Column(name = "retention_until", nullable = true)
+    @JdbcColumn("retention_until")
     private LocalDate retentionUntil;
-    @Column(name = "uploaded_at", nullable = false)
+    @JdbcColumn("uploaded_at")
     private OffsetDateTime uploadedAt;
 
     public EmployeeDocumentEntity() {}

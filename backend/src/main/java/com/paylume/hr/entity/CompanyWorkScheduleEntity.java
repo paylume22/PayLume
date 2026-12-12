@@ -1,18 +1,15 @@
 package com.paylume.hr.entity;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-
-@Entity
-@Table(name = "company_work_schedules")
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
+@JdbcTable("company_work_schedules")
 public class CompanyWorkScheduleEntity {
-    @Id
-    @Column(name = "company_id", nullable = false)
+    @JdbcId
+    @JdbcColumn("company_id")
     private String companyId;
 
-    @Column(name = "weekly_off_days", nullable = false)
+    @JdbcColumn("weekly_off_days")
     private String weeklyOffDays;
 
     public CompanyWorkScheduleEntity() {}

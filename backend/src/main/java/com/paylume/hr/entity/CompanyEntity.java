@@ -1,53 +1,49 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "companies")
+@JdbcTable("companies")
 public class CompanyEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "created_on", nullable = false)
+    @JdbcColumn("created_on")
     private LocalDate createdOn;
-    @Column(name = "setup_completed", nullable = false)
+    @JdbcColumn("setup_completed")
     private Boolean setupCompleted;
-    @Column(name = "country", nullable = true)
+    @JdbcColumn("country")
     private String country;
-    @Column(name = "timezone", nullable = true)
+    @JdbcColumn("timezone")
     private String timezone;
-    @Column(name = "industry", nullable = true)
+    @JdbcColumn("industry")
     private String industry;
-    @Column(name = "company_size", nullable = true)
+    @JdbcColumn("company_size")
     private String companySize;
-    @Column(name = "business_address", nullable = true)
+    @JdbcColumn("business_address")
     private String businessAddress;
-    @Column(name = "website", nullable = true)
+    @JdbcColumn("website")
     private String website;
-    @Column(name = "logo_content_type", nullable = true)
+    @JdbcColumn("logo_content_type")
     private String logoContentType;
-    @Column(name = "logo_data", nullable = true)
+    @JdbcColumn("logo_data")
     private String logoData;
-    @Column(name = "terms_accepted_at", nullable = true)
+    @JdbcColumn("terms_accepted_at")
     private OffsetDateTime termsAcceptedAt;
-    @Column(name = "privacy_accepted_at", nullable = true)
+    @JdbcColumn("privacy_accepted_at")
     private OffsetDateTime privacyAcceptedAt;
-    @Column(name = "terms_version", nullable = true)
+    @JdbcColumn("terms_version")
     private String termsVersion;
-    @Column(name = "privacy_version", nullable = true)
+    @JdbcColumn("privacy_version")
     private String privacyVersion;
-    @Column(name = "owner_email_domain", nullable = true)
+    @JdbcColumn("owner_email_domain")
     private String ownerEmailDomain;
-    @Column(name = "setup_step", nullable = false)
+    @JdbcColumn("setup_step")
     private Integer setupStep;
 
     public CompanyEntity() {}

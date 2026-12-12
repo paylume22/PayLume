@@ -1,23 +1,18 @@
 package com.paylume.hr.entity;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "org_departments")
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
+@JdbcTable("org_departments")
 public class DepartmentEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "manager_id", nullable = true)
+    @JdbcColumn("manager_id")
     private String managerId;
 
     public DepartmentEntity() {}

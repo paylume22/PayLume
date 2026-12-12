@@ -1,49 +1,45 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "leave_requests")
+@JdbcTable("leave_requests")
 public class LeaveRequestEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "reviewer_id", nullable = false)
+    @JdbcColumn("reviewer_id")
     private String reviewerId;
-    @Column(name = "leave_type", nullable = false)
+    @JdbcColumn("leave_type")
     private String leaveType;
-    @Column(name = "leave_type_code")
+    @JdbcColumn("leave_type_code")
     private String leaveTypeCode;
-    @Column(name = "leave_type_name")
+    @JdbcColumn("leave_type_name")
     private String leaveTypeName;
-    @Column(name = "leave_type_paid")
+    @JdbcColumn("leave_type_paid")
     private Boolean leaveTypePaid;
-    @Column(name = "start_on", nullable = false)
+    @JdbcColumn("start_on")
     private LocalDate startOn;
-    @Column(name = "end_on", nullable = false)
+    @JdbcColumn("end_on")
     private LocalDate endOn;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "review_note", nullable = true)
+    @JdbcColumn("review_note")
     private String reviewNote;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
-    @Column(name = "decided_at", nullable = true)
+    @JdbcColumn("decided_at")
     private OffsetDateTime decidedAt;
-    @Column(name = "cancelled_at", nullable = true)
+    @JdbcColumn("cancelled_at")
     private OffsetDateTime cancelledAt;
-    @Column(name = "insufficient_balance", nullable = false)
+    @JdbcColumn("insufficient_balance")
     private Boolean insufficientBalance;
 
     public LeaveRequestEntity() {}

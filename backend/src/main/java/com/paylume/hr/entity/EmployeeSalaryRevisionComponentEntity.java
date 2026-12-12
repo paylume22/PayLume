@@ -1,23 +1,21 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
-
-@Entity
-@Table(name = "employee_salary_revision_components")
+@JdbcTable("employee_salary_revision_components")
 public class EmployeeSalaryRevisionComponentEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "revision_id", nullable = false) private String revisionId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "name", nullable = false) private String name;
-    @Column(name = "component_type", nullable = false) private String componentType;
-    @Column(name = "monthly_amount", nullable = false) private BigDecimal monthlyAmount;
-    @Column(name = "statutory_code") private String statutoryCode;
-    @Column(name = "counts_as_wages", nullable = false) private Boolean countsAsWages;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("revision_id") private String revisionId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("name") private String name;
+    @JdbcColumn("component_type") private String componentType;
+    @JdbcColumn("monthly_amount") private BigDecimal monthlyAmount;
+    @JdbcColumn("statutory_code") private String statutoryCode;
+    @JdbcColumn("counts_as_wages") private Boolean countsAsWages;
 
     public EmployeeSalaryRevisionComponentEntity() {}
     public String getId() { return id; }

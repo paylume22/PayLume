@@ -1,11 +1,11 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.PayrollRunItemEntity;
 import java.util.List;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface PayrollRunItemRepository extends JpaRepository<PayrollRunItemEntity, String> {
+public interface PayrollRunItemRepository extends JdbcRepository<PayrollRunItemEntity> {
     List<PayrollRunItemEntity> findAllByCompanyIdAndRunIdOrderByEmployeeNameAsc(String companyId, String runId);
     List<PayrollRunItemEntity> findAllByCompanyIdAndRunId(String companyId, String runId);
     Optional<PayrollRunItemEntity> findByCompanyIdAndRunIdAndEmployeeId(String companyId, String runId, String employeeId);

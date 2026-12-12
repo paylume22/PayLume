@@ -885,7 +885,7 @@ class PayrollService {
         revision.setId(UUID.randomUUID().toString()); revision.setCompanyId(actor.companyId()); revision.setEmployeeId(employeeId);
         revision.setEffectiveFrom(normalized.effectiveFrom()); revision.setMonthlyAmount(money(normalized.monthlyAmount()));
         revision.setCurrency(normalized.currency()); revision.setPayFrequency("MONTHLY"); revision.setReason(clean(normalized.reason(), 500));
-        revision.setCreatedBy(actor.id()); revision.setCreatedAt(now); salaryRevisions.saveAndFlush(revision);
+        revision.setCreatedBy(actor.id()); revision.setCreatedAt(now); salaryRevisions.save(revision);
         for (SalaryRevisionComponentInput component : normalized.components()) {
             EmployeeSalaryRevisionComponentEntity snapshot = new EmployeeSalaryRevisionComponentEntity();
             snapshot.setId(UUID.randomUUID().toString()); snapshot.setCompanyId(actor.companyId());

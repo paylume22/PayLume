@@ -1,11 +1,11 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.PayrollBonusEntity;
 import java.util.List;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface PayrollBonusRepository extends JpaRepository<PayrollBonusEntity, String> {
+public interface PayrollBonusRepository extends JdbcRepository<PayrollBonusEntity> {
     List<PayrollBonusEntity> findAllByCompanyIdOrderByCreatedAtDesc(String companyId);
     List<PayrollBonusEntity> findAllByCompanyIdAndEmployeeIdAndPeriodYearAndPeriodMonthAndStatusOrderByCreatedAtAsc(
             String companyId, String employeeId, Integer periodYear, Integer periodMonth, String status);

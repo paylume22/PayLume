@@ -1,36 +1,34 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "employee_payroll_details")
+@JdbcTable("employee_payroll_details")
 public class EmployeePayrollDetailsEntity {
-    @Id
-    @Column(name = "employee_id", nullable = false)
+    @JdbcId
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "account_holder_name")
+    @JdbcColumn("account_holder_name")
     private String accountHolderName;
-    @Column(name = "bank_name")
+    @JdbcColumn("bank_name")
     private String bankName;
-    @Column(name = "account_number")
+    @JdbcColumn("account_number")
     // TODO hardening: encrypt account numbers at rest before launch.
     private String accountNumber;
-    @Column(name = "ifsc")
+    @JdbcColumn("ifsc")
     private String ifsc;
-    @Column(name = "pan")
+    @JdbcColumn("pan")
     // TODO hardening: encrypt PAN at rest before launch.
     private String pan;
-    @Column(name = "uan")
+    @JdbcColumn("uan")
     private String uan;
-    @Column(name = "esi_ip_number")
+    @JdbcColumn("esi_ip_number")
     private String esiIpNumber;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
     public EmployeePayrollDetailsEntity() {}

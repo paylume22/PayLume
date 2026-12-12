@@ -1,28 +1,26 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "payroll_adjustments")
+@JdbcTable("payroll_adjustments")
 public class PayrollAdjustmentEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "run_id", nullable = false) private String runId;
-    @Column(name = "run_item_id", nullable = false) private String runItemId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "original_run_id") private String originalRunId;
-    @Column(name = "line_type", nullable = false) private String lineType;
-    @Column(name = "name", nullable = false) private String name;
-    @Column(name = "amount", nullable = false) private BigDecimal amount;
-    @Column(name = "impact", nullable = false) private BigDecimal impact;
-    @Column(name = "reason", nullable = false) private String reason;
-    @Column(name = "created_by", nullable = false) private String createdBy;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("run_id") private String runId;
+    @JdbcColumn("run_item_id") private String runItemId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("original_run_id") private String originalRunId;
+    @JdbcColumn("line_type") private String lineType;
+    @JdbcColumn("name") private String name;
+    @JdbcColumn("amount") private BigDecimal amount;
+    @JdbcColumn("impact") private BigDecimal impact;
+    @JdbcColumn("reason") private String reason;
+    @JdbcColumn("created_by") private String createdBy;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
 
     public PayrollAdjustmentEntity() {}
     public String getId() { return id; }

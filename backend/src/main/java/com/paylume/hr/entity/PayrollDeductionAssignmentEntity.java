@@ -1,22 +1,20 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "payroll_deduction_assignments")
+@JdbcTable("payroll_deduction_assignments")
 public class PayrollDeductionAssignmentEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "rule_id", nullable = false) private String ruleId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "included", nullable = false) private Boolean included;
-    @Column(name = "reason") private String reason;
-    @Column(name = "updated_by", nullable = false) private String updatedBy;
-    @Column(name = "updated_at", nullable = false) private OffsetDateTime updatedAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("rule_id") private String ruleId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("included") private Boolean included;
+    @JdbcColumn("reason") private String reason;
+    @JdbcColumn("updated_by") private String updatedBy;
+    @JdbcColumn("updated_at") private OffsetDateTime updatedAt;
 
     public PayrollDeductionAssignmentEntity() {}
     public String getId() { return id; }

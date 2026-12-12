@@ -1,38 +1,36 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "payroll_rule_lines")
+@JdbcTable("payroll_rule_lines")
 public class PayrollRuleLineEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "run_id", nullable = false) private String runId;
-    @Column(name = "run_item_id", nullable = false) private String runItemId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "rule_id", nullable = false) private String ruleId;
-    @Column(name = "statutory_code") private String statutoryCode;
-    @Column(name = "eligibility_ceiling") private BigDecimal eligibilityCeiling;
-    @Column(name = "rounding_mode", nullable = false) private String roundingMode;
-    @Column(name = "rule_name", nullable = false) private String ruleName;
-    @Column(name = "category", nullable = false) private String category;
-    @Column(name = "kind", nullable = false) private String kind;
-    @Column(name = "value_type", nullable = false) private String valueType;
-    @Column(name = "rule_value", nullable = false) private BigDecimal ruleValue;
-    @Column(name = "based_on") private String basedOn;
-    @Column(name = "max_cap") private BigDecimal maxCap;
-    @Column(name = "prorate_fixed", nullable = false) private Boolean prorateFixed;
-    @Column(name = "proration_ratio", nullable = false) private BigDecimal prorationRatio;
-    @Column(name = "base_amount", nullable = false) private BigDecimal baseAmount;
-    @Column(name = "calculated_amount", nullable = false) private BigDecimal calculatedAmount;
-    @Column(name = "amount", nullable = false) private BigDecimal amount;
-    @Column(name = "adjustment_reason") private String adjustmentReason;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("run_id") private String runId;
+    @JdbcColumn("run_item_id") private String runItemId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("rule_id") private String ruleId;
+    @JdbcColumn("statutory_code") private String statutoryCode;
+    @JdbcColumn("eligibility_ceiling") private BigDecimal eligibilityCeiling;
+    @JdbcColumn("rounding_mode") private String roundingMode;
+    @JdbcColumn("rule_name") private String ruleName;
+    @JdbcColumn("category") private String category;
+    @JdbcColumn("kind") private String kind;
+    @JdbcColumn("value_type") private String valueType;
+    @JdbcColumn("rule_value") private BigDecimal ruleValue;
+    @JdbcColumn("based_on") private String basedOn;
+    @JdbcColumn("max_cap") private BigDecimal maxCap;
+    @JdbcColumn("prorate_fixed") private Boolean prorateFixed;
+    @JdbcColumn("proration_ratio") private BigDecimal prorationRatio;
+    @JdbcColumn("base_amount") private BigDecimal baseAmount;
+    @JdbcColumn("calculated_amount") private BigDecimal calculatedAmount;
+    @JdbcColumn("amount") private BigDecimal amount;
+    @JdbcColumn("adjustment_reason") private String adjustmentReason;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
 
     public PayrollRuleLineEntity() {}
     public String getId() { return id; }

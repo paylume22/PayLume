@@ -1,33 +1,31 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "payroll_deduction_rules")
+@JdbcTable("payroll_deduction_rules")
 public class PayrollDeductionRuleEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "name", nullable = false) private String name;
-    @Column(name = "category", nullable = false) private String category;
-    @Column(name = "kind", nullable = false) private String kind;
-    @Column(name = "value_type", nullable = false) private String valueType;
-    @Column(name = "value", nullable = false) private BigDecimal value;
-    @Column(name = "based_on") private String basedOn;
-    @Column(name = "applies_to", nullable = false) private String appliesTo;
-    @Column(name = "start_month", nullable = false) private LocalDate startMonth;
-    @Column(name = "end_month") private LocalDate endMonth;
-    @Column(name = "max_cap") private BigDecimal maxCap;
-    @Column(name = "prorate_fixed", nullable = false) private Boolean prorateFixed;
-    @Column(name = "active", nullable = false) private Boolean active;
-    @Column(name = "statutory_code") private String statutoryCode;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
-    @Column(name = "updated_at", nullable = false) private OffsetDateTime updatedAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("name") private String name;
+    @JdbcColumn("category") private String category;
+    @JdbcColumn("kind") private String kind;
+    @JdbcColumn("value_type") private String valueType;
+    @JdbcColumn("value") private BigDecimal value;
+    @JdbcColumn("based_on") private String basedOn;
+    @JdbcColumn("applies_to") private String appliesTo;
+    @JdbcColumn("start_month") private LocalDate startMonth;
+    @JdbcColumn("end_month") private LocalDate endMonth;
+    @JdbcColumn("max_cap") private BigDecimal maxCap;
+    @JdbcColumn("prorate_fixed") private Boolean prorateFixed;
+    @JdbcColumn("active") private Boolean active;
+    @JdbcColumn("statutory_code") private String statutoryCode;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
+    @JdbcColumn("updated_at") private OffsetDateTime updatedAt;
 
     public PayrollDeductionRuleEntity() {}
     public String getId() { return id; }

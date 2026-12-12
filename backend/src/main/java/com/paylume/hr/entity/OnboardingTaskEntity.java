@@ -1,37 +1,33 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "onboarding_tasks")
+@JdbcTable("onboarding_tasks")
 public class OnboardingTaskEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "title", nullable = false)
+    @JdbcColumn("title")
     private String title;
-    @Column(name = "description", nullable = true)
+    @JdbcColumn("description")
     private String description;
-    @Column(name = "task_type", nullable = false)
+    @JdbcColumn("task_type")
     private String taskType;
-    @Column(name = "assigned_to", nullable = true)
+    @JdbcColumn("assigned_to")
     private String assignedTo;
-    @Column(name = "due_date", nullable = true)
+    @JdbcColumn("due_date")
     private LocalDate dueDate;
-    @Column(name = "completed_at", nullable = true)
+    @JdbcColumn("completed_at")
     private OffsetDateTime completedAt;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public OnboardingTaskEntity() {}

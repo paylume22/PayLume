@@ -1,32 +1,28 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "company_audit_events")
+@JdbcTable("company_audit_events")
 public class CompanyAuditEventEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "actor_id", nullable = false)
+    @JdbcColumn("actor_id")
     private String actorId;
-    @Column(name = "action", nullable = false)
+    @JdbcColumn("action")
     private String action;
-    @Column(name = "target_id", nullable = false)
+    @JdbcColumn("target_id")
     private String targetId;
-    @Column(name = "target_label", nullable = false)
+    @JdbcColumn("target_label")
     private String targetLabel;
-    @Column(name = "details")
+    @JdbcColumn("details")
     private String details;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public CompanyAuditEventEntity() {}

@@ -1,25 +1,20 @@
 package com.paylume.hr.entity;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "org_locations")
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
+@JdbcTable("org_locations")
 public class LocationEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "address", nullable = true)
+    @JdbcColumn("address")
     private String address;
-    @Column(name = "timezone", nullable = true)
+    @JdbcColumn("timezone")
     private String timezone;
 
     public LocationEntity() {}

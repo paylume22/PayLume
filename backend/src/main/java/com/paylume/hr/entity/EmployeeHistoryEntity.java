@@ -1,35 +1,31 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "employee_history")
+@JdbcTable("employee_history")
 public class EmployeeHistoryEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "event_type", nullable = false)
+    @JdbcColumn("event_type")
     private String eventType;
-    @Column(name = "effective_on", nullable = false)
+    @JdbcColumn("effective_on")
     private LocalDate effectiveOn;
-    @Column(name = "previous_value", nullable = true)
+    @JdbcColumn("previous_value")
     private String previousValue;
-    @Column(name = "new_value", nullable = true)
+    @JdbcColumn("new_value")
     private String newValue;
-    @Column(name = "notes", nullable = true)
+    @JdbcColumn("notes")
     private String notes;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public EmployeeHistoryEntity() {}

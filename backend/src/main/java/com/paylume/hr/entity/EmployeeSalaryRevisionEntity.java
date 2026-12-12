@@ -1,26 +1,24 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "employee_salary_revisions")
+@JdbcTable("employee_salary_revisions")
 public class EmployeeSalaryRevisionEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "effective_from", nullable = false) private LocalDate effectiveFrom;
-    @Column(name = "monthly_amount", nullable = false) private BigDecimal monthlyAmount;
-    @Column(name = "currency", nullable = false) private String currency;
-    @Column(name = "pay_frequency", nullable = false) private String payFrequency;
-    @Column(name = "reason", nullable = false) private String reason;
-    @Column(name = "created_by", nullable = false) private String createdBy;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("effective_from") private LocalDate effectiveFrom;
+    @JdbcColumn("monthly_amount") private BigDecimal monthlyAmount;
+    @JdbcColumn("currency") private String currency;
+    @JdbcColumn("pay_frequency") private String payFrequency;
+    @JdbcColumn("reason") private String reason;
+    @JdbcColumn("created_by") private String createdBy;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
 
     public EmployeeSalaryRevisionEntity() {}
     public String getId() { return id; }

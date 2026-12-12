@@ -1,60 +1,56 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "attendance_edit_history")
+@JdbcTable("attendance_edit_history")
 public class AttendanceEditHistoryEntity {
-    @Id
-    @Column(name = "id", nullable = false)
+    @JdbcId
+    @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "attendance_record_id", nullable = false)
+    @JdbcColumn("attendance_record_id")
     private String attendanceRecordId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "work_date", nullable = false)
+    @JdbcColumn("work_date")
     private LocalDate workDate;
-    @Column(name = "old_status")
+    @JdbcColumn("old_status")
     private String oldStatus;
-    @Column(name = "new_status", nullable = false)
+    @JdbcColumn("new_status")
     private String newStatus;
-    @Column(name = "old_check_in")
+    @JdbcColumn("old_check_in")
     private LocalTime oldCheckIn;
-    @Column(name = "new_check_in")
+    @JdbcColumn("new_check_in")
     private LocalTime newCheckIn;
-    @Column(name = "old_check_out")
+    @JdbcColumn("old_check_out")
     private LocalTime oldCheckOut;
-    @Column(name = "new_check_out")
+    @JdbcColumn("new_check_out")
     private LocalTime newCheckOut;
-    @Column(name = "old_note", length = 500)
+    @JdbcColumn("old_note")
     private String oldNote;
-    @Column(name = "new_note", length = 500)
+    @JdbcColumn("new_note")
     private String newNote;
-    @Column(name = "old_source")
+    @JdbcColumn("old_source")
     private String oldSource;
-    @Column(name = "new_source", nullable = false)
+    @JdbcColumn("new_source")
     private String newSource;
-    @Column(name = "old_confirmed_by")
+    @JdbcColumn("old_confirmed_by")
     private String oldConfirmedBy;
-    @Column(name = "new_confirmed_by")
+    @JdbcColumn("new_confirmed_by")
     private String newConfirmedBy;
-    @Column(name = "old_confirmed_at")
+    @JdbcColumn("old_confirmed_at")
     private OffsetDateTime oldConfirmedAt;
-    @Column(name = "new_confirmed_at")
+    @JdbcColumn("new_confirmed_at")
     private OffsetDateTime newConfirmedAt;
-    @Column(name = "edited_by", nullable = false)
+    @JdbcColumn("edited_by")
     private String editedBy;
-    @Column(name = "edited_at", nullable = false)
+    @JdbcColumn("edited_at")
     private OffsetDateTime editedAt;
 
     public AttendanceEditHistoryEntity() {}

@@ -1,28 +1,26 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "payroll_one_off_earnings")
+@JdbcTable("payroll_one_off_earnings")
 public class PayrollBonusEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "period_year", nullable = false) private Integer periodYear;
-    @Column(name = "period_month", nullable = false) private Integer periodMonth;
-    @Column(name = "name", nullable = false) private String name;
-    @Column(name = "amount", nullable = false) private BigDecimal amount;
-    @Column(name = "reason", nullable = false) private String reason;
-    @Column(name = "status", nullable = false) private String status;
-    @Column(name = "run_id") private String runId;
-    @Column(name = "run_item_id") private String runItemId;
-    @Column(name = "created_by", nullable = false) private String createdBy;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("period_year") private Integer periodYear;
+    @JdbcColumn("period_month") private Integer periodMonth;
+    @JdbcColumn("name") private String name;
+    @JdbcColumn("amount") private BigDecimal amount;
+    @JdbcColumn("reason") private String reason;
+    @JdbcColumn("status") private String status;
+    @JdbcColumn("run_id") private String runId;
+    @JdbcColumn("run_item_id") private String runItemId;
+    @JdbcColumn("created_by") private String createdBy;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
 
     public PayrollBonusEntity() {}
     public String getId() { return id; }

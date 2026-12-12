@@ -1,20 +1,18 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "employee_minimum_wage_settings")
+@JdbcTable("employee_minimum_wage_settings")
 public class EmployeeMinimumWageEntity {
-    @Id @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "minimum_monthly_wage", nullable = false) private BigDecimal minimumMonthlyWage;
-    @Column(name = "updated_by", nullable = false) private String updatedBy;
-    @Column(name = "updated_at", nullable = false) private OffsetDateTime updatedAt;
+    @JdbcId @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("minimum_monthly_wage") private BigDecimal minimumMonthlyWage;
+    @JdbcColumn("updated_by") private String updatedBy;
+    @JdbcColumn("updated_at") private OffsetDateTime updatedAt;
 
     public EmployeeMinimumWageEntity() {}
     public String getEmployeeId() { return employeeId; }

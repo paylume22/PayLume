@@ -43,7 +43,7 @@
 
 ## Working rules (apply to every item)
 - Work on main. Commit and push after each item.
-- Follow the pattern each module already uses. Technology migration (more JPA conversion, dependency upgrades) and full test runs are on hold. Keep the existing tests compiling.
+- Follow the current Spring JDBC/JdbcClient patterns. Do not introduce JPA, Hibernate, Flyway, or Liquibase. Full test runs remain deferred until feature development is complete.
 - Never use `findAll()` or `findById()` for company data. Use only methods that include the company id.
 - Put every statutory number (rates, ceilings, thresholds, rounding rules, multipliers) in one configuration place, never scattered in code. Mark each with "confirm with CA" in the code and in the UI where the owner sees it.
 - Never print or log passwords, bank details, PAN, or real personal data.
@@ -202,7 +202,7 @@ Build ownership transfer with acceptance, the "at least one Owner" rule, and a d
 ---
 
 ## Deferred (do not start)
-Moving the remaining native SQL to Spring Data JPA, running the full PostgreSQL test suite, biometric and geo features, WhatsApp and SMS integration, direct bank payments, and statutory e-filing.
+Running the full PostgreSQL test suite, biometric and geo features, WhatsApp and SMS integration, direct bank payments, and statutory e-filing. No JPA or schema migration framework is planned.
 
 ## Hardening pass (end of development)
 

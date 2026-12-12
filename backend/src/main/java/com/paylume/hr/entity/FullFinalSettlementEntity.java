@@ -1,85 +1,81 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "full_final_settlements")
+@JdbcTable("full_final_settlements")
 public class FullFinalSettlementEntity {
-    @Id @Column(name = "id", nullable = false)
+    @JdbcId @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "last_working_day", nullable = false)
+    @JdbcColumn("last_working_day")
     private LocalDate lastWorkingDay;
-    @Column(name = "employment_start_date", nullable = false)
+    @JdbcColumn("employment_start_date")
     private LocalDate employmentStartDate;
-    @Column(name = "exit_reason", nullable = false)
+    @JdbcColumn("exit_reason")
     private String exitReason;
-    @Column(name = "notice_period_days", nullable = false)
+    @JdbcColumn("notice_period_days")
     private Integer noticePeriodDays;
-    @Column(name = "notice_days_served", nullable = false)
+    @JdbcColumn("notice_days_served")
     private Integer noticeDaysServed;
-    @Column(name = "notice_decision", nullable = false)
+    @JdbcColumn("notice_decision")
     private String noticeDecision;
-    @Column(name = "notice_pay_days", nullable = false)
+    @JdbcColumn("notice_pay_days")
     private Integer noticePayDays;
-    @Column(name = "fixed_term", nullable = false)
+    @JdbcColumn("fixed_term")
     private Boolean fixedTerm;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "currency", nullable = false)
+    @JdbcColumn("currency")
     private String currency;
-    @Column(name = "worked_calendar_days", nullable = false)
+    @JdbcColumn("worked_calendar_days")
     private Integer workedCalendarDays;
-    @Column(name = "salary_worked_amount", nullable = false)
+    @JdbcColumn("salary_worked_amount")
     private BigDecimal salaryWorkedAmount;
-    @Column(name = "salary_lop_days", nullable = false)
+    @JdbcColumn("salary_lop_days")
     private BigDecimal salaryLopDays;
-    @Column(name = "salary_lop_deduction", nullable = false)
+    @JdbcColumn("salary_lop_deduction")
     private BigDecimal salaryLopDeduction;
-    @Column(name = "salary_payable", nullable = false)
+    @JdbcColumn("salary_payable")
     private BigDecimal salaryPayable;
-    @Column(name = "leave_encashment_basis", nullable = false)
+    @JdbcColumn("leave_encashment_basis")
     private String leaveEncashmentBasis;
-    @Column(name = "leave_encashment_days", nullable = false)
+    @JdbcColumn("leave_encashment_days")
     private BigDecimal leaveEncashmentDays;
-    @Column(name = "leave_encashment_rate", nullable = false)
+    @JdbcColumn("leave_encashment_rate")
     private BigDecimal leaveEncashmentRate;
-    @Column(name = "leave_encashment_amount", nullable = false)
+    @JdbcColumn("leave_encashment_amount")
     private BigDecimal leaveEncashmentAmount;
-    @Column(name = "gratuity_wage_base", nullable = false)
+    @JdbcColumn("gratuity_wage_base")
     private BigDecimal gratuityWageBase;
-    @Column(name = "gratuity_service_years", nullable = false)
+    @JdbcColumn("gratuity_service_years")
     private Integer gratuityServiceYears;
-    @Column(name = "gratuity_amount", nullable = false)
+    @JdbcColumn("gratuity_amount")
     private BigDecimal gratuityAmount;
-    @Column(name = "gratuity_note")
+    @JdbcColumn("gratuity_note")
     private String gratuityNote;
-    @Column(name = "net_amount", nullable = false)
+    @JdbcColumn("net_amount")
     private BigDecimal netAmount;
-    @Column(name = "created_by", nullable = false)
+    @JdbcColumn("created_by")
     private String createdBy;
-    @Column(name = "approved_by")
+    @JdbcColumn("approved_by")
     private String approvedBy;
-    @Column(name = "approved_at")
+    @JdbcColumn("approved_at")
     private OffsetDateTime approvedAt;
-    @Column(name = "paid_by")
+    @JdbcColumn("paid_by")
     private String paidBy;
-    @Column(name = "paid_at")
+    @JdbcColumn("paid_at")
     private OffsetDateTime paidAt;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
     public FullFinalSettlementEntity() {}

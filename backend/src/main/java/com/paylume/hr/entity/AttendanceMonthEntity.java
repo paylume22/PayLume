@@ -1,34 +1,30 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "attendance_months")
+@JdbcTable("attendance_months")
 public class AttendanceMonthEntity {
-    @Id
-    @Column(name = "id", nullable = false)
+    @JdbcId
+    @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "period_year", nullable = false)
+    @JdbcColumn("period_year")
     private Integer periodYear;
-    @Column(name = "period_month", nullable = false)
+    @JdbcColumn("period_month")
     private Integer periodMonth;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "confirmed_by")
+    @JdbcColumn("confirmed_by")
     private String confirmedBy;
-    @Column(name = "confirmed_at")
+    @JdbcColumn("confirmed_at")
     private OffsetDateTime confirmedAt;
-    @Column(name = "locked_at")
+    @JdbcColumn("locked_at")
     private OffsetDateTime lockedAt;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
     public AttendanceMonthEntity() {}

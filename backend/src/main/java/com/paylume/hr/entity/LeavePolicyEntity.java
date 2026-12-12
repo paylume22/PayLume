@@ -1,31 +1,27 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "leave_policies")
+@JdbcTable("leave_policies")
 public class LeavePolicyEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "leave_type_id", nullable = false)
+    @JdbcColumn("leave_type_id")
     private String leaveTypeId;
-    @Column(name = "annual_allowance", nullable = false)
+    @JdbcColumn("annual_allowance")
     private BigDecimal annualAllowance;
-    @Column(name = "monthly_accrual", nullable = false)
+    @JdbcColumn("monthly_accrual")
     private BigDecimal monthlyAccrual;
-    @Column(name = "carryover_limit", nullable = false)
+    @JdbcColumn("carryover_limit")
     private BigDecimal carryoverLimit;
-    @Column(name = "effective_on", nullable = false)
+    @JdbcColumn("effective_on")
     private LocalDate effectiveOn;
 
     public LeavePolicyEntity() {}

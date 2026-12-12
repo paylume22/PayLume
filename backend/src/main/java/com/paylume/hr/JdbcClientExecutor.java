@@ -1,11 +1,12 @@
 package com.paylume.hr;
 
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
 import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -18,16 +19,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import org.hibernate.query.NativeQuery;
+
 import org.springframework.dao.DataRetrievalFailureException;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** Runs parameterized native SQL through the JPA EntityManager for complex projections. */
+/** Executes parameterized SQL through Spring JdbcClient and maps record projections. */
 @Repository
-class JpaQueryExecutor {
-    @PersistenceContext
-    private EntityManager entityManager;
+class JdbcClientExecutor {
+    private final JdbcClient jdbc;
+
+    JdbcClientExecutor(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
 
     Statement sql(String statement) { return new Statement(statement); }
 
@@ -43,17 +48,13 @@ class JpaQueryExecutor {
         }
 
         int update() {
-            var query = entityManager.createNativeQuery(statement);
-            parameters.forEach(query::setParameter);
-            return query.executeUpdate();
+            return jdbc.sql(statement).params(parameters).update();
         }
 
+        @SuppressWarnings("unchecked")
         <T> Results<T> query(Class<T> resultType) {
-            NativeQuery<?> query = entityManager.createNativeQuery(statement).unwrap(NativeQuery.class);
-            parameters.forEach(query::setParameter);
-            query.setTupleTransformer((tuple, aliases) -> mapResult(tuple, aliases, resultType));
-            @SuppressWarnings("unchecked")
-            List<T> results = (List<T>) query.getResultList();
+            List<T> results = jdbc.sql(statement).params(parameters)
+                    .query((row, rowNumber) -> (T) mapResult(row, resultType)).list();
             return new Results<>(results);
         }
     }
@@ -72,8 +73,14 @@ class JpaQueryExecutor {
         }
     }
 
-    private static Object mapResult(Object tuple, String[] aliases, Class<?> target) {
-        Object[] values = tuple instanceof Object[] array ? array : new Object[]{tuple};
+    private static Object mapResult(ResultSet row, Class<?> target) throws SQLException {
+        ResultSetMetaData metadata = row.getMetaData();
+        Object[] values = new Object[metadata.getColumnCount()];
+        String[] aliases = new String[metadata.getColumnCount()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = row.getObject(i + 1);
+            aliases[i] = metadata.getColumnLabel(i + 1);
+        }
         if (!target.isRecord()) {
             if (values.length != 1) throw new DataRetrievalFailureException("Expected one SQL column for " + target.getName());
             return convert(values[0], target);
@@ -83,9 +90,7 @@ class JpaQueryExecutor {
         Object[] arguments = new Object[components.length];
         Class<?>[] parameterTypes = new Class<?>[components.length];
         Map<String, Integer> aliasIndexes = new LinkedHashMap<>();
-        if (aliases != null) {
-            for (int i = 0; i < aliases.length; i++) aliasIndexes.put(normalize(aliases[i]), i);
-        }
+        for (int i = 0; i < aliases.length; i++) aliasIndexes.put(normalize(aliases[i]), i);
         for (int i = 0; i < components.length; i++) {
             RecordComponent component = components[i];
             Integer index = aliasIndexes.get(normalize(component.getName()));
@@ -103,7 +108,9 @@ class JpaQueryExecutor {
         }
     }
 
-    private static String normalize(String name) { return name == null ? "" : name.replace("_", "").toLowerCase(Locale.ROOT); }
+    private static String normalize(String name) {
+        return name == null ? "" : name.replace("_", "").toLowerCase(Locale.ROOT);
+    }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Object convert(Object value, Class<?> target) {
@@ -119,6 +126,7 @@ class JpaQueryExecutor {
         if (target == LocalTime.class && value instanceof Time time) return time.toLocalTime();
         if (target == LocalDateTime.class && value instanceof Timestamp timestamp) return timestamp.toLocalDateTime();
         if (target == OffsetDateTime.class && value instanceof Timestamp timestamp) return timestamp.toInstant().atOffset(ZoneOffset.UTC);
+        if (target == OffsetDateTime.class && value instanceof LocalDateTime dateTime) return dateTime.atOffset(ZoneOffset.UTC);
         if (target.isEnum()) return Enum.valueOf((Class<? extends Enum>) target, value.toString());
         return value;
     }

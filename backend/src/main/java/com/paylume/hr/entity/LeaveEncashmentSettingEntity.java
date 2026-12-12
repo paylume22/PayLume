@@ -1,25 +1,21 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "leave_encashment_settings")
+@JdbcTable("leave_encashment_settings")
 public class LeaveEncashmentSettingEntity {
-    @Id @Column(name = "id", nullable = false)
+    @JdbcId @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "leave_type_id", nullable = false)
+    @JdbcColumn("leave_type_id")
     private String leaveTypeId;
-    @Column(name = "encashable", nullable = false)
+    @JdbcColumn("encashable")
     private Boolean encashable;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
     public LeaveEncashmentSettingEntity() {}

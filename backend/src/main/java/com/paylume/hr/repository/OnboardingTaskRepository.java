@@ -1,9 +1,9 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.OnboardingTaskEntity;
 import java.util.List;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface OnboardingTaskRepository extends JpaRepository<OnboardingTaskEntity, String> {
+public interface OnboardingTaskRepository extends JdbcRepository<OnboardingTaskEntity> {
     List<OnboardingTaskEntity> findAllByCompletedAtIsNullAndDueDateIsNotNullAndAssignedToIsNotNullOrderByDueDateAscIdAsc();
 }

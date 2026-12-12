@@ -1,48 +1,46 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "employee_payroll_detail_change_requests")
+@JdbcTable("employee_payroll_detail_change_requests")
 public class EmployeePayrollDetailsChangeRequestEntity {
-    @Id
-    @Column(name = "id", nullable = false)
+    @JdbcId
+    @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "requested_by", nullable = false)
+    @JdbcColumn("requested_by")
     private String requestedBy;
-    @Column(name = "account_holder_name")
+    @JdbcColumn("account_holder_name")
     private String accountHolderName;
-    @Column(name = "bank_name")
+    @JdbcColumn("bank_name")
     private String bankName;
-    @Column(name = "account_number")
+    @JdbcColumn("account_number")
     // TODO hardening: encrypt pending account-number changes at rest before launch.
     private String accountNumber;
-    @Column(name = "ifsc")
+    @JdbcColumn("ifsc")
     private String ifsc;
-    @Column(name = "pan")
+    @JdbcColumn("pan")
     // TODO hardening: encrypt pending PAN changes at rest before launch.
     private String pan;
-    @Column(name = "uan")
+    @JdbcColumn("uan")
     private String uan;
-    @Column(name = "esi_ip_number")
+    @JdbcColumn("esi_ip_number")
     private String esiIpNumber;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "requested_at", nullable = false)
+    @JdbcColumn("requested_at")
     private OffsetDateTime requestedAt;
-    @Column(name = "reviewed_by")
+    @JdbcColumn("reviewed_by")
     private String reviewedBy;
-    @Column(name = "reviewed_at")
+    @JdbcColumn("reviewed_at")
     private OffsetDateTime reviewedAt;
-    @Column(name = "review_note")
+    @JdbcColumn("review_note")
     private String reviewNote;
 
     public EmployeePayrollDetailsChangeRequestEntity() {}

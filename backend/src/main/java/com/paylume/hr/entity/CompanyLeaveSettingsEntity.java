@@ -1,21 +1,16 @@
 package com.paylume.hr.entity;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "company_leave_settings")
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
+@JdbcTable("company_leave_settings")
 public class CompanyLeaveSettingsEntity {
-    @Id
-    @Column(name = "id", nullable = false)
+    @JdbcId
+    @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "insufficient_balance_action", nullable = false)
+    @JdbcColumn("insufficient_balance_action")
     private String insufficientBalanceAction;
 
     public CompanyLeaveSettingsEntity() {}

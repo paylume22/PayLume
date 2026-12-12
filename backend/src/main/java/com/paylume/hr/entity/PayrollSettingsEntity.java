@@ -1,69 +1,65 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.LocalDate;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "payroll_settings")
+@JdbcTable("payroll_settings")
 public class PayrollSettingsEntity {
-    @Column(name = "company_id", nullable = true)
-    @Id
+    @JdbcColumn("company_id")
+    @JdbcId
     private String companyId;
-    @Column(name = "legal_name", nullable = true)
+    @JdbcColumn("legal_name")
     private String legalName;
-    @Column(name = "company_pan")
+    @JdbcColumn("company_pan")
     // TODO hardening: encrypt company PAN at rest before launch.
     private String companyPan;
-    @Column(name = "company_tan")
+    @JdbcColumn("company_tan")
     private String companyTan;
-    @Column(name = "registered_address")
+    @JdbcColumn("registered_address")
     private String registeredAddress;
-    @Column(name = "pf_establishment_code")
+    @JdbcColumn("pf_establishment_code")
     private String pfEstablishmentCode;
-    @Column(name = "esi_code")
+    @JdbcColumn("esi_code")
     private String esiCode;
-    @Column(name = "owner_salary_enabled", nullable = false)
+    @JdbcColumn("owner_salary_enabled")
     private Boolean ownerSalaryEnabled;
-    @Column(name = "owner_salary_start_date")
+    @JdbcColumn("owner_salary_start_date")
     private LocalDate ownerSalaryStartDate;
-    @Column(name = "leave_encashment_basis", nullable = false)
+    @JdbcColumn("leave_encashment_basis")
     private String leaveEncashmentBasis;
-    @Column(name = "former_employee_read_only_days", nullable = false)
+    @JdbcColumn("former_employee_read_only_days")
     private Integer formerEmployeeReadOnlyDays;
-    @Column(name = "state_code", nullable = false)
+    @JdbcColumn("state_code")
     private String stateCode;
-    @Column(name = "currency", nullable = false)
+    @JdbcColumn("currency")
     private String currency;
-    @Column(name = "lop_day_divisor", nullable = false)
+    @JdbcColumn("lop_day_divisor")
     private BigDecimal lopDayDivisor;
-    @Column(name = "pt_enabled", nullable = false)
+    @JdbcColumn("pt_enabled")
     private Boolean ptEnabled;
-    @Column(name = "pt_salary_threshold", nullable = false)
+    @JdbcColumn("pt_salary_threshold")
     private BigDecimal ptSalaryThreshold;
-    @Column(name = "pt_monthly_amount", nullable = false)
+    @JdbcColumn("pt_monthly_amount")
     private BigDecimal ptMonthlyAmount;
-    @Column(name = "pt_february_amount", nullable = false)
+    @JdbcColumn("pt_february_amount")
     private BigDecimal ptFebruaryAmount;
-    @Column(name = "lwf_enabled", nullable = false)
+    @JdbcColumn("lwf_enabled")
     private Boolean lwfEnabled;
-    @Column(name = "lwf_employee_amount", nullable = false)
+    @JdbcColumn("lwf_employee_amount")
     private BigDecimal lwfEmployeeAmount;
-    @Column(name = "lwf_employer_amount", nullable = false)
+    @JdbcColumn("lwf_employer_amount")
     private BigDecimal lwfEmployerAmount;
-    @Column(name = "lwf_deduction_month", nullable = false)
+    @JdbcColumn("lwf_deduction_month")
     private Integer lwfDeductionMonth;
-    @Column(name = "employee_deduction_warning_percent", nullable = false)
+    @JdbcColumn("employee_deduction_warning_percent")
     private BigDecimal employeeDeductionWarningPercent;
-    @Column(name = "statutory_rounding_mode", nullable = false)
+    @JdbcColumn("statutory_rounding_mode")
     private String statutoryRoundingMode;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
     public PayrollSettingsEntity() {}

@@ -1,25 +1,20 @@
 package com.paylume.hr.entity;
-
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "company_leave_types")
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
+@JdbcTable("company_leave_types")
 public class CompanyLeaveTypeEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "name_key", nullable = false)
+    @JdbcColumn("name_key")
     private String nameKey;
-    @Column(name = "paid", nullable = false)
+    @JdbcColumn("paid")
     private Boolean paid;
 
     public CompanyLeaveTypeEntity() {}

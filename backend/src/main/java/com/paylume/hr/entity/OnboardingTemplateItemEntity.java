@@ -1,34 +1,30 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "onboarding_template_items")
+@JdbcTable("onboarding_template_items")
 public class OnboardingTemplateItemEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "template_id", nullable = false)
+    @JdbcColumn("template_id")
     private String templateId;
-    @Column(name = "item_type", nullable = false)
+    @JdbcColumn("item_type")
     private String itemType;
-    @Column(name = "title", nullable = false)
+    @JdbcColumn("title")
     private String title;
-    @Column(name = "description", nullable = true)
+    @JdbcColumn("description")
     private String description;
-    @Column(name = "due_after_days", nullable = false)
+    @JdbcColumn("due_after_days")
     private Integer dueAfterDays;
-    @Column(name = "assignee_role", nullable = false)
+    @JdbcColumn("assignee_role")
     private String assigneeRole;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public OnboardingTemplateItemEntity() {}

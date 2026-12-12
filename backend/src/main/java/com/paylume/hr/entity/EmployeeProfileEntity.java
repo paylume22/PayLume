@@ -1,47 +1,43 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "employee_profiles")
+@JdbcTable("employee_profiles")
 public class EmployeeProfileEntity {
-    @Column(name = "employee_id", nullable = true)
-    @Id
+    @JdbcColumn("employee_id")
+    @JdbcId
     private String employeeId;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "personal_email", nullable = true)
+    @JdbcColumn("personal_email")
     private String personalEmail;
-    @Column(name = "phone", nullable = true)
+    @JdbcColumn("phone")
     private String phone;
-    @Column(name = "address", nullable = true)
+    @JdbcColumn("address")
     private String address;
-    @Column(name = "emergency_contact_name", nullable = true)
+    @JdbcColumn("emergency_contact_name")
     private String emergencyContactName;
-    @Column(name = "emergency_contact_phone", nullable = true)
+    @JdbcColumn("emergency_contact_phone")
     private String emergencyContactPhone;
-    @Column(name = "employment_type", nullable = false)
+    @JdbcColumn("employment_type")
     private String employmentType;
-    @Column(name = "department_id", nullable = true)
+    @JdbcColumn("department_id")
     private String departmentId;
-    @Column(name = "team_id", nullable = true)
+    @JdbcColumn("team_id")
     private String teamId;
-    @Column(name = "location_id", nullable = true)
+    @JdbcColumn("location_id")
     private String locationId;
-    @Column(name = "probation_end_date", nullable = true)
+    @JdbcColumn("probation_end_date")
     private LocalDate probationEndDate;
-    @Column(name = "salary_amount", nullable = true)
+    @JdbcColumn("salary_amount")
     private BigDecimal salaryAmount;
-    @Column(name = "salary_currency", nullable = true)
+    @JdbcColumn("salary_currency")
     private String salaryCurrency;
-    @Column(name = "pay_frequency", nullable = true)
+    @JdbcColumn("pay_frequency")
     private String payFrequency;
 
     public EmployeeProfileEntity() {}

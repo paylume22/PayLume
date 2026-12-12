@@ -1,28 +1,24 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "password_reset_tokens")
+@JdbcTable("password_reset_tokens")
 public class PasswordResetTokenEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "account_id", nullable = false)
+    @JdbcColumn("account_id")
     private String accountId;
-    @Column(name = "token_hash", nullable = false)
+    @JdbcColumn("token_hash")
     private String tokenHash;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
-    @Column(name = "expires_at", nullable = false)
+    @JdbcColumn("expires_at")
     private OffsetDateTime expiresAt;
-    @Column(name = "used_at", nullable = true)
+    @JdbcColumn("used_at")
     private OffsetDateTime usedAt;
 
     public PasswordResetTokenEntity() {}

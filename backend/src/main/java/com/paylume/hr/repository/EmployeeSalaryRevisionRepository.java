@@ -1,12 +1,12 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.EmployeeSalaryRevisionEntity;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface EmployeeSalaryRevisionRepository extends JpaRepository<EmployeeSalaryRevisionEntity, String> {
+public interface EmployeeSalaryRevisionRepository extends JdbcRepository<EmployeeSalaryRevisionEntity> {
     List<EmployeeSalaryRevisionEntity> findAllByCompanyIdAndEmployeeIdOrderByEffectiveFromDesc(String companyId, String employeeId);
     List<EmployeeSalaryRevisionEntity> findAllByCompanyIdAndEmployeeIdAndEffectiveFromLessThanEqualOrderByEffectiveFromAsc(String companyId, String employeeId, LocalDate date);
     Optional<EmployeeSalaryRevisionEntity> findTopByCompanyIdAndEmployeeIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(String companyId, String employeeId, LocalDate date);

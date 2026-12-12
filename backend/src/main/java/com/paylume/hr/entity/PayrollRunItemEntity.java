@@ -1,63 +1,59 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "payroll_run_items")
+@JdbcTable("payroll_run_items")
 public class PayrollRunItemEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "run_id", nullable = false)
+    @JdbcColumn("run_id")
     private String runId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "employee_name", nullable = false)
+    @JdbcColumn("employee_name")
     private String employeeName;
-    @Column(name = "work_email", nullable = false)
+    @JdbcColumn("work_email")
     private String workEmail;
-    @Column(name = "base_salary", nullable = false)
+    @JdbcColumn("base_salary")
     private BigDecimal baseSalary;
-    @Column(name = "recurring_earnings", nullable = false)
+    @JdbcColumn("recurring_earnings")
     private BigDecimal recurringEarnings;
-    @Column(name = "variable_earnings", nullable = false)
+    @JdbcColumn("variable_earnings")
     private BigDecimal variableEarnings;
-    @Column(name = "lop_days", nullable = false)
+    @JdbcColumn("lop_days")
     private BigDecimal lopDays;
-    @Column(name = "lop_deduction", nullable = false)
+    @JdbcColumn("lop_deduction")
     private BigDecimal lopDeduction;
-    @Column(name = "professional_tax", nullable = false)
+    @JdbcColumn("professional_tax")
     private BigDecimal professionalTax;
-    @Column(name = "lwf_employee", nullable = false)
+    @JdbcColumn("lwf_employee")
     private BigDecimal lwfEmployee;
-    @Column(name = "recurring_deductions", nullable = false)
+    @JdbcColumn("recurring_deductions")
     private BigDecimal recurringDeductions;
-    @Column(name = "tax_withheld", nullable = false)
+    @JdbcColumn("tax_withheld")
     private BigDecimal taxWithheld;
-    @Column(name = "other_deductions", nullable = false)
+    @JdbcColumn("other_deductions")
     private BigDecimal otherDeductions;
-    @Column(name = "employer_contributions", nullable = false)
+    @JdbcColumn("employer_contributions")
     private BigDecimal employerContributions;
-    @Column(name = "gross_pay", nullable = false)
+    @JdbcColumn("gross_pay")
     private BigDecimal grossPay;
-    @Column(name = "statutory_wages")
+    @JdbcColumn("statutory_wages")
     private BigDecimal statutoryWages;
-    @Column(name = "wage_components_before_lop", nullable = false)
+    @JdbcColumn("wage_components_before_lop")
     private BigDecimal wageComponentsBeforeLop;
-    @Column(name = "net_pay", nullable = false)
+    @JdbcColumn("net_pay")
     private BigDecimal netPay;
-    @Column(name = "notes", nullable = true)
+    @JdbcColumn("notes")
     private String notes;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public PayrollRunItemEntity() {}

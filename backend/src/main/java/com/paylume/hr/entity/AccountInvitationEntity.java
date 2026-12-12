@@ -1,34 +1,30 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "account_invitations")
+@JdbcTable("account_invitations")
 public class AccountInvitationEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "account_id", nullable = false)
+    @JdbcColumn("account_id")
     private String accountId;
-    @Column(name = "invited_by", nullable = false)
+    @JdbcColumn("invited_by")
     private String invitedBy;
-    @Column(name = "invited_email", nullable = false)
+    @JdbcColumn("invited_email")
     private String invitedEmail;
-    @Column(name = "role", nullable = false)
+    @JdbcColumn("role")
     private String role;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "sent_at", nullable = true)
+    @JdbcColumn("sent_at")
     private OffsetDateTime sentAt;
-    @Column(name = "accepted_at", nullable = true)
+    @JdbcColumn("accepted_at")
     private OffsetDateTime acceptedAt;
 
     public AccountInvitationEntity() {}

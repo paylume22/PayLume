@@ -1,8 +1,8 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.TeamEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface TeamRepository extends JpaRepository<TeamEntity, String> {
+public interface TeamRepository extends JdbcRepository<TeamEntity> {
 
 }

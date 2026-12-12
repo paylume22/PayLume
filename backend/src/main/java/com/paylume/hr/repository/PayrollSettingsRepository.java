@@ -1,8 +1,8 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.PayrollSettingsEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface PayrollSettingsRepository extends JpaRepository<PayrollSettingsEntity, String> {
+public interface PayrollSettingsRepository extends JdbcRepository<PayrollSettingsEntity> {
 
 }

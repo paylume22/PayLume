@@ -1,46 +1,42 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "attendance_records")
+@JdbcTable("attendance_records")
 public class AttendanceRecordEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "leave_request_id")
+    @JdbcColumn("leave_request_id")
     private String leaveRequestId;
-    @Column(name = "work_date", nullable = false)
+    @JdbcColumn("work_date")
     private LocalDate workDate;
-    @Column(name = "check_in", nullable = true)
+    @JdbcColumn("check_in")
     private LocalTime checkIn;
-    @Column(name = "check_out", nullable = true)
+    @JdbcColumn("check_out")
     private LocalTime checkOut;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "note", nullable = true)
+    @JdbcColumn("note")
     private String note;
-    @Column(name = "updated_by", nullable = false)
+    @JdbcColumn("updated_by")
     private String updatedBy;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
-    @Column(name = "source", nullable = false)
+    @JdbcColumn("source")
     private String source;
-    @Column(name = "confirmed_by")
+    @JdbcColumn("confirmed_by")
     private String confirmedBy;
-    @Column(name = "confirmed_at")
+    @JdbcColumn("confirmed_at")
     private OffsetDateTime confirmedAt;
 
     public AttendanceRecordEntity() {}

@@ -1,37 +1,33 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "employee_pay_components")
+@JdbcTable("employee_pay_components")
 public class EmployeePayComponentEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "component_type", nullable = false)
+    @JdbcColumn("component_type")
     private String componentType;
-    @Column(name = "monthly_amount", nullable = false)
+    @JdbcColumn("monthly_amount")
     private BigDecimal monthlyAmount;
-    @Column(name = "statutory_code", nullable = true)
+    @JdbcColumn("statutory_code")
     private String statutoryCode;
-    @Column(name = "active", nullable = false)
+    @JdbcColumn("active")
     private Boolean active;
-    @Column(name = "counts_as_wages", nullable = false)
+    @JdbcColumn("counts_as_wages")
     private Boolean countsAsWages;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public EmployeePayComponentEntity() {}

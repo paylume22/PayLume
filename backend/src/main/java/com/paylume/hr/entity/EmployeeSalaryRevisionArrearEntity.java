@@ -1,29 +1,27 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-
-@Entity
-@Table(name = "employee_salary_revision_arrears")
+@JdbcTable("employee_salary_revision_arrears")
 public class EmployeeSalaryRevisionArrearEntity {
-    @Id @Column(name = "id", nullable = false) private String id;
-    @Column(name = "company_id", nullable = false) private String companyId;
-    @Column(name = "revision_id", nullable = false) private String revisionId;
-    @Column(name = "employee_id", nullable = false) private String employeeId;
-    @Column(name = "original_run_id", nullable = false) private String originalRunId;
-    @Column(name = "old_monthly_total", nullable = false) private BigDecimal oldMonthlyTotal;
-    @Column(name = "new_monthly_total", nullable = false) private BigDecimal newMonthlyTotal;
-    @Column(name = "impact", nullable = false) private BigDecimal impact;
-    @Column(name = "affected_days", nullable = false) private Integer affectedDays;
-    @Column(name = "reason", nullable = false) private String reason;
-    @Column(name = "created_by", nullable = false) private String createdBy;
-    @Column(name = "created_at", nullable = false) private OffsetDateTime createdAt;
-    @Column(name = "applied_run_id") private String appliedRunId;
-    @Column(name = "applied_at") private OffsetDateTime appliedAt;
+    @JdbcId @JdbcColumn("id") private String id;
+    @JdbcColumn("company_id") private String companyId;
+    @JdbcColumn("revision_id") private String revisionId;
+    @JdbcColumn("employee_id") private String employeeId;
+    @JdbcColumn("original_run_id") private String originalRunId;
+    @JdbcColumn("old_monthly_total") private BigDecimal oldMonthlyTotal;
+    @JdbcColumn("new_monthly_total") private BigDecimal newMonthlyTotal;
+    @JdbcColumn("impact") private BigDecimal impact;
+    @JdbcColumn("affected_days") private Integer affectedDays;
+    @JdbcColumn("reason") private String reason;
+    @JdbcColumn("created_by") private String createdBy;
+    @JdbcColumn("created_at") private OffsetDateTime createdAt;
+    @JdbcColumn("applied_run_id") private String appliedRunId;
+    @JdbcColumn("applied_at") private OffsetDateTime appliedAt;
 
     public EmployeeSalaryRevisionArrearEntity() {}
     public String getId() { return id; }

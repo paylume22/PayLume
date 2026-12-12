@@ -1,8 +1,8 @@
 package com.paylume.hr.repository;
+import com.paylume.hr.persistence.JdbcRepository;
 
 import com.paylume.hr.entity.EmployeeDocumentEntity;
-import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface EmployeeDocumentRepository extends JpaRepository<EmployeeDocumentEntity, String> {
+public interface EmployeeDocumentRepository extends JdbcRepository<EmployeeDocumentEntity> {
 
 }

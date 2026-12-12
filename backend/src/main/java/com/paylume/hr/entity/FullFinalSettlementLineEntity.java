@@ -1,36 +1,32 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "full_final_settlement_lines")
+@JdbcTable("full_final_settlement_lines")
 public class FullFinalSettlementLineEntity {
-    @Id @Column(name = "id", nullable = false)
+    @JdbcId @JdbcColumn("id")
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "settlement_id", nullable = false)
+    @JdbcColumn("settlement_id")
     private String settlementId;
-    @Column(name = "source_advance_id")
+    @JdbcColumn("source_advance_id")
     private String sourceAdvanceId;
-    @Column(name = "line_type", nullable = false)
+    @JdbcColumn("line_type")
     private String lineType;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "amount", nullable = false)
+    @JdbcColumn("amount")
     private BigDecimal amount;
-    @Column(name = "reason", nullable = false)
+    @JdbcColumn("reason")
     private String reason;
-    @Column(name = "created_by", nullable = false)
+    @JdbcColumn("created_by")
     private String createdBy;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
 
     public FullFinalSettlementLineEntity() {}

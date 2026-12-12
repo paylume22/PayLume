@@ -1,44 +1,40 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "accounts")
+@JdbcTable("accounts")
 public class AccountEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = true)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "manager_id", nullable = true)
+    @JdbcColumn("manager_id")
     private String managerId;
-    @Column(name = "email", nullable = false)
+    @JdbcColumn("email")
     private String email;
-    @Column(name = "name", nullable = false)
+    @JdbcColumn("name")
     private String name;
-    @Column(name = "password_hash", nullable = false)
+    @JdbcColumn("password_hash")
     private String passwordHash;
-    @Column(name = "role", nullable = false)
+    @JdbcColumn("role")
     private String role;
-    @Column(name = "employment_status", nullable = false)
+    @JdbcColumn("employment_status")
     private String employmentStatus;
-    @Column(name = "start_date", nullable = true)
+    @JdbcColumn("start_date")
     private LocalDate startDate;
-    @Column(name = "job_title", nullable = true)
+    @JdbcColumn("job_title")
     private String jobTitle;
-    @Column(name = "department", nullable = true)
+    @JdbcColumn("department")
     private String department;
-    @Column(name = "end_date", nullable = true)
+    @JdbcColumn("end_date")
     private LocalDate endDate;
-    @Column(name = "offboarding_reason", nullable = true)
+    @JdbcColumn("offboarding_reason")
     private String offboardingReason;
-    @Column(name = "leave_until", nullable = true)
+    @JdbcColumn("leave_until")
     private LocalDate leaveUntil;
 
     public AccountEntity() {}

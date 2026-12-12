@@ -1,34 +1,30 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.LocalDate;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "employee_development")
+@JdbcTable("employee_development")
 public class EmployeeDevelopmentEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "employee_id", nullable = false)
+    @JdbcColumn("employee_id")
     private String employeeId;
-    @Column(name = "item_type", nullable = false)
+    @JdbcColumn("item_type")
     private String itemType;
-    @Column(name = "title", nullable = false)
+    @JdbcColumn("title")
     private String title;
-    @Column(name = "provider", nullable = true)
+    @JdbcColumn("provider")
     private String provider;
-    @Column(name = "completed_on", nullable = true)
+    @JdbcColumn("completed_on")
     private LocalDate completedOn;
-    @Column(name = "expires_on", nullable = true)
+    @JdbcColumn("expires_on")
     private LocalDate expiresOn;
-    @Column(name = "notes", nullable = true)
+    @JdbcColumn("notes")
     private String notes;
 
     public EmployeeDevelopmentEntity() {}

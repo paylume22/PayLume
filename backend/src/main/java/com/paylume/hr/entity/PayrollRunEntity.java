@@ -1,59 +1,54 @@
 package com.paylume.hr.entity;
+import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcId;
+import com.paylume.hr.persistence.JdbcTable;
+import com.paylume.hr.persistence.JdbcVersion;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
 import java.time.LocalDate;
-import jakarta.persistence.Version;
-import org.hibernate.annotations.DynamicInsert;
-
-@Entity
-@DynamicInsert
-@Table(name = "payroll_runs")
+@JdbcTable("payroll_runs")
 public class PayrollRunEntity {
-    @Column(name = "id", nullable = true)
-    @Id
+    @JdbcColumn("id")
+    @JdbcId
     private String id;
-    @Column(name = "company_id", nullable = false)
+    @JdbcColumn("company_id")
     private String companyId;
-    @Column(name = "period_year", nullable = false)
+    @JdbcColumn("period_year")
     private Integer periodYear;
-    @Column(name = "period_month", nullable = false)
+    @JdbcColumn("period_month")
     private Integer periodMonth;
-    @Column(name = "currency", nullable = false)
+    @JdbcColumn("currency")
     private String currency;
-    @Column(name = "status", nullable = false)
+    @JdbcColumn("status")
     private String status;
-    @Column(name = "created_by", nullable = false)
+    @JdbcColumn("created_by")
     private String createdBy;
-    @Column(name = "approved_by", nullable = true)
+    @JdbcColumn("approved_by")
     private String approvedBy;
-    @Column(name = "created_at", nullable = false)
+    @JdbcColumn("created_at")
     private OffsetDateTime createdAt;
-    @Column(name = "approved_at", nullable = true)
+    @JdbcColumn("approved_at")
     private OffsetDateTime approvedAt;
-    @Column(name = "paid_at", nullable = true)
+    @JdbcColumn("paid_at")
     private OffsetDateTime paidAt;
-    @Column(name = "needs_recalculation", nullable = false)
+    @JdbcColumn("needs_recalculation")
     private Boolean needsRecalculation;
-    @Column(name = "revision", nullable = false)
+    @JdbcColumn("revision")
     private Integer revision;
-    @Column(name = "revision_of_run_id")
+    @JdbcColumn("revision_of_run_id")
     private String revisionOfRunId;
-    @Column(name = "revision_reason")
+    @JdbcColumn("revision_reason")
     private String revisionReason;
-    @Column(name = "revision_date")
+    @JdbcColumn("revision_date")
     private LocalDate revisionDate;
-    @Column(name = "superseded_by_run_id")
+    @JdbcColumn("superseded_by_run_id")
     private String supersededByRunId;
-    @Column(name = "superseded_at")
+    @JdbcColumn("superseded_at")
     private OffsetDateTime supersededAt;
-    @Column(name = "updated_at", nullable = false)
+    @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
-    @Version
-    @Column(name = "version", nullable = false)
+    @JdbcVersion
+    @JdbcColumn("version")
     private Long version;
 
     public PayrollRunEntity() {}

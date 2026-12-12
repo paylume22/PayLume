@@ -75,7 +75,7 @@ class HrService {
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN accounts m ON m.id = a.manager_id
             """;
-    private final JpaQueryExecutor jpa;
+    private final JdbcClientExecutor jdbc;
     private final PasswordEncoder passwords;
     private final CompanyAuditEventRepository companyAuditRepository;
     private final AccountRepository accountRepository;
@@ -83,10 +83,10 @@ class HrService {
     private final LeaveAttendanceService leaveAttendance;
     private final HolidayRepository holidayRepository;
 
-    HrService(JpaQueryExecutor jpa, PasswordEncoder passwords, CompanyAuditEventRepository companyAuditRepository,
+    HrService(JdbcClientExecutor jdbc, PasswordEncoder passwords, CompanyAuditEventRepository companyAuditRepository,
               AccountRepository accountRepository, LeaveRequestRepository leaveRequests,
               LeaveAttendanceService leaveAttendance, HolidayRepository holidayRepository) {
-        this.jpa = jpa;
+        this.jdbc = jdbc;
         this.passwords = passwords;
         this.companyAuditRepository = companyAuditRepository;
         this.accountRepository = accountRepository;
@@ -100,11 +100,11 @@ class HrService {
                                       @Value("${app.owner.password}") String password,
                                       TransactionTemplate transactionTemplate) {
         return (ApplicationArguments args) -> transactionTemplate.executeWithoutResult(status -> {
-            List<OwnerAccount> owners = jpa.sql("SELECT c.id AS company_id, a.email FROM companies c JOIN accounts a ON a.company_id = c.id AND a.role = 'COMPANY_ADMIN' WHERE c.owner_email_domain IS NULL")
+            List<OwnerAccount> owners = jdbc.sql("SELECT c.id AS company_id, a.email FROM companies c JOIN accounts a ON a.company_id = c.id AND a.role = 'COMPANY_ADMIN' WHERE c.owner_email_domain IS NULL")
                     .query(OwnerAccount.class).list();
             for (OwnerAccount owner : owners) {
                 String ownerEmail = normalizedEmail(owner.email());
-                jpa.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :company AND owner_email_domain IS NULL")
+                jdbc.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :company AND owner_email_domain IS NULL")
                         .param("domain", ownerEmail.substring(ownerEmail.lastIndexOf('@') + 1)).param("company", owner.companyId()).update();
             }
             if (email.isBlank() && password.isEmpty()) {
@@ -113,7 +113,7 @@ class HrService {
             if (email.isBlank() || password.isEmpty()) {
                 throw new IllegalStateException("Set both PAYLUME_OWNER_EMAIL and PAYLUME_OWNER_PASSWORD.");
             }
-            if (jpa.sql("SELECT COUNT(*) FROM accounts WHERE id = :id").param("id", OWNER_ID)
+            if (jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id").param("id", OWNER_ID)
                     .query(Long.class).single() == 0) {
                 createAccount(OWNER_ID, null, null, "Platform owner", email, password, Role.OWNER);
             }
@@ -121,7 +121,7 @@ class HrService {
     }
 
     List<Company> companies() {
-        return jpa.sql("""
+        return jdbc.sql("""
                 SELECT c.id, c.name, c.created_on, COUNT(a.id) AS people_count
                 FROM companies c LEFT JOIN accounts a ON a.company_id = c.id
                 GROUP BY c.id, c.name, c.created_on ORDER BY c.created_on DESC, c.name, c.id
@@ -145,12 +145,12 @@ class HrService {
                     "A workspace with this company name may already exist. Ask its Company Owner to invite you, or sign in.");
         }
         String companyId = id();
-        jpa.sql("""
+        jdbc.sql("""
                 INSERT INTO companies (id, name, created_on, setup_completed, terms_accepted_at,
                     privacy_accepted_at, terms_version, privacy_version)
                 VALUES (:id, :name, CURRENT_DATE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'draft-1', 'draft-1')
                 """).param("id", companyId).param("name", company.strip()).update();
-        jpa.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :id")
+        jdbc.sql("UPDATE companies SET owner_email_domain = :domain WHERE id = :id")
                 .param("domain", domain).param("id", companyId).update();
         String adminId = id();
         createAccount(adminId, companyId, null, name, normalizedEmail, password, Role.COMPANY_ADMIN);
@@ -161,21 +161,21 @@ class HrService {
     RegistrationCheck checkRegistration(String company, String email) {
         String name = company == null ? "" : company.strip();
         String domain = email == null || !email.contains("@") ? "" : normalizedEmail(email).substring(normalizedEmail(email).lastIndexOf('@') + 1);
-        boolean duplicateName = !name.isBlank() && jpa.sql("SELECT COUNT(*) FROM companies WHERE LOWER(TRIM(name)) = LOWER(:name)")
+        boolean duplicateName = !name.isBlank() && jdbc.sql("SELECT COUNT(*) FROM companies WHERE LOWER(TRIM(name)) = LOWER(:name)")
                 .param("name", name).query(Long.class).single() > 0;
         boolean matchingDomain = !domain.isBlank() && !java.util.Set.of("gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "proton.me", "protonmail.com").contains(domain)
-                && jpa.sql("SELECT COUNT(*) FROM companies WHERE owner_email_domain = :domain")
+                && jdbc.sql("SELECT COUNT(*) FROM companies WHERE owner_email_domain = :domain")
                     .param("domain", domain).query(Long.class).single() > 0;
         return new RegistrationCheck(duplicateName, matchingDomain);
     }
 
     @Transactional
     Person person(String email) {
-        jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE email = :email AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
+        jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE email = :email AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
                 .param("email", email).update();
-        jpa.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE employee_id = (SELECT id FROM accounts WHERE email = :email) AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
+        jdbc.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE employee_id = (SELECT id FROM accounts WHERE email = :email) AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
                 .param("email", email).update();
-        Person person = jpa.sql(PERSON_QUERY + "WHERE a.email = :email")
+        Person person = jdbc.sql(PERSON_QUERY + "WHERE a.email = :email")
                 .param("email", email).query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         if (person.employmentStatus() == EmploymentStatus.OFFBOARDED) {
@@ -186,12 +186,12 @@ class HrService {
 
     @Transactional
     List<Person> people(Person admin) {
-        jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE company_id = :company AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
+        jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE company_id = :company AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
                 .param("company", admin.companyId()).update();
-        jpa.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE company_id = :company AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
+        jdbc.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE company_id = :company AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
                 .param("company", admin.companyId()).update();
         String scope = admin.role() == Role.MANAGER ? "AND a.manager_id = :manager" : "";
-        var query = jpa.sql(PERSON_QUERY + "WHERE a.company_id = :company " + scope + " ORDER BY a.name, a.id")
+        var query = jdbc.sql(PERSON_QUERY + "WHERE a.company_id = :company " + scope + " ORDER BY a.name, a.id")
                 .param("company", admin.companyId());
         if (admin.role() == Role.MANAGER) query = query.param("manager", admin.id());
         return query.query(Person.class).list();
@@ -199,7 +199,7 @@ class HrService {
 
     Person personById(Person actor, String personId) {
         if (actor.role() != Role.COMPANY_ADMIN) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        return jpa.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
+        return jdbc.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
                 .param("id", personId).param("company", actor.companyId()).query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team member not found."));
     }
@@ -226,7 +226,7 @@ class HrService {
         String accountId = id();
         createAccount(accountId, admin.companyId(), reviewer, name, email, randomPassword(), role);
         if (role == Role.EMPLOYEE) {
-            jpa.sql("""
+            jdbc.sql("""
                     UPDATE accounts SET employment_status = 'ONBOARDING', start_date = :startDate,
                         job_title = :jobTitle, department = :department
                     WHERE id = :id AND company_id = :company
@@ -234,7 +234,7 @@ class HrService {
                     .param("department", department.strip()).param("id", accountId)
                     .param("company", admin.companyId()).update();
             if (departmentId != null || teamId != null || locationId != null) {
-                jpa.sql("""
+                jdbc.sql("""
                         INSERT INTO employee_profiles (employee_id, company_id, department_id, team_id, location_id)
                         VALUES (:employee, :company, :department, :team, :location)
                         """).param("employee", accountId).param("company", admin.companyId())
@@ -260,7 +260,7 @@ class HrService {
             if (row.role() != Role.MANAGER && row.role() != Role.EMPLOYEE) throw badRequest("CSV roles must be Manager or Employee.");
             String email = normalizedEmail(row.email());
             if (!emails.add(email)) throw badRequest("The CSV contains duplicate email addresses.");
-            Long exists = jpa.sql("SELECT COUNT(*) FROM accounts WHERE email = :email")
+            Long exists = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE email = :email")
                     .param("email", email).query(Long.class).single();
             if (exists > 0) throw badRequest("The email " + email + " is already in use.");
             if (row.role() == Role.EMPLOYEE && (row.startDate() == null || row.jobTitle() == null || row.jobTitle().isBlank()
@@ -274,7 +274,7 @@ class HrService {
             if (row.role() != Role.EMPLOYEE || row.managerEmail() == null || row.managerEmail().isBlank()) continue;
             String managerEmail = normalizedEmail(row.managerEmail());
             if (importedManagers.contains(managerEmail)) continue;
-            Long validManager = jpa.sql("SELECT COUNT(*) FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
+            Long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
                     .param("company", admin.companyId()).param("email", managerEmail).query(Long.class).single();
             if (validManager == 0) throw badRequest("The reporting manager " + managerEmail + " is not an active Manager in this company or in this import.");
         }
@@ -284,7 +284,7 @@ class HrService {
             if (row.role() != Role.MANAGER) continue;
             String email = normalizedEmail(row.email());
             addPerson(admin, row.name(), email, Role.MANAGER, null, null, null, null, null, null, null);
-            managerIds.put(email, jpa.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
+            managerIds.put(email, jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
                     .param("company", admin.companyId()).param("email", email).query(String.class).single());
         }
         List<ImportedAccount> created = new java.util.ArrayList<>();
@@ -295,14 +295,14 @@ class HrService {
                         ? null : normalizedEmail(row.managerEmail());
                 String managerId = managerEmail == null ? admin.id() : managerIds.get(managerEmail);
                 if (managerId == null && managerEmail != null) {
-                    managerId = jpa.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
+                    managerId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email AND role = 'MANAGER' AND employment_status = 'ACTIVE'")
                             .param("company", admin.companyId()).param("email", managerEmail).query(String.class).optional().orElse(null);
                 }
                 if (managerId == null) throw badRequest("Could not resolve a reporting Manager for " + email + ".");
                 addPerson(admin, row.name(), email, Role.EMPLOYEE, managerId, row.startDate(),
                         row.jobTitle(), row.department(), null, null, null);
             }
-            String accountId = jpa.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
+            String accountId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
                     .param("company", admin.companyId()).param("email", email).query(String.class).single();
             created.add(new ImportedAccount(accountId, email));
         }
@@ -321,7 +321,7 @@ class HrService {
 
     private void applyOnboardingTemplates(String companyId, Role role, String departmentId,
             String employeeId, String managerId, LocalDate startDate) {
-        List<TemplateTask> tasks = jpa.sql("""
+        List<TemplateTask> tasks = jdbc.sql("""
                 SELECT i.item_type, i.title, i.description, i.due_after_days, i.assignee_role
                 FROM onboarding_templates t JOIN onboarding_template_items i
                   ON i.company_id = t.company_id AND i.template_id = t.id
@@ -331,7 +331,7 @@ class HrService {
                 """).param("company", companyId).param("role", role.name()).param("department", departmentId)
                 .query(TemplateTask.class).list();
         if (tasks.isEmpty()) return;
-        String ownerId = jpa.sql("SELECT id FROM accounts WHERE company_id = :company AND role = 'COMPANY_ADMIN'")
+        String ownerId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND role = 'COMPANY_ADMIN'")
                 .param("company", companyId).query(String.class).single();
         for (TemplateTask task : tasks) {
             String assignedTo = switch (task.assigneeRole()) {
@@ -339,7 +339,7 @@ class HrService {
                 case "MANAGER" -> managerId;
                 default -> employeeId;
             };
-            jpa.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
+            jdbc.sql("INSERT INTO onboarding_tasks (id, company_id, employee_id, title, description, task_type, assigned_to, due_date) VALUES (:id, :company, :employee, :title, :description, :type, :assignee, :due)")
                     .param("id", id()).param("company", companyId).param("employee", employeeId)
                     .param("title", task.title()).param("description", task.description()).param("type", task.itemType())
                     .param("assignee", assignedTo).param("due", startDate.plusDays(task.dueAfterDays())).update();
@@ -353,7 +353,7 @@ class HrService {
         validateOrgLink(companyId, teamId, "org_teams", "Team");
         validateOrgLink(companyId, locationId, "org_locations", "Location");
         if (teamId != null && !teamId.isBlank() && departmentId != null && !departmentId.isBlank()) {
-            String teamDepartment = jpa.sql("SELECT department_id FROM org_teams WHERE company_id = :company AND id = :team")
+            String teamDepartment = jdbc.sql("SELECT department_id FROM org_teams WHERE company_id = :company AND id = :team")
                     .param("company", companyId).param("team", teamId).query(String.class).single();
             if (teamDepartment != null && !teamDepartment.equals(departmentId)) {
                 throw badRequest("Choose a team within the selected department.");
@@ -363,14 +363,14 @@ class HrService {
 
     private void validateOrgLink(String companyId, String id, String table, String label) {
         if (id == null || id.isBlank()) return;
-        Long count = jpa.sql("SELECT COUNT(*) FROM " + table + " WHERE id = :id AND company_id = :company")
+        Long count = jdbc.sql("SELECT COUNT(*) FROM " + table + " WHERE id = :id AND company_id = :company")
                 .param("id", id).param("company", companyId).query(Long.class).single();
         if (count == 0) throw badRequest("Choose a " + label.toLowerCase(Locale.ROOT) + " from your company.");
     }
 
     @Transactional
     public void reassignManager(Person admin, String accountId, String managerId) {
-        Person employee = jpa.sql(PERSON_QUERY + """
+        Person employee = jdbc.sql(PERSON_QUERY + """
                 WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
                 """).param("id", accountId).param("company", admin.companyId())
                 .query(Person.class).optional()
@@ -379,14 +379,14 @@ class HrService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An offboarded employee cannot be reassigned.");
         }
         String manager = companyManager(admin.companyId(), managerId);
-        int changed = jpa.sql("""
+        int changed = jdbc.sql("""
                 UPDATE accounts SET manager_id = :manager
                 WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE' AND manager_id <> :manager
                 """).param("manager", manager).param("id", accountId).param("company", admin.companyId()).update();
         if (changed > 0) {
             audit(admin.companyId(), admin.id(), AuditAction.MANAGER_CHANGED, accountId, employee.name());
             employmentHistory(admin.companyId(), accountId, "MANAGER_CHANGE", LocalDate.now(), employee.managerName(),
-                    jpa.sql("SELECT name FROM accounts WHERE id = :id AND company_id = :company")
+                    jdbc.sql("SELECT name FROM accounts WHERE id = :id AND company_id = :company")
                             .param("id", manager).param("company", admin.companyId()).query(String.class).single(),
                     "Reporting manager changed.");
         }
@@ -401,7 +401,7 @@ class HrService {
         if (newRole != Role.MANAGER && newRole != Role.EMPLOYEE) {
             throw badRequest("Choose the Manager or Employee role.");
         }
-        String currentRole = jpa.sql("SELECT role FROM accounts WHERE id = :id AND company_id = :company FOR UPDATE")
+        String currentRole = jdbc.sql("SELECT role FROM accounts WHERE id = :id AND company_id = :company FOR UPDATE")
                 .param("id", accountId).param("company", admin.companyId()).query(String.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team member not found."));
         Role oldRole = Role.valueOf(currentRole);
@@ -409,7 +409,7 @@ class HrService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The Company Owner and Platform Owner roles cannot be reassigned here.");
         }
         if (oldRole == newRole) return false;
-        Person target = jpa.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
+        Person target = jdbc.sql(PERSON_QUERY + "WHERE a.id = :id AND a.company_id = :company")
                 .param("id", accountId).param("company", admin.companyId()).query(Person.class).single();
         if (target.employmentStatus() == EmploymentStatus.OFFBOARDED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Restore this account before changing its role.");
@@ -423,7 +423,7 @@ class HrService {
         if (newRole == Role.EMPLOYEE) {
             managerId = resolveApprover(admin.companyId(), accountId, replacementManagerId, admin.id());
         }
-        jpa.sql("""
+        jdbc.sql("""
                 UPDATE accounts SET role = :role, manager_id = :manager,
                     start_date = CASE WHEN :demotion THEN :startDate ELSE start_date END,
                     job_title = CASE WHEN :demotion THEN :jobTitle ELSE job_title END,
@@ -438,7 +438,7 @@ class HrService {
 
         if (oldRole == Role.MANAGER) {
             // Keep current employees attached and preserve any approvals already waiting on this Manager.
-            jpa.sql("UPDATE accounts SET manager_id = :manager WHERE company_id = :company AND manager_id = :old AND role = 'EMPLOYEE' AND employment_status <> 'OFFBOARDED'")
+            jdbc.sql("UPDATE accounts SET manager_id = :manager WHERE company_id = :company AND manager_id = :old AND role = 'EMPLOYEE' AND employment_status <> 'OFFBOARDED'")
                     .param("manager", managerId).param("company", admin.companyId()).param("old", accountId).update();
             List<LeaveRequestEntity> pendingReviews = leaveRequests.findAllByCompanyIdAndReviewerIdAndStatus(
                     admin.companyId(), accountId, "PENDING");
@@ -465,7 +465,7 @@ class HrService {
     @Transactional
     public void updateEmployee(Person admin, String accountId, String name, String email, String managerId,
                                LocalDate startDate, String jobTitle, String department) {
-        Person employee = jpa.sql(PERSON_QUERY + """
+        Person employee = jdbc.sql(PERSON_QUERY + """
                 WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
                 """).param("id", accountId).param("company", admin.companyId())
                 .query(Person.class).optional()
@@ -487,7 +487,7 @@ class HrService {
             return;
         }
         try {
-            jpa.sql("""
+            jdbc.sql("""
                     UPDATE accounts SET name = :name, email = :email, manager_id = :manager,
                         start_date = :startDate, job_title = :jobTitle, department = :department
                     WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE'
@@ -505,11 +505,11 @@ class HrService {
     @Transactional
     public void changeEmployeeLifecycle(Person admin, String accountId, EmploymentStatus status,
                                        LocalDate effectiveDate, String reason, LocalDate returnDate) {
-        jpa.sql("""
+        jdbc.sql("""
                 SELECT id FROM accounts WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE' FOR UPDATE
                 """).param("id", accountId).param("company", admin.companyId()).query(String.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
-        Person employee = jpa.sql(PERSON_QUERY + """
+        Person employee = jdbc.sql(PERSON_QUERY + """
                 WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
                 """).param("id", accountId).param("company", admin.companyId())
                 .query(Person.class).optional()
@@ -521,7 +521,7 @@ class HrService {
             if (employee.startDate() != null && effectiveDate.isBefore(employee.startDate())) {
                 throw badRequest("The activation date cannot be before the planned start date.");
             }
-            jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', start_date = :date WHERE id = :id AND company_id = :company")
+            jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', start_date = :date WHERE id = :id AND company_id = :company")
                     .param("date", effectiveDate).param("id", accountId).param("company", admin.companyId()).update();
             audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_ACTIVATED, accountId, employee.name());
             employmentHistory(admin.companyId(), accountId, "ACTIVATED", effectiveDate, "ONBOARDING", "ACTIVE", "Onboarding completed.");
@@ -536,9 +536,9 @@ class HrService {
             if (employee.startDate() != null && effectiveDate.isBefore(employee.startDate())) {
                 throw badRequest("Leave of absence cannot begin before the employee’s start date.");
             }
-            jpa.sql("UPDATE accounts SET employment_status = 'ON_LEAVE', leave_until = :until WHERE id = :id AND company_id = :company")
+            jdbc.sql("UPDATE accounts SET employment_status = 'ON_LEAVE', leave_until = :until WHERE id = :id AND company_id = :company")
                     .param("until", returnDate).param("id", accountId).param("company", admin.companyId()).update();
-            jpa.sql("INSERT INTO employee_absences (id, company_id, employee_id, start_on, planned_end_on, reason) VALUES (:id, :company, :employee, :start, :end, :reason)")
+            jdbc.sql("INSERT INTO employee_absences (id, company_id, employee_id, start_on, planned_end_on, reason) VALUES (:id, :company, :employee, :start, :end, :reason)")
                     .param("id", id()).param("company", admin.companyId()).param("employee", accountId)
                     .param("start", effectiveDate).param("end", returnDate).param("reason", cleanReason).update();
             audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_UPDATED, accountId, employee.name());
@@ -549,14 +549,14 @@ class HrService {
             if (effectiveDate.isAfter(LocalDate.now())) {
                 throw badRequest("Return from leave takes effect on or before today.");
             }
-            LocalDate latestAbsenceStart = jpa.sql("SELECT MAX(start_on) FROM employee_absences WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
+            LocalDate latestAbsenceStart = jdbc.sql("SELECT MAX(start_on) FROM employee_absences WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
                     .param("company", admin.companyId()).param("employee", accountId).query(LocalDate.class).optional().orElse(null);
             if (latestAbsenceStart != null && effectiveDate.isBefore(latestAbsenceStart)) {
                 throw badRequest("The return date cannot be before the leave start date.");
             }
-            jpa.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE id = :id AND company_id = :company")
+            jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE id = :id AND company_id = :company")
                     .param("id", accountId).param("company", admin.companyId()).update();
-            jpa.sql("UPDATE employee_absences SET actual_end_on = :date WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
+            jdbc.sql("UPDATE employee_absences SET actual_end_on = :date WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
                     .param("date", effectiveDate).param("company", admin.companyId()).param("employee", accountId).update();
             employmentHistory(admin.companyId(), accountId, "RETURN_FROM_LEAVE", effectiveDate, "ON_LEAVE", "ACTIVE", "Returned from leave of absence.");
             return;
@@ -573,18 +573,18 @@ class HrService {
             if (employee.startDate() != null && effectiveDate.isBefore(employee.startDate())) {
                 throw badRequest("The offboarding date cannot be before the employee’s start date.");
             }
-            LocalDate latestAbsenceStart = jpa.sql("SELECT MAX(start_on) FROM employee_absences WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
+            LocalDate latestAbsenceStart = jdbc.sql("SELECT MAX(start_on) FROM employee_absences WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
                     .param("company", admin.companyId()).param("employee", accountId).query(LocalDate.class).optional().orElse(null);
             if (latestAbsenceStart != null && effectiveDate.isBefore(latestAbsenceStart)) {
                 throw badRequest("The offboarding date cannot be before the leave start date.");
             }
-            jpa.sql("""
+            jdbc.sql("""
                     UPDATE accounts SET employment_status = 'OFFBOARDED', end_date = :date, offboarding_reason = :reason
                     WHERE id = :id AND company_id = :company
                     """).param("date", effectiveDate).param("reason", cleanReason)
                     .param("id", accountId).param("company", admin.companyId()).update();
             if (employee.employmentStatus() == EmploymentStatus.ON_LEAVE) {
-                jpa.sql("UPDATE employee_absences SET actual_end_on = :date WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
+                jdbc.sql("UPDATE employee_absences SET actual_end_on = :date WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
                         .param("date", effectiveDate).param("company", admin.companyId()).param("employee", accountId).update();
             }
             audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_OFFBOARDED, accountId, employee.name());
@@ -597,10 +597,10 @@ class HrService {
     @Transactional
     public void rehireEmployee(Person admin, String accountId, String managerId, LocalDate startDate,
                                String jobTitle, String department) {
-        jpa.sql("SELECT id FROM accounts WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE' FOR UPDATE")
+        jdbc.sql("SELECT id FROM accounts WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE' FOR UPDATE")
                 .param("id", accountId).param("company", admin.companyId()).query(String.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
-        Person employee = jpa.sql(PERSON_QUERY + """
+        Person employee = jdbc.sql(PERSON_QUERY + """
                 WHERE a.id = :id AND a.company_id = :company AND a.role = 'EMPLOYEE'
                 """).param("id", accountId).param("company", admin.companyId()).query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
@@ -608,13 +608,13 @@ class HrService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only offboarded employees can be rehired.");
         }
         String manager = companyManager(admin.companyId(), managerId);
-        jpa.sql("""
+        jdbc.sql("""
                 UPDATE accounts SET employment_status = 'ONBOARDING', start_date = :start, end_date = NULL,
                     offboarding_reason = NULL, job_title = :title, department = :department, manager_id = :manager
                 WHERE id = :id AND company_id = :company AND role = 'EMPLOYEE'
                 """).param("start", startDate).param("title", jobTitle.strip()).param("department", department.strip())
                 .param("manager", manager).param("id", accountId).param("company", admin.companyId()).update();
-        jpa.sql("""
+        jdbc.sql("""
                 UPDATE employee_profiles SET department_id = (
                     SELECT id FROM org_departments WHERE company_id = :company AND LOWER(name) = LOWER(:department)
                 ), team_id = NULL, location_id = NULL, probation_end_date = NULL
@@ -628,7 +628,7 @@ class HrService {
 
     private void employmentHistory(String companyId, String employeeId, String type, LocalDate date,
                                   String previous, String next, String notes) {
-        jpa.sql("""
+        jdbc.sql("""
                 INSERT INTO employee_history (id, company_id, employee_id, event_type, effective_on, previous_value, new_value, notes)
                 VALUES (:id, :company, :employee, :type, :date, :previous, :next, :notes)
                 """).param("id", id()).param("company", companyId).param("employee", employeeId)
@@ -637,7 +637,7 @@ class HrService {
     }
 
     private String companyManager(String company, String managerId) {
-        return jpa.sql("""
+        return jdbc.sql("""
                 SELECT id FROM accounts WHERE company_id = :company AND id = :id AND role = 'MANAGER' AND employment_status = 'ACTIVE'
                 """).param("company", company).param("id", managerId)
                 .query(String.class).optional().orElseThrow(() -> badRequest("Choose a manager from your company."));
@@ -742,7 +742,7 @@ class HrService {
     }
 
     List<LeaveType> leaveTypes(Person person) {
-        List<LeaveType> custom = jpa.sql("""
+        List<LeaveType> custom = jdbc.sql("""
                 SELECT id, name, paid, FALSE AS built_in FROM company_leave_types
                 WHERE company_id = :company ORDER BY name_key, id
                 """).param("company", person.companyId()).query(LeaveType.class).list();
@@ -758,7 +758,7 @@ class HrService {
         }
         String typeId = id();
         try {
-            jpa.sql("""
+            jdbc.sql("""
                     INSERT INTO company_leave_types (id, company_id, name, name_key, paid)
                     VALUES (:id, :company, :name, :nameKey, :paid)
                     """).param("id", typeId).param("company", admin.companyId()).param("name", title)
@@ -771,7 +771,7 @@ class HrService {
 
     private LeaveType leaveType(String companyId, String typeId) {
         return BUILT_IN_LEAVE_TYPES.stream().filter(type -> type.id().equals(typeId)).findFirst()
-                .orElseGet(() -> jpa.sql("""
+                .orElseGet(() -> jdbc.sql("""
                         SELECT id, name, paid, FALSE AS built_in FROM company_leave_types WHERE company_id = :company AND id = :id
                         """).param("company", companyId).param("id", typeId).query(LeaveType.class).optional()
                         .orElseThrow(() -> badRequest("Choose a leave type available in your company.")));
@@ -844,12 +844,12 @@ class HrService {
 
     @Transactional
     void changePassword(Person person, String current, String replacement) {
-        String stored = jpa.sql("SELECT password_hash FROM accounts WHERE id = :id")
+        String stored = jdbc.sql("SELECT password_hash FROM accounts WHERE id = :id")
                 .param("id", person.id()).query(String.class).single();
         if (current.getBytes(StandardCharsets.UTF_8).length > 72 || !passwords.matches(current, stored)) {
             throw badRequest("The current password is incorrect.");
         }
-        int changed = jpa.sql("UPDATE accounts SET password_hash = :newHash WHERE id = :id AND password_hash = :oldHash")
+        int changed = jdbc.sql("UPDATE accounts SET password_hash = :newHash WHERE id = :id AND password_hash = :oldHash")
                 .param("newHash", hash(replacement)).param("id", person.id()).param("oldHash", stored).update();
         if (changed == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Password changed. Sign in again.");
@@ -858,7 +858,7 @@ class HrService {
 
     private void createAccount(String id, String company, String manager, String name, String email, String password, Role role) {
         try {
-            jpa.sql("""
+            jdbc.sql("""
                     INSERT INTO accounts (id, company_id, manager_id, name, email, password_hash, role)
                     VALUES (:id, :company, :manager, :name, :email, :hash, :role)
                     """).param("id", id).param("company", company).param("manager", manager).param("name", name.strip())

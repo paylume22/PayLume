@@ -9,7 +9,7 @@ This document has nine parts:
 - Part F: Owner receives a salary
 - Part G: Bank details and PAN
 - Part H: Owner account recovery and ownership transfer
-- Part I: Technical migration to Spring Data JPA and Java 25
+- Part I: JDBC persistence and Java 25 baseline
 
 ## Current development scope note
 
@@ -20,7 +20,7 @@ This document records intended product requirements, including later email-depen
 2. Ask it to propose a plan that reuses existing patterns, naming and database conventions.
 3. Implement one part at a time, in the order under "Overall build order" at the end. Give Codex one part per task, not the whole document.
 4. Do not let it change unrelated features. Every rule below needs automated tests.
-5. Rule for all new code: no new raw SQL. Use Spring Data JPA (see Part I).
+5. Use the existing Spring JDBC/JdbcClient persistence approach with parameterized SQL. Do not introduce JPA, Hibernate, Flyway, or Liquibase.
 
 # Part A: Configurable deduction rules
 
@@ -246,7 +246,7 @@ Account holder name, bank name, account number, IFSC, PAN. All optional now, but
 3. Display masked (last 4 digits only). Full values are shown only on an explicit "reveal" action, and each reveal is logged.
 
 ## Security
-1. Store account number and PAN encrypted (AES-GCM) using a JPA `AttributeConverter`. The key comes from environment or secret configuration, never from source code. Never log these values.
+1. Store account number and PAN encrypted (AES-GCM) before database persistence. The key comes from environment or secret configuration, never from source code. Never log these values. This remains deferred to the hardening pass.
 2. Validate formats: IFSC (4 letters, 0, then 6 alphanumeric characters) and PAN (5 letters, 4 digits, 1 letter).
 3. Never include these fields in list endpoints or in any export that does not need them.
 
@@ -285,75 +285,24 @@ Decision needed from the product owner. This needs a manual, support-assisted pr
 6. Deleting or demoting the last Owner: blocked.
 7. Reset signs out other active sessions.
 
-# Part I: Technical migration to Spring Data JPA and Java 25
+# Part I: JDBC persistence and Java 25 baseline
 
 ## Goal
-Replace hand-written SQL access with Spring Data JPA, and move the project to Java 25 (the current long-term-support release). Behaviour must not change. This is a refactor, so it needs tests before and after.
 
-## Step 0: Tests first
-1. Do not migrate a module until it has characterization tests that capture current behaviour: payroll calculation, loss-of-pay, professional tax, LWF, payslip data, leave balances, attendance and permissions.
-2. Run tests against the same database engine as production, using Testcontainers.
+Keep the application on its existing Spring JDBC and JdbcClient persistence approach while preserving the current product behavior. Java 25 remains the project runtime. Do not introduce Spring Data JPA, Hibernate, Flyway, or Liquibase.
 
-## Step 1: Inventory
-List every place that uses `JdbcTemplate`, raw JDBC, native SQL strings or DAO classes. For each one record: file, query purpose, tables used, and whether it filters by company. Save this as `MIGRATION_NOTES.md`, and keep it updated.
+## Persistence rules
 
-## Step 2: Java 25 upgrade (do this before the JPA migration, as its own change)
-1. Move to JDK 25: Gradle toolchain or Maven `release` set to 25. Update the Dockerfile base image and CI.
-2. Check which Spring Boot version officially supports Java 25 and upgrade Spring Boot, Hibernate and build plugins to compatible versions. Verify this from the official documentation, not from memory.
-3. Fix compiler warnings (`-Xlint:all`), replace deprecated APIs, and remove dead code.
-4. Do not use preview features.
-
-## Step 3: Database schema management
-1. Use Flyway or Liquibase with a baseline of the current schema.
-2. Set `spring.jpa.hibernate.ddl-auto=validate`. Never use `update` or `create` outside local development.
-3. Do not rename tables or columns during this migration.
-
-## Step 4: Entities
-1. Map entities to existing tables and columns.
-2. Money fields use `BigDecimal` with explicit precision and scale (for example `numeric(12,2)`). Never `double` or `float`.
-3. Dates use `LocalDate`. Months use `YearMonth` with a converter.
-4. Enums are stored as `STRING`.
-5. Associations are lazy by default. Do not use Lombok `@Data` on entities. Define `equals` and `hashCode` carefully.
-6. Add `@Version` to payroll runs, monthly attendance state and settlements (Parts B, D, E).
-
-## Step 5: Repositories
-1. Use `JpaRepository`, derived query methods, and JPQL with `@Query` for complex queries.
-2. Use interface or record projections for reports and list screens, so full entities are not loaded.
-3. Use native SQL only when JPQL cannot do it, with a comment saying why. Always use bind parameters. Never build SQL by joining strings.
-4. Prevent N+1 queries with `@EntityGraph` or `join fetch`. Use `Pageable` for lists.
-5. Use batch inserts and updates for payroll lines (`hibernate.jdbc.batch_size`).
-6. Add indexes for common filters, starting with `company_id` combined with the other filter columns, and for foreign keys.
-
-## Step 6: Company data isolation (critical)
-1. Every repository method must be scoped by `company_id`, either as an explicit parameter or through a Hibernate filter. No repository method may return data across companies.
-2. For every repository and API endpoint, add a test proving Company A cannot read or change Company B's data.
-
-## Step 7: Transactions and configuration
-1. Put `@Transactional` on the service layer. Use `readOnly = true` for queries. A payroll draft calculation runs in a single transaction.
-2. Set `spring.jpa.open-in-view=false`.
-
-## Step 8: Use modern Java where it simplifies code
-1. Use records for DTOs and immutable value objects, but not for JPA entities.
-2. Use sealed interfaces with pattern-matching `switch` for closed sets such as deduction rule types (percentage or fixed) and settlement line types.
-3. Use switch expressions and text blocks (for any remaining native SQL).
-4. Virtual threads: evaluate `spring.threads.virtual.enabled=true` only if load testing shows a benefit. Do not add it by default.
-
-## Step 9: Migrate module by module
-Order: settings and lookups, employees, attendance and leave, payroll, payslips and reports. Each module is a separate change with all tests green.
-
-## Performance checks
-1. In tests, assert the number of SQL queries for a payroll draft with 20 employees, to prove there is no N+1.
-2. Report query counts and timings before and after.
-
-## Tests
-1. All characterization tests pass before and after each module migration, with identical results.
-2. Payroll calculation results are identical to the old implementation for a set of at least 10 sample employees.
-3. Company isolation tests pass for every repository.
-4. The application starts with `ddl-auto=validate` against the migrated schema.
-5. No `double` or `float` is used for money anywhere (add a check or review step).
+1. Use the existing JDBC-backed repositories for entity CRUD and JdbcClient for explicit projections and multi-table SQL.
+2. Bind all user- or request-derived values as query parameters. Never concatenate values into SQL. Identifiers must come from fixed application metadata, not user input.
+3. Keep each company-owned read and write scoped to the authenticated company_id.
+4. Keep service-level transactions around multi-step writes. All JDBC access must use the same Spring-managed datasource.
+5. Use backend/src/main/resources/schema.sql as the canonical schema. Keep changes additive and idempotent; do not drop or rewrite existing data.
+6. Keep money in BigDecimal, dates in Java date/time types, and preserve legacy payroll totals and payslip output.
+7. Full PostgreSQL tests are deferred until feature development is complete, as requested.
 
 # Overall build order
-0. Characterization tests, Flyway baseline, and the Java 25 upgrade (Part I, steps 0 to 3).
+0. Keep the current JDBC persistence and Java 25 baseline; defer the full PostgreSQL test run until feature development is complete.
 1. Password reset (Part H, first section). It is small and a security basic.
 2. Attendance locking (Part B) and the leave link (Part C). They affect pay correctness.
 3. Deduction rules (Part A).
@@ -361,4 +310,4 @@ Order: settings and lookups, employees, attendance and leave, payroll, payslips 
 5. Bank details and PAN (Part G).
 6. Offboarding and settlement (Part E).
 7. Owner receives a salary (Part F) and ownership transfer (Part H, the rest).
-8. JPA migration of old code (Part I, steps 4 to 9), module by module, alongside the work above. New features are written in JPA from the start.
+8. Complete remaining product features using the current JDBC persistence approach. Do not start the end-of-development hardening pass until requested.
