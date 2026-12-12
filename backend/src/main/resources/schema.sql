@@ -638,12 +638,10 @@ CREATE TABLE IF NOT EXISTS employee_minimum_wage_settings (
 );
 CREATE INDEX IF NOT EXISTS employee_minimum_wage_by_company ON employee_minimum_wage_settings(company_id, employee_id);
 
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'full_final_lines_advance_fk') THEN
-        ALTER TABLE full_final_settlement_lines ADD CONSTRAINT full_final_lines_advance_fk
-            FOREIGN KEY (company_id, source_advance_id) REFERENCES employee_advances(company_id, id);
-    END IF;
-END $$;
+-- Keep these as separate statements; Spring SQL initialization uses semicolons as separators.
+ALTER TABLE full_final_settlement_lines DROP CONSTRAINT IF EXISTS full_final_lines_advance_fk;
+ALTER TABLE full_final_settlement_lines ADD CONSTRAINT full_final_lines_advance_fk
+    FOREIGN KEY (company_id, source_advance_id) REFERENCES employee_advances(company_id, id);
 
 CREATE TABLE IF NOT EXISTS org_departments (
     id VARCHAR(36) PRIMARY KEY,
