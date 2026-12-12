@@ -119,6 +119,11 @@ CREATE INDEX IF NOT EXISTS leave_by_reviewer ON leave_requests(company_id, revie
 ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_code VARCHAR(36);
 ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_name VARCHAR(80);
 ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS leave_type_paid BOOLEAN;
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS insufficient_balance BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE leave_requests DROP CONSTRAINT IF EXISTS leave_requests_status_check;
+ALTER TABLE leave_requests ADD CONSTRAINT leave_requests_status_check
+    CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'));
 
 CREATE TABLE IF NOT EXISTS company_leave_types (
     id VARCHAR(36) PRIMARY KEY,
@@ -127,6 +132,13 @@ CREATE TABLE IF NOT EXISTS company_leave_types (
     name_key VARCHAR(160) NOT NULL,
     paid BOOLEAN NOT NULL,
     UNIQUE (company_id, name_key)
+);
+
+CREATE TABLE IF NOT EXISTS company_leave_settings (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL UNIQUE REFERENCES companies(id),
+    insufficient_balance_action VARCHAR(30) NOT NULL DEFAULT 'ASK_MANAGER'
+        CHECK (insufficient_balance_action IN ('ASK_MANAGER', 'BLOCK'))
 );
 
 CREATE TABLE IF NOT EXISTS company_audit_events (
@@ -148,6 +160,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL,
     employee_id VARCHAR(36) NOT NULL,
+    leave_request_id VARCHAR(36),
     work_date DATE NOT NULL,
     check_in TIME,
     check_out TIME,
@@ -167,6 +180,8 @@ CREATE INDEX IF NOT EXISTS attendance_by_company_date ON attendance_records(comp
 ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'OWNER';
 ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS confirmed_by VARCHAR(36);
 ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS leave_request_id VARCHAR(36);
+CREATE INDEX IF NOT EXISTS attendance_by_leave_request ON attendance_records(company_id, leave_request_id);
 ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS attendance_records_status_check;
 ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS CONSTRAINT_F;
 ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS attendance_status_values;

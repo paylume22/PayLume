@@ -24,8 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.entity.LeaveRequestEntity;
+import com.paylume.hr.entity.HolidayEntity;
 import com.paylume.hr.repository.AccountRepository;
 import com.paylume.hr.repository.CompanyAuditEventRepository;
+import com.paylume.hr.repository.LeaveRequestRepository;
+import com.paylume.hr.repository.HolidayRepository;
 
 @Service
 class HrService {
@@ -48,7 +52,7 @@ class HrService {
     record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, String details, OffsetDateTime createdAt) {}
     record LeaveType(String id, String name, boolean paid, boolean builtIn) {}
     record Leave(String id, String employeeName, String reviewerName, String type, String typeName, boolean paid,
-                 LocalDate start, LocalDate end, String status, String reviewNote) {}
+                 LocalDate start, LocalDate end, String status, String reviewNote, boolean insufficientBalance) {}
 
     private static final List<LeaveType> BUILT_IN_LEAVE_TYPES = List.of(
             new LeaveType("ANNUAL", "Annual leave", true, true),
@@ -69,31 +73,24 @@ class HrService {
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN accounts m ON m.id = a.manager_id
             """;
-    private static final String LEAVE_QUERY = """
-            SELECT l.id, e.name AS employee_name, r.name AS reviewer_name,
-                   COALESCE(l.leave_type_code, l.leave_type) AS type,
-                   COALESCE(l.leave_type_name, CASE l.leave_type
-                       WHEN 'ANNUAL' THEN 'Annual leave' WHEN 'SICK' THEN 'Sick leave'
-                       WHEN 'PERSONAL' THEN 'Personal leave' ELSE 'Other leave' END) AS type_name,
-                   COALESCE(l.leave_type_paid, TRUE) AS paid,
-                   l.start_on AS "start", l.end_on AS "end", l.status, l.review_note
-            FROM leave_requests l
-            JOIN accounts e ON e.id = l.employee_id AND e.company_id = l.company_id
-            JOIN accounts r ON r.id = l.reviewer_id AND r.company_id = l.company_id
-            WHERE l.company_id = :company
-            """;
-
     private final JpaQueryExecutor jpa;
     private final PasswordEncoder passwords;
     private final CompanyAuditEventRepository companyAuditRepository;
     private final AccountRepository accountRepository;
+    private final LeaveRequestRepository leaveRequests;
+    private final LeaveAttendanceService leaveAttendance;
+    private final HolidayRepository holidayRepository;
 
     HrService(JpaQueryExecutor jpa, PasswordEncoder passwords, CompanyAuditEventRepository companyAuditRepository,
-              AccountRepository accountRepository) {
+              AccountRepository accountRepository, LeaveRequestRepository leaveRequests,
+              LeaveAttendanceService leaveAttendance, HolidayRepository holidayRepository) {
         this.jpa = jpa;
         this.passwords = passwords;
         this.companyAuditRepository = companyAuditRepository;
         this.accountRepository = accountRepository;
+        this.leaveRequests = leaveRequests;
+        this.leaveAttendance = leaveAttendance;
+        this.holidayRepository = holidayRepository;
     }
 
     @org.springframework.context.annotation.Bean
@@ -434,8 +431,11 @@ class HrService {
             // Keep current employees attached and preserve any approvals already waiting on this Manager.
             jpa.sql("UPDATE accounts SET manager_id = :manager WHERE company_id = :company AND manager_id = :old AND role = 'EMPLOYEE' AND employment_status <> 'OFFBOARDED'")
                     .param("manager", managerId).param("company", admin.companyId()).param("old", accountId).update();
-            jpa.sql("UPDATE leave_requests SET reviewer_id = :manager WHERE company_id = :company AND reviewer_id = :old AND status = 'PENDING'")
-                    .param("manager", managerId).param("company", admin.companyId()).param("old", accountId).update();
+            List<LeaveRequestEntity> pendingReviews = leaveRequests.findAllByCompanyIdAndReviewerIdAndStatus(
+                    admin.companyId(), accountId, "PENDING");
+            String replacementReviewer = managerId;
+            pendingReviews.forEach(request -> request.setReviewerId(replacementReviewer));
+            leaveRequests.saveAll(pendingReviews);
         }
         audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_ROLE_CHANGED, accountId, target.name());
         String newValue = newRole.name();
@@ -635,19 +635,17 @@ class HrService {
     }
 
     List<Holiday> holidays(Person person) {
-        return jpa.sql("""
-                SELECT id, name, holiday_on AS date FROM holidays
-                WHERE company_id = :company ORDER BY holiday_on, id
-                """).param("company", person.companyId()).query(Holiday.class).list();
+        return holidayRepository.findAllByCompanyIdOrderByHolidayOnAscIdAsc(person.companyId()).stream()
+                .map(day -> new Holiday(day.getId(), day.getName(), day.getHolidayOn())).toList();
     }
 
     @Transactional
     public void addHoliday(Person admin, String name, LocalDate date) {
         String holidayId = id();
         try {
-            jpa.sql("INSERT INTO holidays (id, company_id, name, holiday_on) VALUES (:id, :company, :name, :date)")
-                    .param("id", holidayId).param("company", admin.companyId())
-                    .param("name", name.strip()).param("date", date).update();
+            HolidayEntity holiday = new HolidayEntity();
+            holiday.setId(holidayId); holiday.setCompanyId(admin.companyId()); holiday.setName(name.strip()); holiday.setHolidayOn(date);
+            holidayRepository.save(holiday);
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A holiday already exists on this date.");
         }
@@ -656,16 +654,13 @@ class HrService {
 
     @Transactional
     public void editHoliday(Person admin, String id, String name, LocalDate date) {
-        Holiday current = holidayForUpdate(admin.companyId(), id);
+        HolidayEntity current = holidayForUpdate(admin.companyId(), id);
         String title = name.strip();
-        if (current.name().equals(title) && current.date().equals(date)) {
+        if (current.getName().equals(title) && current.getHolidayOn().equals(date)) {
             return;
         }
         try {
-            jpa.sql("""
-                    UPDATE holidays SET name = :name, holiday_on = :date WHERE id = :id AND company_id = :company
-                    """).param("name", title).param("date", date).param("id", id)
-                    .param("company", admin.companyId()).update();
+            current.setName(title); current.setHolidayOn(date); holidayRepository.save(current);
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A holiday already exists on this date.");
         }
@@ -674,17 +669,13 @@ class HrService {
 
     @Transactional
     public void deleteHoliday(Person admin, String id) {
-        Holiday current = holidayForUpdate(admin.companyId(), id);
-        jpa.sql("DELETE FROM holidays WHERE id = :id AND company_id = :company")
-                .param("id", id).param("company", admin.companyId()).update();
-        audit(admin.companyId(), admin.id(), AuditAction.HOLIDAY_REMOVED, id, current.name());
+        HolidayEntity current = holidayForUpdate(admin.companyId(), id);
+        holidayRepository.delete(current);
+        audit(admin.companyId(), admin.id(), AuditAction.HOLIDAY_REMOVED, id, current.getName());
     }
 
-    private Holiday holidayForUpdate(String companyId, String id) {
-        return jpa.sql("""
-                SELECT id, name, holiday_on AS date FROM holidays
-                WHERE id = :id AND company_id = :company FOR UPDATE
-                """).param("id", id).param("company", companyId).query(Holiday.class).optional()
+    private HolidayEntity holidayForUpdate(String companyId, String id) {
+        return holidayRepository.findByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Holiday not found."));
     }
 
@@ -705,15 +696,40 @@ class HrService {
     }
 
     List<Leave> leave(Person person) {
-        return jpa.sql(LEAVE_QUERY + "AND l.employee_id = :person ORDER BY l.created_at DESC, l.id")
-                .param("company", person.companyId()).param("person", person.id()).query(Leave.class).list();
+        return leaveDtos(person, leaveRequests.findAllByCompanyIdAndEmployeeIdOrderByCreatedAtDescIdAsc(
+                person.companyId(), person.id()));
     }
 
     List<Leave> reviews(Person person) {
-        return jpa.sql(LEAVE_QUERY + """
-                AND l.reviewer_id = :person
-                ORDER BY CASE WHEN l.status = 'PENDING' THEN 0 ELSE 1 END, l.created_at DESC, l.id
-                """).param("company", person.companyId()).param("person", person.id()).query(Leave.class).list();
+        List<LeaveRequestEntity> requests = new java.util.ArrayList<>(leaveRequests.findAllByCompanyIdAndReviewerIdOrderByCreatedAtDescIdAsc(
+                person.companyId(), person.id()));
+        requests.sort(java.util.Comparator.comparing((LeaveRequestEntity request) -> !"PENDING".equals(request.getStatus()))
+                .thenComparing(LeaveRequestEntity::getCreatedAt, java.util.Comparator.reverseOrder())
+                .thenComparing(LeaveRequestEntity::getId));
+        return leaveDtos(person, requests);
+    }
+
+    private List<Leave> leaveDtos(Person person, List<LeaveRequestEntity> requests) {
+        Map<String, AccountEntity> people = accountRepository.findAllByCompanyId(person.companyId()).stream()
+                .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, account -> account));
+        return requests.stream().map(request -> new Leave(request.getId(),
+                people.containsKey(request.getEmployeeId()) ? people.get(request.getEmployeeId()).getName() : "Unknown employee",
+                people.containsKey(request.getReviewerId()) ? people.get(request.getReviewerId()).getName() : null,
+                request.getLeaveTypeCode() == null ? request.getLeaveType() : request.getLeaveTypeCode(),
+                request.getLeaveTypeName() == null ? legacyLeaveName(request.getLeaveType()) : request.getLeaveTypeName(),
+                request.getLeaveTypePaid() == null || request.getLeaveTypePaid(), request.getStartOn(), request.getEndOn(),
+                request.getCancelledAt() == null ? request.getStatus() : "CANCELLED",
+                request.getCancelledAt() == null ? request.getReviewNote() : "Cancelled by requester.",
+                Boolean.TRUE.equals(request.getInsufficientBalance()))).toList();
+    }
+
+    private static String legacyLeaveName(String type) {
+        return switch (type) {
+            case "ANNUAL" -> "Annual leave";
+            case "SICK" -> "Sick leave";
+            case "PERSONAL" -> "Personal leave";
+            default -> "Other leave";
+        };
     }
 
     List<LeaveType> leaveTypes(Person person) {
@@ -753,7 +769,7 @@ class HrService {
     }
 
     @Transactional
-    public void requestLeave(Person person, String typeId, LocalDate start, LocalDate end) {
+    public void requestLeave(Person person, String typeId, LocalDate start, LocalDate end, boolean insufficientBalance) {
         if ((person.role() == Role.EMPLOYEE || person.role() == Role.MANAGER)
                 && person.employmentStatus() != EmploymentStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only active employees can request leave.");
@@ -766,46 +782,55 @@ class HrService {
             case "ANNUAL", "SICK", "PERSONAL" -> type.id();
             default -> "OTHER";
         };
-        // Serialize new requests for this employee so concurrent overlapping submissions cannot both pass.
-        String reviewer = jpa.sql("SELECT manager_id FROM accounts WHERE id = :id AND company_id = :company FOR UPDATE")
-                .param("id", person.id()).param("company", person.companyId()).query(String.class).single();
-        long overlapping = jpa.sql("""
-                SELECT COUNT(*) FROM leave_requests WHERE company_id = :company AND employee_id = :employee
-                    AND status IN ('PENDING', 'APPROVED') AND start_on <= :endDate AND end_on >= :startDate
-                """).param("company", person.companyId()).param("employee", person.id())
-                .param("startDate", start).param("endDate", end).query(Long.class).single();
-        if (overlapping > 0) {
+        // Serialize new requests for this employee so overlapping submissions cannot both pass.
+        AccountEntity employee = accountRepository.lockByIdAndCompanyId(person.id(), person.companyId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee account not found."));
+        List<LeaveRequestEntity> overlapping = leaveRequests
+                .findAllByCompanyIdAndEmployeeIdAndStatusInAndStartOnLessThanEqualAndEndOnGreaterThanEqual(
+                        person.companyId(), person.id(), List.of("PENDING", "APPROVED"), end, start);
+        if (!overlapping.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A pending or approved request overlaps these dates.");
         }
-        jpa.sql("""
-                INSERT INTO leave_requests (id, company_id, employee_id, reviewer_id, leave_type, leave_type_code,
-                    leave_type_name, leave_type_paid, start_on, end_on, status)
-                VALUES (:id, :company, :employee, :reviewer, :legacyType, :type, :name, :paid, :startDate, :endDate, 'PENDING')
-                """).param("id", id()).param("company", person.companyId()).param("employee", person.id())
-                .param("reviewer", reviewer).param("legacyType", legacyType).param("type", type.id())
-                .param("name", type.name()).param("paid", type.paid())
-                .param("startDate", start).param("endDate", end).update();
+        LeaveRequestEntity request = new LeaveRequestEntity();
+        request.setId(id()); request.setCompanyId(person.companyId()); request.setEmployeeId(person.id());
+        request.setReviewerId(employee.getManagerId()); request.setLeaveType(legacyType);
+        request.setLeaveTypeCode(type.id()); request.setLeaveTypeName(type.name()); request.setLeaveTypePaid(type.paid());
+        request.setStartOn(start); request.setEndOn(end); request.setStatus("PENDING");
+        request.setInsufficientBalance(insufficientBalance);
+        request.setCreatedAt(OffsetDateTime.now());
+        leaveRequests.save(request);
     }
 
+    @Transactional
     void decide(Person person, String id, Decision decision, String note) {
         if (person.role() == Role.MANAGER && person.employmentStatus() != EmploymentStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only active managers can review leave requests.");
         }
-        int changed = jpa.sql("""
-                UPDATE leave_requests SET status = :status, review_note = :note, decided_at = CURRENT_TIMESTAMP
-                WHERE id = :id AND company_id = :company AND reviewer_id = :reviewer AND status = 'PENDING'
-                """).param("status", decision.name()).param("note", note == null ? null : note.strip())
-                .param("id", id).param("company", person.companyId()).param("reviewer", person.id()).update();
-        if (changed == 0) {
-            boolean assigned = jpa.sql("""
-                    SELECT COUNT(*) FROM leave_requests WHERE id = :id AND company_id = :company AND reviewer_id = :reviewer
-                    """).param("id", id).param("company", person.companyId()).param("reviewer", person.id())
-                    .query(Long.class).single() > 0;
-            if (!assigned) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Request not found.");
-            }
+        LeaveRequestEntity request = leaveRequests.findByIdAndCompanyIdAndReviewerId(id, person.companyId(), person.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Request not found."));
+        if (!"PENDING".equals(request.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This request has already been decided.");
         }
+        if (decision == Decision.APPROVED) {
+            accountRepository.lockByIdAndCompanyId(request.getEmployeeId(), person.companyId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee account not found."));
+            leaveAttendance.applyApprovedLeave(person, request);
+        }
+        request.setStatus(decision.name()); request.setReviewNote(note == null ? null : note.strip());
+        request.setDecidedAt(OffsetDateTime.now()); leaveRequests.save(request);
+    }
+
+    @Transactional
+    void cancelLeave(Person person, String id) {
+        LeaveRequestEntity request = leaveRequests.findByIdAndCompanyIdAndEmployeeId(id, person.companyId(), person.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Leave request not found."));
+        if (request.getCancelledAt() != null || "REJECTED".equals(request.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This leave request can no longer be cancelled.");
+        }
+        if ("APPROVED".equals(request.getStatus())) leaveAttendance.cancelApprovedLeave(person, request);
+        request.setStatus("CANCELLED"); request.setReviewNote("Cancelled by requester.");
+        request.setDecidedAt(OffsetDateTime.now()); request.setCancelledAt(OffsetDateTime.now());
+        leaveRequests.save(request);
     }
 
     void changePassword(Person person, String current, String replacement) {

@@ -17,8 +17,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.entity.CompanyAuditEventEntity;
+import com.paylume.hr.entity.CompanyLeaveSettingsEntity;
 import com.paylume.hr.repository.CompanyAuditEventRepository;
+import com.paylume.hr.repository.CompanyLeaveSettingsRepository;
+import com.paylume.hr.repository.AccountRepository;
+import com.paylume.hr.repository.LeaveRequestRepository;
 
 @Service
 class EmployeeService {
@@ -52,11 +57,12 @@ class EmployeeService {
                               String contentType, LocalDate retentionUntil, OffsetDateTime uploadedAt,
                               String contentBase64) {}
     record StoredDocument(EmployeeDocument metadata, String contentBase64) {}
-    record ApprovedLeaveRange(String leaveTypeCode, String leaveType, LocalDate startOn, LocalDate endOn) {}
     record LeavePolicy(String id, String leaveTypeId, String name, boolean paid, BigDecimal annualAllowance,
                        BigDecimal monthlyAccrual, BigDecimal carryoverLimit, LocalDate effectiveOn) {}
     record LeaveBalance(String leaveTypeId, String name, BigDecimal accrued, BigDecimal used,
                         BigDecimal adjustment, BigDecimal available) {}
+    record LeaveResolutionSettings(String insufficientBalanceAction) {}
+    record LeaveRequestCheck(boolean insufficientBalance) {}
     record Goal(String id, String title, String description, LocalDate dueDate, String status) {}
     record PerformanceReview(String id, String reviewerName, LocalDate periodStart, LocalDate periodEnd,
                              BigDecimal rating, String summary, OffsetDateTime createdAt) {}
@@ -84,11 +90,19 @@ class EmployeeService {
     private final JpaQueryExecutor jpa;
     private final HrService hr;
     private final CompanyAuditEventRepository companyAuditRepository;
+    private final LeaveRequestRepository leaveRequests;
+    private final CompanyLeaveSettingsRepository companyLeaveSettings;
+    private final AccountRepository accounts;
 
-    EmployeeService(JpaQueryExecutor jpa, HrService hr, CompanyAuditEventRepository companyAuditRepository) {
+    EmployeeService(JpaQueryExecutor jpa, HrService hr, CompanyAuditEventRepository companyAuditRepository,
+                    LeaveRequestRepository leaveRequests, CompanyLeaveSettingsRepository companyLeaveSettings,
+                    AccountRepository accounts) {
         this.jpa = jpa;
         this.hr = hr;
         this.companyAuditRepository = companyAuditRepository;
+        this.leaveRequests = leaveRequests;
+        this.companyLeaveSettings = companyLeaveSettings;
+        this.accounts = accounts;
     }
 
     EmployeeProfile profile(HrService.Person actor, String employeeId) {
@@ -434,6 +448,57 @@ class EmployeeService {
                 """).param("company", actor.companyId()).query(LeavePolicy.class).list();
     }
 
+    LeaveResolutionSettings leaveResolutionSettings(HrService.Person actor) {
+        requireAdmin(actor);
+        return new LeaveResolutionSettings(loadLeaveResolutionSettings(actor.companyId()).getInsufficientBalanceAction());
+    }
+
+    @Transactional
+    void updateLeaveResolutionSettings(HrService.Person actor, String action) {
+        requireAdmin(actor);
+        if (!List.of("ASK_MANAGER", "BLOCK").contains(action)) {
+            throw badRequest("Choose whether excess leave requests go to the manager or are blocked.");
+        }
+        CompanyLeaveSettingsEntity settings = loadLeaveResolutionSettings(actor.companyId());
+        settings.setInsufficientBalanceAction(action);
+        companyLeaveSettings.save(settings);
+    }
+
+    @Transactional
+    void submitLeaveRequest(HrService.Person actor, String typeId, LocalDate start, LocalDate end) {
+        LeaveRequestCheck check = checkLeaveRequest(actor, typeId, start, end);
+        hr.requestLeave(actor, typeId, start, end, check.insufficientBalance());
+    }
+
+    private LeaveRequestCheck checkLeaveRequest(HrService.Person actor, String typeId, LocalDate start, LocalDate end) {
+        accounts.lockByIdAndCompanyId(actor.id(), actor.companyId())
+                .orElseThrow(() -> notFound("Employee account not found."));
+        boolean paid = hr.leaveTypes(actor).stream().filter(type -> type.id().equals(typeId))
+                .findFirst().orElseThrow(() -> badRequest("Choose a leave type available in your company.")).paid();
+        if (!paid) return new LeaveRequestCheck(false);
+        LeaveBalance balance = leaveBalances(actor, actor.id()).stream()
+                .filter(value -> value.leaveTypeId().equals(typeId)).findFirst()
+                .orElse(new LeaveBalance(typeId, "Paid leave", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        long requestedDays = java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1;
+        boolean insufficient = balance.available().compareTo(BigDecimal.valueOf(requestedDays)) < 0;
+        if (insufficient && "BLOCK".equals(loadLeaveResolutionSettings(actor.companyId()).getInsufficientBalanceAction())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This request exceeds the available " + balance.name() + " balance of " + balance.available()
+                            + " days. Ask the Company Owner or Manager to resolve it before submitting.");
+        }
+        return new LeaveRequestCheck(insufficient);
+    }
+
+    private CompanyLeaveSettingsEntity loadLeaveResolutionSettings(String companyId) {
+        return companyLeaveSettings.findByCompanyId(companyId).orElseGet(() -> {
+            CompanyLeaveSettingsEntity settings = new CompanyLeaveSettingsEntity();
+            settings.setId(id());
+            settings.setCompanyId(companyId);
+            settings.setInsufficientBalanceAction("ASK_MANAGER");
+            return companyLeaveSettings.save(settings);
+        });
+    }
+
     @Transactional
     void saveLeavePolicy(HrService.Person actor, String typeId, BigDecimal annualAllowance,
                          BigDecimal monthlyAccrual, BigDecimal carryoverLimit, LocalDate effectiveOn) {
@@ -477,18 +542,16 @@ class EmployeeService {
                 WHERE p.company_id = :company ORDER BY t.name
                 """).param("company", actor.companyId()).query(LeavePolicy.class).list();
         LocalDate today = LocalDate.now();
-        LocalDate employmentStart = jpa.sql("SELECT start_date FROM accounts WHERE id = :id AND company_id = :company")
-                .param("id", employeeId).param("company", actor.companyId()).query(LocalDate.class).optional().orElse(null);
+        LocalDate employmentStart = accounts.findByIdAndCompanyId(employeeId, actor.companyId())
+                .map(AccountEntity::getStartDate).orElse(null);
         LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);
-        Map<String, Double> approvedDays = jpa.sql("""
-                SELECT leave_type_code, leave_type, start_on, end_on FROM leave_requests
-                WHERE company_id = :company AND employee_id = :employee AND status = 'APPROVED'
-                """).param("company", actor.companyId()).param("employee", employeeId)
-                .query(ApprovedLeaveRange.class).list().stream().map(range -> Map.entry(
-                        range.leaveTypeCode() == null ? range.leaveType() : range.leaveTypeCode(),
+        Map<String, Double> approvedDays = leaveRequests
+                .findAllByCompanyIdAndEmployeeIdAndStatus(actor.companyId(), employeeId, "APPROVED")
+                .stream().map(range -> Map.entry(
+                        range.getLeaveTypeCode() == null ? range.getLeaveType() : range.getLeaveTypeCode(),
                         (double) Math.max(0, ChronoUnit.DAYS.between(
-                                range.startOn().isAfter(yearStart) ? range.startOn() : yearStart,
-                                range.endOn().isBefore(today) ? range.endOn() : today) + 1)))
+                                range.getStartOn().isAfter(yearStart) ? range.getStartOn() : yearStart,
+                                range.getEndOn().isBefore(today) ? range.getEndOn() : today) + 1)))
                 .collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.summingDouble(Map.Entry::getValue)));
         return policies.stream().map(policy -> {
             LocalDate accrualStart = employmentStart == null || policy.effectiveOn().isAfter(employmentStart)

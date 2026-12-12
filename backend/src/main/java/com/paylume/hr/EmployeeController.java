@@ -8,6 +8,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,7 @@ class EmployeeController {
     record TaskInput(@NotBlank @Size(max = 160) String title, @Size(max = 500) String description,
                      LocalDate dueDate, String taskType, @Size(max = 36) String assigneeId) {}
     record TaskCompletion(@NotNull Boolean completed) {}
+    record LeaveResolutionSettingsInput(@NotBlank @Pattern(regexp = "ASK_MANAGER|BLOCK") String insufficientBalanceAction) {}
     record GoalInput(@NotBlank @Size(max = 160) String title, @Size(max = 1000) String description,
                      LocalDate dueDate) {}
     record PolicyInput(@NotBlank @Size(max = 36) String leaveTypeId,
@@ -179,6 +181,17 @@ class EmployeeController {
 
     @GetMapping("/leave-policies")
     List<EmployeeService.LeavePolicy> leavePolicies(Principal principal) { return employees.leavePolicies(me(principal)); }
+
+    @GetMapping("/leave-policies/settings")
+    EmployeeService.LeaveResolutionSettings leaveResolutionSettings(Principal principal) {
+        return employees.leaveResolutionSettings(me(principal));
+    }
+
+    @PutMapping("/leave-policies/settings")
+    @ResponseStatus(NO_CONTENT)
+    void updateLeaveResolutionSettings(Principal principal, @Valid @RequestBody LeaveResolutionSettingsInput input) {
+        employees.updateLeaveResolutionSettings(me(principal), input.insufficientBalanceAction());
+    }
 
     @PostMapping("/leave-policies")
     @ResponseStatus(NO_CONTENT)

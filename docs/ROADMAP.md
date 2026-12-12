@@ -74,6 +74,8 @@ Build all of Part B: statuses, source, confirmed_by and confirmed_at, monthly st
 ### 3. Leave fills attendance (spec Part C)
 Build all of Part C: approved leave creates attendance records, conflicts block approval, cancellation reverts them, loss-of-pay days = absent + 0.5 x half_day + on_unpaid_leave, using the existing divisor setting once.
 
+Implementation note: Sundays are the default weekly off; Saturdays count as working days unless listed as company holidays. Insufficient paid leave defaults to Manager review and can be configured to block new requests. Excess is never silently converted to unpaid leave.
+
 ### 4. Statutory wage base (50% rule)
 - Add a flag on each pay component: "counts as wages". Defaults: basic and dearness allowance yes; other allowances no. The Owner can change it.
 - Statutory wages = wage components + any excess of excluded components over 50% of total remuneration. In other words, wages are never less than 50% of total remuneration.

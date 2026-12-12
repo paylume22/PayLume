@@ -23,6 +23,12 @@ public class LeaveRequestEntity {
     private String reviewerId;
     @Column(name = "leave_type", nullable = false)
     private String leaveType;
+    @Column(name = "leave_type_code")
+    private String leaveTypeCode;
+    @Column(name = "leave_type_name")
+    private String leaveTypeName;
+    @Column(name = "leave_type_paid")
+    private Boolean leaveTypePaid;
     @Column(name = "start_on", nullable = false)
     private LocalDate startOn;
     @Column(name = "end_on", nullable = false)
@@ -35,6 +41,10 @@ public class LeaveRequestEntity {
     private OffsetDateTime createdAt;
     @Column(name = "decided_at", nullable = true)
     private OffsetDateTime decidedAt;
+    @Column(name = "cancelled_at", nullable = true)
+    private OffsetDateTime cancelledAt;
+    @Column(name = "insufficient_balance", nullable = false)
+    private Boolean insufficientBalance;
 
     public LeaveRequestEntity() {}
 
@@ -48,6 +58,12 @@ public class LeaveRequestEntity {
     public void setReviewerId(String reviewerId) { this.reviewerId = reviewerId; }
     public String getLeaveType() { return leaveType; }
     public void setLeaveType(String leaveType) { this.leaveType = leaveType; }
+    public String getLeaveTypeCode() { return leaveTypeCode; }
+    public void setLeaveTypeCode(String leaveTypeCode) { this.leaveTypeCode = leaveTypeCode; }
+    public String getLeaveTypeName() { return leaveTypeName; }
+    public void setLeaveTypeName(String leaveTypeName) { this.leaveTypeName = leaveTypeName; }
+    public Boolean getLeaveTypePaid() { return leaveTypePaid; }
+    public void setLeaveTypePaid(Boolean leaveTypePaid) { this.leaveTypePaid = leaveTypePaid; }
     public LocalDate getStartOn() { return startOn; }
     public void setStartOn(LocalDate startOn) { this.startOn = startOn; }
     public LocalDate getEndOn() { return endOn; }
@@ -60,4 +76,8 @@ public class LeaveRequestEntity {
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
     public OffsetDateTime getDecidedAt() { return decidedAt; }
     public void setDecidedAt(OffsetDateTime decidedAt) { this.decidedAt = decidedAt; }
+    public OffsetDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(OffsetDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+    public Boolean getInsufficientBalance() { return insufficientBalance; }
+    public void setInsufficientBalance(Boolean insufficientBalance) { this.insufficientBalance = insufficientBalance; }
 }

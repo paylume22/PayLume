@@ -71,13 +71,15 @@ class HrController {
                          @NotBlank @Size(min = 12, max = 72) String replacement) {}
 
     private final HrService hr;
+    private final EmployeeService employees;
     private final PasswordResetService passwordResets;
     private final PasswordResetIpRateLimiter passwordResetIpRateLimiter;
     private final SessionRegistry sessions;
 
-    HrController(HrService hr, PasswordResetService passwordResets,
+    HrController(HrService hr, EmployeeService employees, PasswordResetService passwordResets,
                  PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions) {
         this.hr = hr;
+        this.employees = employees;
         this.passwordResets = passwordResets;
         this.passwordResetIpRateLimiter = passwordResetIpRateLimiter;
         this.sessions = sessions;
@@ -256,7 +258,14 @@ class HrController {
     @PostMapping("/leave")
     @ResponseStatus(CREATED)
     void requestLeave(Principal principal, @Valid @RequestBody NewLeave input) {
-        hr.requestLeave(me(principal), input.type(), input.start(), input.end());
+        HrService.Person actor = me(principal);
+        employees.submitLeaveRequest(actor, input.type(), input.start(), input.end());
+    }
+
+    @PostMapping("/leave/{id}/cancel")
+    @ResponseStatus(NO_CONTENT)
+    void cancelLeave(Principal principal, @PathVariable String id) {
+        hr.cancelLeave(me(principal), id);
     }
 
     @GetMapping("/reviews")

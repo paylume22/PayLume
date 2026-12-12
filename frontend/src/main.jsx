@@ -60,11 +60,11 @@ const auditActions = {
   ATTENDANCE_MONTH_REOPENED: 'Attendance month reopened',
 }
 const formatDate = (value) => dateFormat.format(new Date(`${value}T00:00:00Z`))
-const statusLabel = (value) => value[0] + value.slice(1).toLowerCase()
+const statusLabel = (value) => ({ CANCELLED: 'Cancelled' }[value] || value[0] + value.slice(1).toLowerCase())
 const attendanceLabel = (value) => ({
   ON_PAID_LEAVE: 'On paid leave', ON_UNPAID_LEAVE: 'On unpaid leave', HALF_DAY: 'Half day',
   WEEKLY_OFF: 'Weekly off', PRESENT: 'Present', ABSENT: 'Absent', HOLIDAY: 'Holiday',
-  SELF: 'Self', MANAGER: 'Manager', OWNER: 'Owner', LEAVE_APPROVAL: 'Leave approval', NEW: 'New record',
+  SELF: 'Self', MANAGER: 'Manager', OWNER: 'Owner', LEAVE_APPROVAL: 'Leave approval', NEW: 'New record', REMOVED: 'Removed (leave cancelled)',
 }[value] || statusLabel(value))
 const formValues = (event) => Object.fromEntries(new FormData(event.currentTarget))
 function parseCsv(text) {
@@ -266,13 +266,16 @@ function Table({ headings, rows, empty }) {
   </table></div>
 }
 
-function LeaveTable({ list, reviewing = false }) {
-  return <Table headings={[reviewing ? 'Employee' : 'Reviewer', 'Leave type', 'Dates', 'Status', 'Decision note']}
+function LeaveTable({ list, reviewing = false, onCancel }) {
+  return <Table headings={[reviewing ? 'Employee' : 'Reviewer', 'Leave type', 'Dates', 'Status', 'Decision note', ...(onCancel ? ['Action'] : [])]}
     empty={reviewing ? 'No completed decisions.' : 'You haven’t submitted a leave request yet.'}
     rows={list.map((item) => ({ id: item.id, cells: [
-      reviewing ? item.employeeName : item.reviewerName, <>{item.typeName}<small className="cell-detail">{item.paid ? 'Paid' : 'Unpaid'}</small></>, dateRange(item),
+      reviewing ? item.employeeName : item.reviewerName, <>{item.typeName}<small className="cell-detail">{item.paid ? 'Paid' : 'Unpaid'}</small>{item.insufficientBalance && <small className="cell-detail">Manager review needed: exceeds available balance</small>}</>, dateRange(item),
       <span className={`badge ${item.status.toLowerCase()}`}>{statusLabel(item.status)}</span>,
       item.reviewNote || '—',
+      ...(onCancel ? [(['PENDING', 'APPROVED'].includes(item.status)
+        ? <button className="text-button danger" onClick={() => onCancel(item.id)}>Cancel request</button>
+        : '—')] : []),
     ] }))} />
 }
 
@@ -1178,8 +1181,17 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   </main>
 }
 
-function LeavePoliciesPage({ policies, types, refresh }) {
+function LeavePoliciesPage({ policies, types, balanceSettings, refresh }) {
   return <>
+    <Panel title="When a request exceeds the leave balance" description="By default, send it to the Manager to resolve. PayLume never converts the extra days to unpaid leave automatically.">
+      <ActionForm className="panel-form" button="Save balance handling" onSuccess={refresh}
+        onSave={(body) => api('/leave-policies/settings', { method: 'PUT', body })}>
+        <Field label="Insufficient balance action"><select name="insufficientBalanceAction" defaultValue={balanceSettings.insufficientBalanceAction}>
+          <option value="ASK_MANAGER">Send to Manager for review (default)</option>
+          <option value="BLOCK">Block submission until the balance issue is resolved</option>
+        </select></Field>
+      </ActionForm>
+    </Panel>
     <Panel title="Set a leave policy" description="Accrual and balance figures use calendar days and the current policy year.">
       <ActionForm className="panel-form" button="Save policy" onSuccess={refresh}
         onSave={(body) => api('/leave-policies', { method: 'POST', body: { ...body, annualAllowance: Number(body.annualAllowance), monthlyAccrual: Number(body.monthlyAccrual), carryoverLimit: Number(body.carryoverLimit || 0) } })}>
@@ -1196,8 +1208,14 @@ function LeavePoliciesPage({ policies, types, refresh }) {
 }
 
 function MyLeave({ user, list, types, refresh, requestedDate }) {
+  const [error, setError] = useState('')
+  async function cancel(id) {
+    setError('')
+    try { await api(`/leave/${id}/cancel`, { method: 'POST', body: {} }); refresh() }
+    catch (failure) { setError(failure.message) }
+  }
   return <>
-    {user.employmentStatus === 'ACTIVE' ? <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}.`}>
+    {user.employmentStatus === 'ACTIVE' ? <Panel title="Request leave" description={`Your request will be sent to ${user.managerName}. Once approved, working-day attendance is created automatically; Sundays and company holidays are skipped.`}>
       <ActionForm className="panel-form" button="Submit request" onSuccess={refresh}
         onSave={(body) => api('/leave', { method: 'POST', body })}>
         <div className="form-grid three">
@@ -1219,6 +1237,7 @@ function Reviews({ list, refresh }) {
       {!pending.length && <p className="empty">You’re up to date. No requests need your decision.</p>}
       {pending.map((item) => <div className="review" key={item.id}>
         <div><h3>{item.employeeName}</h3><p>{item.typeName} · {item.paid ? 'Paid' : 'Unpaid'} · {dateRange(item)}</p></div>
+        {item.insufficientBalance && <p className="feedback warning" role="status">This request exceeds the employee’s current paid leave balance. Resolve it before approval; PayLume will not automatically convert the extra days to unpaid leave.</p>}
         <ActionForm button="Save decision" onSuccess={refresh}
           onSave={(body) => api(`/reviews/${item.id}`, { method: 'PATCH', body })}>
           <div className="form-grid">
@@ -1256,7 +1275,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
       : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
       : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization'], ['invitations', '/invitations']]
-      : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']]]
+      : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']], ['balanceSettings', '/leave-policies/settings']]
       : page === 'security' ? [['sessions', pagePaths.security]]
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
       : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
@@ -1291,7 +1310,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'balances': return <BalancesPage list={data.balances} />
     case 'growth': return <GrowthPage goals={data.goals} reviews={data.reviews} development={data.development} history={data.history} refresh={refresh} />
     case 'organization': return <OrganizationPage data={{ ...data, companyProfile: data.companyProfile }} refresh={refresh} />
-    case 'leave-policies': return <LeavePoliciesPage policies={data.policies} types={data['leave-types']} refresh={refresh} />
+    case 'leave-policies': return <LeavePoliciesPage policies={data.policies} types={data['leave-types']} balanceSettings={data.balanceSettings} refresh={refresh} />
     case 'leave': return <MyLeave user={data.me} list={data.leave} types={data['leave-types']} refresh={refresh} requestedDate={requestedDate} />
     case 'audit': return <Panel title="Company audit log" description="Showing the latest 100 administrative events.">
       <Table headings={['When', 'Performed by', 'Action', 'Record', 'Details']} empty="No events have been recorded yet."
@@ -1390,7 +1409,7 @@ function AttendancePage({ records, people, user, refresh }) {
     </Panel>
     <Panel title={canManage ? 'Attendance records' : 'My attendance'} description="Absent and unpaid-leave days count toward loss of pay; half days count as half a day. Attendance history is retained for review.">
       <Table headings={['Date','Team member','Status','Source','Confirmation','Check-in','Check-out','Note']} empty="No attendance has been recorded for this month."
-        rows={monthRecords.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, attendanceLabel(item.status), attendanceLabel(item.source || 'OWNER'), item.confirmedAt ? `Confirmed ${auditTime.format(new Date(item.confirmedAt))}` : 'Unconfirmed', item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
+        rows={monthRecords.map((item) => ({ id: item.id, cells: [formatDate(item.workDate), item.employeeName, attendanceLabel(item.status), attendanceLabel(item.source || 'OWNER'), item.confirmedAt ? `Confirmed by ${item.confirmedBy || 'approver'} · ${auditTime.format(new Date(item.confirmedAt))}` : 'Unconfirmed', item.checkIn || '—', item.checkOut || '—', item.note || '—'] }))} />
     </Panel>
     <Panel title="Attendance edit history" description="Shows old and new values, who made each change, and when it was made.">
       <Table headings={['When','Employee','Date','Old status','New status','Old times','New times','Old note','New note','Old source','New source','Old confirmation','New confirmation','Edited by']} empty="No attendance edits have been recorded for this month."

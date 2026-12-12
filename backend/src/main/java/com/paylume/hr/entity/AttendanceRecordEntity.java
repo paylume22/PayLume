@@ -20,6 +20,8 @@ public class AttendanceRecordEntity {
     private String companyId;
     @Column(name = "employee_id", nullable = false)
     private String employeeId;
+    @Column(name = "leave_request_id")
+    private String leaveRequestId;
     @Column(name = "work_date", nullable = false)
     private LocalDate workDate;
     @Column(name = "check_in", nullable = true)
@@ -49,6 +51,8 @@ public class AttendanceRecordEntity {
     public void setCompanyId(String companyId) { this.companyId = companyId; }
     public String getEmployeeId() { return employeeId; }
     public void setEmployeeId(String employeeId) { this.employeeId = employeeId; }
+    public String getLeaveRequestId() { return leaveRequestId; }
+    public void setLeaveRequestId(String leaveRequestId) { this.leaveRequestId = leaveRequestId; }
     public LocalDate getWorkDate() { return workDate; }
     public void setWorkDate(LocalDate workDate) { this.workDate = workDate; }
     public LocalTime getCheckIn() { return checkIn; }
