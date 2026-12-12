@@ -649,13 +649,13 @@ function PeopleCsvImport({ refresh }) {
     if (file.size > 2 * 1024 * 1024) { setErrors(['CSV must be 2 MB or smaller.']); return }
     const matrix = parseCsv(await file.text())
     if (matrix.length < 2) { setErrors(['Add a header row and at least one team member.']); return }
-    const aliases = { manager_email: 'managerEmail', manageremail: 'managerEmail', start_date: 'startDate', startdate: 'startDate', job_title: 'jobTitle', jobtitle: 'jobTitle' }
+    const aliases = { manager_email: 'managerEmail', manageremail: 'managerEmail', start_date: 'startDate', startdate: 'startDate', job_title: 'jobTitle', jobtitle: 'jobTitle', monthly_salary: 'monthlySalary', salary_currency: 'salaryCurrency' }
     const headers = matrix[0].map((header) => {
       const normalized = header.trim().replace(/\s+/g, '_').toLowerCase()
       return aliases[normalized] || normalized
     })
     const required = ['name', 'email', 'role']
-    if (required.some((header) => !headers.includes(header))) { setErrors(['Required CSV columns are: name, email, role. Optional columns: managerEmail, startDate, jobTitle, department.']); return }
+    if (required.some((header) => !headers.includes(header))) { setErrors(['Required CSV columns are: name, email, role. Optional columns: managerEmail, startDate, jobTitle, department, monthlySalary, salaryCurrency.']); return }
     const errorsForRows = []
     const emailSeen = new Set()
     const parsed = matrix.slice(1).map((cells, index) => {
@@ -663,13 +663,18 @@ function PeopleCsvImport({ refresh }) {
       const roleValue = source.role.toUpperCase()
       const role = roleValue === 'MANAGER' ? 'MANAGER' : roleValue === 'EMPLOYEE' ? 'EMPLOYEE' : ''
       const person = { name: source.name, email: source.email.toLowerCase(), role, managerEmail: source.managerEmail || null,
-        startDate: source.startDate || null, jobTitle: source.jobTitle || null, department: source.department || null }
+        startDate: source.startDate || null, jobTitle: source.jobTitle || null, department: source.department || null,
+        monthlySalary: source.monthlySalary ? Number(source.monthlySalary) : null,
+        salaryCurrency: source.monthlySalary ? (source.salaryCurrency || 'INR').toUpperCase() : null }
       const line = index + 2
       if (!person.name || !person.email || !role) errorsForRows.push(`Row ${line}: name, valid email, and role (MANAGER or EMPLOYEE) are required.`)
       if (person.email && emailSeen.has(person.email)) errorsForRows.push(`Row ${line}: duplicate email ${person.email}.`)
       emailSeen.add(person.email)
       if (role === 'EMPLOYEE' && (!person.startDate || !person.jobTitle || !person.department)) errorsForRows.push(`Row ${line}: Employees need startDate, jobTitle, and department.`)
       if (person.startDate && !/^\d{4}-\d{2}-\d{2}$/.test(person.startDate)) errorsForRows.push(`Row ${line}: startDate must use YYYY-MM-DD.`)
+      if (source.monthlySalary && (!/^\d+(\.\d{1,2})?$/.test(source.monthlySalary) || Number(source.monthlySalary) <= 0)) errorsForRows.push(`Row ${line}: monthlySalary must be a positive amount with up to two decimal places.`)
+      if (source.salaryCurrency && !/^[A-Za-z]{3}$/.test(source.salaryCurrency)) errorsForRows.push(`Row ${line}: salaryCurrency must be a three-letter code such as INR.`)
+      if (source.salaryCurrency && !source.monthlySalary) errorsForRows.push(`Row ${line}: salaryCurrency requires monthlySalary.`)
       return person
     })
     if (parsed.length > 100) errorsForRows.push('Import is limited to 100 people per file.')
@@ -692,8 +697,8 @@ function PeopleCsvImport({ refresh }) {
     {fileName && <p className="muted">Previewing {fileName} · {rows.length} row(s)</p>}
     {errors.length > 0 && <div className="feedback error" role="alert"><strong>Fix these import issues before continuing</strong><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
     {message && <p className="feedback success" role="status">{message}</p>}
-    {rows.length > 0 && <Table headings={['Name','Email','Role','Manager email','Start date','Job title','Department']} empty=""
-      rows={rows.map((person, index) => ({ id: `${person.email}-${index}`, cells: [person.name,person.email,roleNames[person.role] || 'Invalid role',person.managerEmail || 'Company Owner',person.startDate || '—',person.jobTitle || '—',person.department || '—'] }))} />}
+    {rows.length > 0 && <Table headings={['Name','Email','Role','Manager email','Start date','Job title','Department','Starting monthly salary']} empty=""
+      rows={rows.map((person, index) => ({ id: `${person.email}-${index}`, cells: [person.name,person.email,roleNames[person.role] || 'Invalid role',person.managerEmail || 'Company Owner',person.startDate || '—',person.jobTitle || '—',person.department || '—',person.monthlySalary == null ? 'Not set' : `${person.salaryCurrency} ${Number(person.monthlySalary).toFixed(2)}`] }))} />}
     {rows.length > 0 && <button className="primary" disabled={busy || errors.length > 0} onClick={confirmImport}>{busy ? 'Importing…' : `Confirm import of ${rows.length} people`}</button>}
   </Panel>
 }
@@ -751,7 +756,9 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   return <>
     <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume emails a secure account setup link; no password is shared in person or by spreadsheet.">
       <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={() => { setRole('MANAGER'); refresh() }}
-        onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole } })}>
+        onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole,
+          monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
+          salaryCurrency: body.monthlySalary ? (body.salaryCurrency || 'INR').toUpperCase() : null } })}>
         <div className="form-grid">
           <Field label="Full name" name="name" maxLength={120} /><Field label="Work email" name="email" type="email" maxLength={254} />
           {!managerMode && <Field label="Assign role"><select name="role" value={selectedRole} onChange={(event) => setRole(event.target.value)}>
@@ -766,6 +773,10 @@ function People({ list, refresh, managerMode = false, organization, invitations 
             <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
             <Field label="Job title" name="jobTitle" maxLength={120} placeholder="e.g. Payroll specialist" />
             <Field label="Department" name="department" maxLength={120} placeholder="e.g. Finance" />
+            {!managerMode && <>
+              <Field label="Starting monthly salary (optional)" name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 35000.00" />
+              <Field label="Salary currency" name="salaryCurrency" maxLength={3} defaultValue="INR" />
+            </>}
             {!managerMode && organization && <>
               <Field label="Department assignment"><select name="departmentId" defaultValue=""><option value="">Choose later</option>{organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
               <Field label="Team assignment"><select name="teamId" defaultValue=""><option value="">Choose later</option>{organization.teams.map((item) => <option key={item.id} value={item.id}>{item.name}{item.detail ? ` · ${organization.departments.find((department) => department.id === item.detail)?.name || 'Department'}` : ''}</option>)}</select></Field>
@@ -773,6 +784,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
             </>}
           </>}
         </div>
+        {!managerMode && selectedRole === 'EMPLOYEE' && <p className="muted">If provided, this creates the employee’s first effective-dated salary revision from their start date. Leave it blank to add salary later.</p>}
         <p className="muted">{managerMode ? roleAccess.EMPLOYEE : roleAccess[selectedRole]}</p>
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
       </ActionForm>

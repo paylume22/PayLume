@@ -1,0 +1,84 @@
+package com.paylume.hr;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Coordinates account creation and the initial, effective-dated payroll record. */
+@Service
+class TeamMemberProvisioningService {
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
+    private final HrService hr;
+    private final PayrollService payroll;
+
+    TeamMemberProvisioningService(HrService hr, PayrollService payroll) {
+        this.hr = hr;
+        this.payroll = payroll;
+    }
+
+    HrService.ImportedAccount addPerson(HrService.Person actor, String name, String email, HrService.Role role,
+            String managerId, LocalDate startDate, String jobTitle, String department,
+            String departmentId, String teamId, String locationId, BigDecimal monthlySalary, String salaryCurrency) {
+        SalaryStart salary = salaryStart(actor, monthlySalary, salaryCurrency, startDate, null);
+        HrService.ImportedAccount account = hr.addPerson(actor, name, email, role, managerId, startDate,
+                jobTitle, department, departmentId, teamId, locationId);
+        if (salary != null) createInitialRevision(actor, account.id(), salary);
+        return account;
+    }
+
+    List<HrService.ImportedAccount> importPeople(HrService.Person actor, List<HrService.BulkPerson> rows) {
+        List<SalaryStart> salaries = new ArrayList<>();
+        for (HrService.BulkPerson row : rows) {
+            SalaryStart salary = salaryStart(actor, row.monthlySalary(), row.salaryCurrency(), row.startDate(), row.email());
+            if (salary != null) salaries.add(salary);
+        }
+        List<HrService.ImportedAccount> accounts = hr.importPeople(actor, rows);
+        Map<String, String> accountIds = new HashMap<>();
+        accounts.forEach(account -> accountIds.put(normalize(account.email()), account.id()));
+        for (SalaryStart salary : salaries) {
+            String employeeId = accountIds.get(normalize(salary.email()));
+            if (employeeId == null) throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "An imported team member could not be matched to their salary setup.");
+            createInitialRevision(actor, employeeId, salary);
+        }
+        return accounts;
+    }
+
+    private SalaryStart salaryStart(HrService.Person actor, BigDecimal amount, String currency,
+                                    LocalDate startDate, String email) {
+        if (amount == null) {
+            if (currency != null && !currency.isBlank())
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a starting monthly salary with its currency.");
+            return null;
+        }
+        if (actor.role() != HrService.Role.COMPANY_ADMIN)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can set a starting salary.");
+        if (amount.signum() <= 0 || amount.scale() > 2)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Starting monthly salary must be positive and have no more than two decimal places.");
+        PayrollService.Settings settings = payroll.settings(actor);
+        String normalizedCurrency = currency == null || currency.isBlank()
+                ? settings.currency() : currency.strip().toUpperCase(Locale.ROOT);
+        if (!normalizedCurrency.equals(settings.currency()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Starting salary currency must match company payroll currency (" + settings.currency() + ").");
+        LocalDate effectiveFrom = startDate == null ? LocalDate.now(BUSINESS_ZONE) : startDate;
+        return new SalaryStart(email, effectiveFrom, amount, normalizedCurrency);
+    }
+
+    private void createInitialRevision(HrService.Person actor, String employeeId, SalaryStart salary) {
+        payroll.createSalaryRevision(actor, employeeId, new PayrollService.SalaryRevisionInput(
+                salary.effectiveFrom(), salary.amount(), salary.currency(), "MONTHLY",
+                "Starting salary set during onboarding.", BigDecimal.ZERO, List.of()));
+    }
+
+    private String normalize(String email) { return email.strip().toLowerCase(Locale.ROOT); }
+
+    private record SalaryStart(String email, LocalDate effectiveFrom, BigDecimal amount, String currency) {}
+}

@@ -1,5 +1,6 @@
 package com.paylume.hr;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.LocalDate;
@@ -40,7 +41,7 @@ class HrService {
 
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record BulkPerson(String name, String email, Role role, String managerEmail, LocalDate startDate,
-                      String jobTitle, String department) {}
+                      String jobTitle, String department, BigDecimal monthlySalary, String salaryCurrency) {}
     record ImportedAccount(String id, String email) {}
     record RegistrationCheck(boolean duplicateName, boolean matchingDomain) {}
     record OwnerAccount(String companyId, String email) {}

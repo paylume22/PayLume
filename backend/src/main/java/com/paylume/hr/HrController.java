@@ -11,6 +11,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Pattern;
+import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.util.List;
@@ -42,10 +46,13 @@ class HrController {
                      @Size(max = 36) String managerId, LocalDate startDate,
                      @Size(max = 120) String jobTitle, @Size(max = 120) String department,
                      @Size(max = 36) String departmentId, @Size(max = 36) String teamId,
-                     @Size(max = 36) String locationId) {}
+                     @Size(max = 36) String locationId, @DecimalMin("0.01") @Digits(integer = 12, fraction = 2) BigDecimal monthlySalary,
+                     @Pattern(regexp = "[A-Za-z]{3}") String salaryCurrency) {}
     record ImportPerson(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
                         @NotNull HrService.Role role, @Size(max = 254) String managerEmail, LocalDate startDate,
-                        @Size(max = 120) String jobTitle, @Size(max = 120) String department) {}
+                        @Size(max = 120) String jobTitle, @Size(max = 120) String department,
+                        @DecimalMin("0.01") @Digits(integer = 12, fraction = 2) BigDecimal monthlySalary,
+                        @Pattern(regexp = "[A-Za-z]{3}") String salaryCurrency) {}
     record ImportPeople(@NotEmpty @Size(max = 100) List<@Valid ImportPerson> people) {}
     record ImportResult(int created, List<String> inviteEmailFailures) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
@@ -72,14 +79,17 @@ class HrController {
 
     private final HrService hr;
     private final EmployeeService employees;
+    private final TeamMemberProvisioningService teamMembers;
     private final PasswordResetService passwordResets;
     private final PasswordResetIpRateLimiter passwordResetIpRateLimiter;
     private final SessionRegistry sessions;
 
-    HrController(HrService hr, EmployeeService employees, PasswordResetService passwordResets,
+    HrController(HrService hr, EmployeeService employees, TeamMemberProvisioningService teamMembers,
+                 PasswordResetService passwordResets,
                  PasswordResetIpRateLimiter passwordResetIpRateLimiter, SessionRegistry sessions) {
         this.hr = hr;
         this.employees = employees;
+        this.teamMembers = teamMembers;
         this.passwordResets = passwordResets;
         this.passwordResetIpRateLimiter = passwordResetIpRateLimiter;
         this.sessions = sessions;
@@ -152,8 +162,9 @@ class HrController {
     @ResponseStatus(CREATED)
     HrService.ImportedAccount addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
         HrService.Person actor = me(principal);
-        HrService.ImportedAccount account = hr.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
-                input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId());
+        HrService.ImportedAccount account = teamMembers.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
+                input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId(),
+                input.monthlySalary(), input.salaryCurrency());
         passwordResets.sendAccountSetupLink(account.id(), actor.id());
         return account;
     }
@@ -163,8 +174,8 @@ class HrController {
     ImportResult importPeople(Principal principal, @Valid @RequestBody ImportPeople input) {
         HrService.Person actor = me(principal);
         List<HrService.BulkPerson> rows = input.people().stream().map(row -> new HrService.BulkPerson(row.name(), row.email(),
-                row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department())).toList();
-        List<HrService.ImportedAccount> accounts = hr.importPeople(actor, rows);
+                row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department(), row.monthlySalary(), row.salaryCurrency())).toList();
+        List<HrService.ImportedAccount> accounts = teamMembers.importPeople(actor, rows);
         List<String> failures = new ArrayList<>();
         for (HrService.ImportedAccount account : accounts) {
             if (!passwordResets.sendAccountSetupLink(account.id(), actor.id())) failures.add(account.email());
