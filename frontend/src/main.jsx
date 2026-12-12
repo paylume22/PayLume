@@ -42,6 +42,12 @@ const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', time
 const auditActions = {
   COMPANY_REGISTERED: 'Company registered',
   COMPANY_PROFILE_UPDATED: 'Company profile updated',
+  PAYROLL_COMPANY_DETAILS_UPDATED: 'Company payroll details updated',
+  BANK_DETAILS_CHANGE_REQUESTED: 'Employee payroll detail change requested',
+  BANK_DETAILS_UPDATED: 'Payroll details updated',
+  BANK_DETAILS_CHANGE_APPROVED: 'Payroll detail change approved',
+  BANK_DETAILS_CHANGE_REJECTED: 'Payroll detail change rejected',
+  BANK_DETAILS_REVEALED: 'Payroll details explicitly revealed',
   COMPANY_LOGO_UPLOADED: 'Company logo uploaded',
   COMPANY_LOGO_REMOVED: 'Company logo removed',
   ACCOUNT_CREATED: 'Account created',
@@ -1011,7 +1017,117 @@ function SalaryRevisionPanel({ employee, profile, revisions, components, refresh
   </Panel>
 }
 
-function EmployeeProfilePage({ profile, refresh }) {
+function BankDetailsPanel({ employeeId, employees = [], owner = false }) {
+  const [selectedId, setSelectedId] = useState(employeeId || '')
+  const [details, setDetails] = useState(null)
+  const [requests, setRequests] = useState([])
+  const [revealed, setRevealed] = useState(null)
+  const [revealedRequestId, setRevealedRequestId] = useState('')
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const companyPeople = employees.filter((person) => ['MANAGER', 'EMPLOYEE'].includes(person.role))
+  useEffect(() => {
+    if (employeeId) setSelectedId(employeeId)
+    else if (owner && !selectedId && companyPeople.length) setSelectedId(companyPeople[0].id)
+  }, [employeeId, owner, selectedId, companyPeople.length])
+  useEffect(() => {
+    let active = true
+    if (!selectedId) { setDetails(null); return }
+    api(`/people/${selectedId}/payroll-details`).then((result) => { if (active) setDetails(result) })
+      .catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [selectedId])
+  useEffect(() => {
+    if (!owner) return
+    let active = true
+    api('/bank-details/change-requests').then((result) => { if (active) setRequests(result) })
+      .catch((failure) => { if (active) setError(failure.message) })
+    return () => { active = false }
+  }, [owner])
+  async function revealCurrent() {
+    setError('')
+    try { setRevealedRequestId(''); setRevealed(await api(`/people/${selectedId}/payroll-details/reveal`, { method: 'POST', body: {} })) }
+    catch (failure) { setError(failure.message) }
+  }
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('')
+    const body = Object.fromEntries(new FormData(event.currentTarget))
+    try {
+      if (owner) {
+        await api(`/people/${selectedId}/payroll-details`, { method: 'PUT', body })
+        setMessage('Payroll details saved. The employee and Company Owner were notified.')
+      } else {
+        await api(`/people/${selectedId}/payroll-details/change-request`, { method: 'POST', body })
+        setMessage('Change request sent to the Company Owner for approval.')
+      }
+      event.currentTarget.reset(); setRevealed(null)
+      setDetails(await api(`/people/${selectedId}/payroll-details`))
+      if (owner) setRequests(await api('/bank-details/change-requests'))
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
+  async function revealRequest(requestId) {
+    setError('')
+    try { setRevealedRequestId(requestId); setRevealed(await api(`/bank-details/change-requests/${requestId}/reveal`, { method: 'POST', body: {} })) }
+    catch (failure) { setError(failure.message) }
+  }
+  async function reviewRequest(request, approved) {
+    setError(''); setMessage('')
+    try {
+      await api(`/bank-details/change-requests/${request.id}`, { method: 'PATCH', body: { approved, note: '' } })
+      setMessage(approved ? `Approved ${request.employeeName}’s payroll detail changes.` : `Rejected ${request.employeeName}’s payroll detail changes.`)
+      setRevealed(null); setRevealedRequestId('')
+      setRequests(await api('/bank-details/change-requests'))
+      if (request.employeeId === selectedId) setDetails(await api(`/people/${selectedId}/payroll-details`))
+    } catch (failure) { setError(failure.message) }
+  }
+  return <Panel title={owner ? 'Employee bank and tax details' : 'My bank and tax details'}
+    description={owner ? 'Only the Company Owner can view and manage these records. Values stay masked until you explicitly reveal them.' : 'Your details are visible to you and the Company Owner. Change requests require Owner approval.'}>
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    {message && <p className="feedback success" role="status">{message}</p>}
+    {owner && <Field label="Employee"><select value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setRevealed(null); setRevealedRequestId('') }}>
+      {companyPeople.map((person) => <option key={person.id} value={person.id}>{person.name} · {roleNames[person.role]}</option>)}
+    </select></Field>}
+    {!selectedId && <p className="empty">Add a Manager or Employee first.</p>}
+    {selectedId && details && <>
+      <div className="panel-inset"><h3>Saved details</h3><dl className="profile-details">
+        <div><dt>Account holder</dt><dd>{details.accountHolderName || 'Not provided'}</dd></div>
+        <div><dt>Bank</dt><dd>{details.bankName || 'Not provided'}</dd></div>
+        <div><dt>Account number</dt><dd>{details.maskedAccountNumber || 'Not provided'}</dd></div>
+        <div><dt>IFSC</dt><dd>{details.maskedIfsc || 'Not provided'}</dd></div>
+        <div><dt>PAN</dt><dd>{details.maskedPan || 'Not provided'}</dd></div>
+        <div><dt>UAN</dt><dd>{details.maskedUan || 'Not provided'}</dd></div>
+        <div><dt>ESI IP number</dt><dd>{details.maskedEsiIpNumber || 'Not provided'}</dd></div>
+      </dl><button className="secondary" type="button" onClick={revealCurrent}>Reveal full details</button>
+      {revealedRequestId === '' && revealed?.employeeId === selectedId && <div className="feedback"><strong>Revealed for this view</strong><p>Account: {revealed.accountNumber || '—'} · IFSC: {revealed.ifsc || '—'} · PAN: {revealed.pan || '—'} · UAN: {revealed.uan || '—'} · ESI IP: {revealed.esiIpNumber || '—'}</p></div>}</div>
+      <form className="panel-form" onSubmit={submit}>
+        <p className="muted">{owner ? 'Leave a field blank to keep its current value.' : 'Enter only the fields you want to add or change. Leave the others blank.'}</p>
+        <div className="form-grid">
+          <Field label="Account holder name" name="accountHolderName" maxLength={120} required={false} />
+          <Field label="Bank name" name="bankName" maxLength={120} required={false} />
+          <Field label="Account number" name="accountNumber" maxLength={100} required={false} />
+          <Field label="IFSC" name="ifsc" maxLength={11} placeholder="HDFC0123456" required={false} />
+          <Field label="PAN" name="pan" maxLength={10} placeholder="ABCDE1234F" required={false} />
+          <Field label="UAN (optional)" name="uan" maxLength={32} required={false} />
+          <Field label="ESI IP number (optional)" name="esiIpNumber" maxLength={32} required={false} />
+        </div>
+        <button className="primary" disabled={busy}>{busy ? 'Saving…' : owner ? 'Save details' : 'Request changes'}</button>
+      </form>
+    </>}
+    {owner && <div className="panel-inset"><h3>Pending employee change requests</h3>
+      {!requests.length && <p className="empty">No payroll detail changes are waiting for review.</p>}
+      {requests.map((request) => <div className="review" key={request.id}>
+        <div><h4>{request.employeeName}</h4><p>Changed: {request.changedFields.join(', ')} · Account {request.maskedAccountNumber || '—'} · IFSC {request.maskedIfsc || '—'} · PAN {request.maskedPan || '—'}</p></div>
+        <button className="text-button" onClick={() => revealRequest(request.id)}>Reveal proposed values</button>
+        {revealedRequestId === request.id && revealed?.employeeId === request.employeeId && <p className="feedback">Proposed account: {revealed.accountNumber || '—'} · IFSC {revealed.ifsc || '—'} · PAN {revealed.pan || '—'} · UAN {revealed.uan || '—'} · ESI IP {revealed.esiIpNumber || '—'}</p>}
+        <div className="form-actions"><button className="primary" onClick={() => reviewRequest(request, true)}>Approve</button><button className="secondary" onClick={() => reviewRequest(request, false)}>Reject</button></div>
+      </div>)}
+    </div>}
+  </Panel>
+}
+
+function EmployeeProfilePage({ profile, employeeId, refresh }) {
   return <>
     <Panel title="Work details">
       <dl className="profile-details"><div><dt>Work email</dt><dd>{profile.workEmail}</dd></div>
@@ -1035,6 +1151,7 @@ function EmployeeProfilePage({ profile, refresh }) {
         </div>
       </ActionForm>
     </Panel>
+    <BankDetailsPanel employeeId={employeeId} />
   </>
 }
 
@@ -1430,7 +1547,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
-    case 'profile': return <EmployeeProfilePage profile={data.profile} refresh={refresh} />
+    case 'profile': return <EmployeeProfilePage profile={data.profile} employeeId={user.id} refresh={refresh} />
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
     case 'balances': return <BalancesPage list={data.balances} />
     case 'growth': return <GrowthPage goals={data.goals} reviews={data.reviews} development={data.development} history={data.history} refresh={refresh} />
@@ -1648,8 +1765,13 @@ function PayrollPage({ settings, runs, people, refresh }) {
     <Panel title="Payroll settings" description="Karnataka professional tax is calculated using the configured salary threshold and monthly rates. Manage recurring deductions and employer contributions in the Payroll rules section below.">
       <form className="panel-form" onSubmit={saveSettings}><div className="form-grid">
         <Field label="Legal company name"><input name="legalName" maxLength="160" defaultValue={config.legalName || ''} /></Field>
+        <Field label="Company PAN"><input name="companyPan" maxLength="10" defaultValue={config.companyPan || ''} placeholder="ABCDE1234F" /></Field>
+        <Field label="Company TAN (optional)"><input name="companyTan" maxLength="10" defaultValue={config.companyTan || ''} placeholder="ABCD12345E" /></Field>
+        <Field label="Registered address"><input name="registeredAddress" maxLength="500" defaultValue={config.registeredAddress || ''} /></Field>
         <Field label="Payroll state"><input name="stateCode" maxLength="2" defaultValue={config.stateCode} required /></Field>
         <Field label="Currency"><input name="currency" maxLength="3" defaultValue={config.currency} required /></Field>
+        <Field label="PF establishment code (optional)"><input name="pfEstablishmentCode" maxLength="40" defaultValue={config.pfEstablishmentCode || ''} /></Field>
+        <Field label="ESI code (optional)"><input name="esiCode" maxLength="40" defaultValue={config.esiCode || ''} /></Field>
         <Field label="Loss-of-pay divisor (days)"><input name="lopDayDivisor" type="number" min="1" max="31" step="0.01" defaultValue={config.lopDayDivisor} required /></Field>
         <Field label="Karnataka professional tax"><select name="ptEnabled" defaultValue={String(config.ptEnabled)}><option value="true">Calculate automatically</option><option value="false">Disabled</option></select></Field>
         <Field label="PT monthly threshold (₹)"><input name="ptSalaryThreshold" type="number" min="0" step="0.01" defaultValue={config.ptSalaryThreshold} required /></Field>
@@ -1663,6 +1785,7 @@ function PayrollPage({ settings, runs, people, refresh }) {
         <Field label="Statutory rule rounding (confirm with CA)"><select name="statutoryRoundingMode" defaultValue={config.statutoryRoundingMode || 'HALF_UP_2_DECIMALS'}><option value="HALF_UP_2_DECIMALS">2 decimals, half up</option><option value="CEILING_RUPEE">Round up to whole rupee</option></select></Field>
       </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
+    <BankDetailsPanel employees={people} owner />
     <Panel title="Monthly pay components" description="For an employee without salary revisions, configure their starting recurring components here. Later changes belong in the employee HR record’s effective-dated salary revision.">
       <form className="panel-form" onSubmit={addComponent}><div className="form-grid">
         <Field label="Employee"><select value={selectedEmployee} onChange={(event) => setSelectedEmployee(event.target.value)} required><option value="">Choose an employee</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>

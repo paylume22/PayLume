@@ -12,6 +12,7 @@ import java.util.Optional;
 public interface AccountRepository extends JpaRepository<AccountEntity, String> {
     Optional<AccountEntity> findByEmailIgnoreCase(String email);
     Optional<AccountEntity> findByIdAndCompanyId(String id, String companyId);
+    Optional<AccountEntity> findFirstByCompanyIdAndRole(String companyId, String role);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select account from AccountEntity account where account.id = :id and account.companyId = :companyId")
     Optional<AccountEntity> lockByIdAndCompanyId(@Param("id") String id, @Param("companyId") String companyId);

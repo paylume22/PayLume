@@ -54,12 +54,14 @@ class PayrollService {
                     boolean ptEnabled, BigDecimal ptSalaryThreshold, BigDecimal ptMonthlyAmount,
                     BigDecimal ptFebruaryAmount, boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
                     BigDecimal lwfEmployerAmount, int lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
-                    String statutoryRoundingMode) {}
+                    String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
+                    String pfEstablishmentCode, String esiCode) {}
     record SettingsInput(String legalName, String stateCode, String currency, BigDecimal lopDayDivisor,
                          Boolean ptEnabled, BigDecimal ptSalaryThreshold, BigDecimal ptMonthlyAmount,
                          BigDecimal ptFebruaryAmount, Boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
                          BigDecimal lwfEmployerAmount, Integer lwfDeductionMonth, BigDecimal employeeDeductionWarningPercent,
-                         String statutoryRoundingMode) {}
+                         String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
+                         String pfEstablishmentCode, String esiCode) {}
     record AttendanceRecord(String id, String employeeId, String employeeName, LocalDate workDate,
                             LocalTime checkIn, LocalTime checkOut, String status, String note,
                             OffsetDateTime updatedAt, String source, String confirmedBy, OffsetDateTime confirmedAt) {}
@@ -450,6 +452,13 @@ class PayrollService {
         if (!state.matches("[A-Z]{2}")) throw badRequest("Use a two-letter state code, such as KA.");
         String currency = input.currency() == null ? "INR" : input.currency().strip().toUpperCase(Locale.ROOT);
         if (!currency.matches("[A-Z]{3}")) throw badRequest("Enter a three-letter currency code.");
+        String companyPan = normalizedOptional(input.companyPan(), 10);
+        if (companyPan != null && !companyPan.matches("[A-Z]{5}[0-9]{4}[A-Z]")) throw badRequest("Enter a valid company PAN (for example, ABCDE1234F).");
+        String companyTan = normalizedOptional(input.companyTan(), 10);
+        if (companyTan != null && !companyTan.matches("[A-Z]{4}[0-9]{5}[A-Z]")) throw badRequest("Enter a valid TAN (4 letters, 5 digits, then 1 letter).");
+        String registeredAddress = clean(input.registeredAddress(), 500);
+        String pfEstablishmentCode = clean(input.pfEstablishmentCode(), 40);
+        String esiCode = clean(input.esiCode(), 40);
         int lwfMonth = input.lwfDeductionMonth() == null ? 12 : input.lwfDeductionMonth();
         if (lwfMonth < 1 || lwfMonth > 12) throw badRequest("Choose a valid Labour Welfare Fund deduction month.");
         if (input.employeeDeductionWarningPercent() == null || input.employeeDeductionWarningPercent().signum() < 0
@@ -461,7 +470,16 @@ class PayrollService {
             throw badRequest("Choose a supported statutory rounding mode.");
         ensureSettings(actor.companyId());
         PayrollSettingsEntity settings = payrollSettings.findById(actor.companyId()).orElseThrow(() -> notFound("Payroll settings not found."));
+        boolean companyDetailsChanged = !java.util.Objects.equals(settings.getLegalName(), clean(input.legalName(), 160))
+                || !java.util.Objects.equals(settings.getCompanyPan(), companyPan)
+                || !java.util.Objects.equals(settings.getCompanyTan(), companyTan)
+                || !java.util.Objects.equals(settings.getRegisteredAddress(), registeredAddress)
+                || !java.util.Objects.equals(settings.getStateCode(), state)
+                || !java.util.Objects.equals(settings.getPfEstablishmentCode(), pfEstablishmentCode)
+                || !java.util.Objects.equals(settings.getEsiCode(), esiCode);
         settings.setLegalName(clean(input.legalName(), 160)); settings.setStateCode(state); settings.setCurrency(currency);
+        settings.setCompanyPan(companyPan); settings.setCompanyTan(companyTan); settings.setRegisteredAddress(registeredAddress);
+        settings.setPfEstablishmentCode(pfEstablishmentCode); settings.setEsiCode(esiCode);
         settings.setLopDayDivisor(input.lopDayDivisor()); settings.setPtEnabled(Boolean.TRUE.equals(input.ptEnabled()));
         settings.setPtSalaryThreshold(nonNegative(input.ptSalaryThreshold(), "PT salary threshold"));
         settings.setPtMonthlyAmount(nonNegative(input.ptMonthlyAmount(), "Monthly PT amount"));
@@ -474,6 +492,8 @@ class PayrollService {
         settings.setStatutoryRoundingMode(roundingMode);
         settings.setUpdatedAt(OffsetDateTime.now());
         payrollSettings.save(settings);
+        if (companyDetailsChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
+                actor.companyId(), "Company payroll details", "Company identifiers or registered details updated; sensitive values omitted.");
         return loadSettings(actor.companyId());
     }
 
@@ -1120,7 +1140,9 @@ class PayrollService {
                 settings.getPtFebruaryAmount(), Boolean.TRUE.equals(settings.getLwfEnabled()), settings.getLwfEmployeeAmount(),
                 settings.getLwfEmployerAmount(), settings.getLwfDeductionMonth(),
                 settings.getEmployeeDeductionWarningPercent() == null ? new BigDecimal("50") : settings.getEmployeeDeductionWarningPercent(),
-                settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode());
+                settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode(),
+                settings.getCompanyPan(), settings.getCompanyTan(), settings.getRegisteredAddress(),
+                settings.getPfEstablishmentCode(), settings.getEsiCode());
     }
 
     private void ensureSettings(String companyId) {
@@ -1417,6 +1439,11 @@ class PayrollService {
         String result = value.strip();
         if (result.length() > max) throw badRequest("A text field is longer than allowed.");
         return result;
+    }
+
+    private static String normalizedOptional(String value, int max) {
+        String result = clean(value, max);
+        return result == null ? null : result.toUpperCase(Locale.ROOT);
     }
 
     private static void requireCompanyOwner(HrService.Person actor) {

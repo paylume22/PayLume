@@ -283,6 +283,51 @@ ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS employee_deduction_warning
     CHECK (employee_deduction_warning_percent BETWEEN 0 AND 100);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS'
     CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE'));
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_pan VARCHAR(10);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_tan VARCHAR(10);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS registered_address VARCHAR(500);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_establishment_code VARCHAR(40);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_code VARCHAR(40);
+
+CREATE TABLE IF NOT EXISTS employee_payroll_details (
+    employee_id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    account_holder_name VARCHAR(120),
+    bank_name VARCHAR(120),
+    account_number VARCHAR(100),
+    ifsc VARCHAR(11),
+    pan VARCHAR(10),
+    uan VARCHAR(32),
+    esi_ip_number VARCHAR(32),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, employee_id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS employee_payroll_details_by_company ON employee_payroll_details(company_id, employee_id);
+
+CREATE TABLE IF NOT EXISTS employee_payroll_detail_change_requests (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    requested_by VARCHAR(36) NOT NULL,
+    account_holder_name VARCHAR(120),
+    bank_name VARCHAR(120),
+    account_number VARCHAR(100),
+    ifsc VARCHAR(11),
+    pan VARCHAR(10),
+    uan VARCHAR(32),
+    esi_ip_number VARCHAR(32),
+    status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    requested_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by VARCHAR(36),
+    reviewed_at TIMESTAMP WITH TIME ZONE,
+    review_note VARCHAR(500),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, requested_by) REFERENCES accounts(company_id, id),
+    FOREIGN KEY (company_id, reviewed_by) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS bank_detail_requests_pending_by_company
+    ON employee_payroll_detail_change_requests(company_id, status, requested_at);
 
 CREATE TABLE IF NOT EXISTS payroll_runs (
     id VARCHAR(36) PRIMARY KEY,

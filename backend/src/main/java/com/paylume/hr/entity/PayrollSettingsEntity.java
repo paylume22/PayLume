@@ -17,6 +17,17 @@ public class PayrollSettingsEntity {
     private String companyId;
     @Column(name = "legal_name", nullable = true)
     private String legalName;
+    @Column(name = "company_pan")
+    // TODO hardening: encrypt company PAN at rest before launch.
+    private String companyPan;
+    @Column(name = "company_tan")
+    private String companyTan;
+    @Column(name = "registered_address")
+    private String registeredAddress;
+    @Column(name = "pf_establishment_code")
+    private String pfEstablishmentCode;
+    @Column(name = "esi_code")
+    private String esiCode;
     @Column(name = "state_code", nullable = false)
     private String stateCode;
     @Column(name = "currency", nullable = false)
@@ -52,6 +63,16 @@ public class PayrollSettingsEntity {
     public void setCompanyId(String companyId) { this.companyId = companyId; }
     public String getLegalName() { return legalName; }
     public void setLegalName(String legalName) { this.legalName = legalName; }
+    public String getCompanyPan() { return companyPan; }
+    public void setCompanyPan(String companyPan) { this.companyPan = companyPan; }
+    public String getCompanyTan() { return companyTan; }
+    public void setCompanyTan(String companyTan) { this.companyTan = companyTan; }
+    public String getRegisteredAddress() { return registeredAddress; }
+    public void setRegisteredAddress(String registeredAddress) { this.registeredAddress = registeredAddress; }
+    public String getPfEstablishmentCode() { return pfEstablishmentCode; }
+    public void setPfEstablishmentCode(String pfEstablishmentCode) { this.pfEstablishmentCode = pfEstablishmentCode; }
+    public String getEsiCode() { return esiCode; }
+    public void setEsiCode(String esiCode) { this.esiCode = esiCode; }
     public String getStateCode() { return stateCode; }
     public void setStateCode(String stateCode) { this.stateCode = stateCode; }
     public String getCurrency() { return currency; }
