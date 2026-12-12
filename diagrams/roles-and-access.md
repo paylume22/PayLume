@@ -40,4 +40,4 @@ flowchart LR
 
 Access is company-scoped and enforced by the server for protected actions. Managers cannot create other Managers or change company-wide settings. Employees can access only their own self-service records. The Platform Owner's platform view does not make them a Company Owner in a customer's workspace.
 
-Company Owners, Managers, and the Platform Owner use MFA. Company Owners can review account sessions and revoke another account's active sessions.
+MFA is deferred until the hardening pass. Company Owners can review account sessions and revoke another account's active sessions.

@@ -46,21 +46,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     )
 );
 
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_secret_encrypted TEXT;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_pending_secret_encrypted TEXT;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_failed_attempts INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE accounts ADD COLUMN IF NOT EXISTS mfa_locked_until TIMESTAMP WITH TIME ZONE;
-
-CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
-    id VARCHAR(36) PRIMARY KEY,
-    account_id VARCHAR(36) NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    code_hash VARCHAR(64) NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    used_at TIMESTAMP WITH TIME ZONE,
-    UNIQUE (account_id, code_hash)
-);
-
 CREATE TABLE IF NOT EXISTS account_invitations (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL REFERENCES companies(id),

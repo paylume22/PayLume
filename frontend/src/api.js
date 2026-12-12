@@ -21,7 +21,6 @@ export async function api(path, { method = 'GET', body } = {}) {
     const message = details.message || {
       401: path === '/login' ? 'Check your email and password.' : 'Your session ended. Sign in again.',
       403: 'Access denied or session expired. Refresh and try again.',
-      428: 'Complete multi-factor authentication to continue.',
     }[response.status] || 'Could not complete the request. Try again.'
     const error = new Error(message)
     error.status = response.status

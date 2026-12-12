@@ -209,45 +209,6 @@ paths:
         '200': { description: Whether email delivery succeeded }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
-  /api/mfa/status:
-    get:
-      tags: [Session]
-      summary: Check whether this account needs MFA enrollment or verification
-      responses:
-        '200': { description: Required, enabled, and current-session verification state }
-  /api/mfa/enroll:
-    post:
-      tags: [Session]
-      summary: Create a pending TOTP enrollment secret
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      responses:
-        '200': { description: Authenticator setup secret and otpauth URL }
-        '503': { description: PAYLUME_MFA_ENCRYPTION_KEY is not configured }
-  /api/mfa/confirm:
-    post:
-      tags: [Session]
-      summary: Confirm TOTP enrollment and issue one-time recovery codes
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^[0-9]{6}$' } } }
-      responses:
-        '200': { description: One-time recovery codes; store them securely }
-  /api/mfa/verify:
-    post:
-      tags: [Session]
-      summary: Verify a TOTP or one-time recovery code for this session
-      parameters: [{ $ref: '#/components/parameters/Csrf' }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, required: [code], properties: { code: { type: string, minLength: 6, maxLength: 12 } } }
-      responses:
-        '204': { description: Session verified }
-        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/login:
     post:
       tags: [Session]

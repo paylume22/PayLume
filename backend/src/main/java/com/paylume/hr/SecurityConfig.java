@@ -90,7 +90,6 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/people/*/rehire").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/organization/**", "/api/leave-policies", "/api/leave-policies/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/security/sessions/**").hasRole("COMPANY_ADMIN")
-                        .requestMatchers("/api/mfa", "/api/mfa/**").hasAnyRole("COMPANY_ADMIN", "MANAGER", "OWNER")
                         .requestMatchers("/api/invitations", "/api/invitations/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/attendance").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
                         .requestMatchers("/api/attendance/settings").hasRole("COMPANY_ADMIN")
@@ -152,9 +151,8 @@ class SecurityConfig {
                 .sessionManagement(session -> session.maximumSessions(-1)
                         .sessionRegistry(sessionRegistry())
                         .expiredSessionStrategy(event -> event.getResponse().sendError(401)))
-                .addFilterBefore(new MfaEnforcementFilter(new com.fasterxml.jackson.databind.ObjectMapper()),
+                .addFilterBefore(new FormerEmployeeAccessFilter(accounts, payrollSettings),
                         org.springframework.security.web.access.intercept.AuthorizationFilter.class)
-                .addFilterBefore(new FormerEmployeeAccessFilter(accounts, payrollSettings), MfaEnforcementFilter.class)
                 .requestCache(AbstractHttpConfigurer::disable)
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, error) -> response.setStatus(401))

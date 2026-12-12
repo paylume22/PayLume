@@ -158,7 +158,7 @@ function ActionForm({ children, onSave, button, className = '', onSuccess, succe
   </form>
 }
 
-function Auth({ onLogin, onMfaRequired }) {
+function Auth({ onLogin }) {
   const [mode, setMode] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.has('verify')) window.history.replaceState({}, '', window.location.pathname)
@@ -221,8 +221,6 @@ function Auth({ onLogin, onMfaRequired }) {
                 try {
                   const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
                   await api('/login', { method: 'POST', body })
-                  const mfa = await api('/mfa/status')
-                  if (mfa.mfaRequired && !mfa.verified) { onMfaRequired(); return }
                   onLogin(await api('/me'))
                 } catch {
                   setMode('login')
@@ -232,8 +230,6 @@ function Auth({ onLogin, onMfaRequired }) {
               }
               const body = new URLSearchParams({ email: values.email.trim(), password: values.password })
               await api('/login', { method: 'POST', body })
-              const mfa = await api('/mfa/status')
-              if (mfa.mfaRequired && !mfa.verified) { onMfaRequired(); return }
               onLogin(await api('/me'))
             }}>
             {register && <><Field label="Company name" name="company" maxLength={120} autoComplete="organization" />
@@ -2437,61 +2433,9 @@ function Workspace({ user, onSignOut }) {
   </div>
 }
 
-function MfaChallenge({ onComplete }) {
-  const [status, setStatus] = useState(null)
-  const [enrollment, setEnrollment] = useState(null)
-  const [recoveryCodes, setRecoveryCodes] = useState(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let active = true
-    api('/mfa/status').then(async (current) => {
-      if (active) setStatus(current)
-      if (current.mfaRequired && !current.enabled) {
-        const setup = await api('/mfa/enroll', { method: 'POST', body: {} })
-        if (active) setEnrollment(setup)
-      }
-    }).catch((failure) => { if (active) setError(failure.message) })
-    return () => { active = false }
-  }, [])
-
-  if (error) return <main className="mfa-shell"><Brand /><Panel title="Multi-factor authentication"><p className="feedback error" role="alert">{error}</p><p>Contact your administrator if this continues.</p></Panel></main>
-  if (!status || (status.mfaRequired && !status.enabled && !enrollment)) return <main className="mfa-shell"><Brand /><p role="status">Preparing secure sign-in…</p></main>
-  const enrolling = !status.enabled
-  async function continueToWorkspace() { onComplete(await api('/me')) }
-  return <main className="mfa-shell">
-    <Brand />
-    <Panel title={enrolling ? 'Protect your account' : 'Verify it’s you'} description={enrolling
-      ? 'Company Owners and Managers must use an authenticator app for sign-in.'
-      : 'Enter the six-digit code from your authenticator app to continue.'}>
-      {enrolling && <>
-        <p>In your authenticator app, add a PayLume account and enter this setup key:</p>
-        <p className="mfa-secret"><code>{enrollment.secret}</code></p>
-        <p className="muted">Keep this key private. Your authenticator app will generate a new six-digit code every 30 seconds.</p>
-      </>}
-      {!recoveryCodes && <ActionForm button={enrolling ? 'Enable multi-factor authentication' : 'Verify and continue'}
-        onSave={async (body) => {
-          if (enrolling) {
-            const codes = await api('/mfa/confirm', { method: 'POST', body })
-            setRecoveryCodes(codes)
-            setStatus({ ...status, enabled: true })
-          } else {
-            await api('/mfa/verify', { method: 'POST', body })
-            await continueToWorkspace()
-          }
-        }}>
-        <Field label={enrolling ? 'Authenticator code' : 'Authenticator or recovery code'} name="code" inputMode="text" autoComplete="one-time-code" maxLength={12} />
-      </ActionForm>}
-      {recoveryCodes && <><p className="feedback success" role="status">MFA is enabled. Save these one-time recovery codes somewhere private; each code works once.</p>
-        <div className="mfa-recovery-codes">{recoveryCodes.map((code) => <code key={code}>{code}</code>)}</div>
-        <button className="primary" onClick={continueToWorkspace}>I saved my recovery codes</button></>}
-    </Panel>
-  </main>
-}
-
 function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
-  const [mfaPending, setMfaPending] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const onSignOut = useCallback(() => setUser(null), [])
   useEffect(() => {
@@ -2499,23 +2443,17 @@ function App() {
     api('/me').then((person) => { if (active) setUser(person) }).catch((failure) => {
       if (!active) return
       if (failure.status === 401) setUser(null)
-      else if (failure.status === 428) api('/mfa/status').then((status) => {
-        if (active && status.mfaRequired && !status.verified) setMfaPending(true)
-        else if (active) setUser(null)
-      }).catch(() => { if (active) setUser(null) })
       else setError('Could not connect to PayLume. Check that the server is running and try again.')
     })
     return () => { active = false }
   }, [attempt])
-
-  if (mfaPending) return <MfaChallenge onComplete={(person) => { setMfaPending(false); setUser(person) }} />
 
   if (user === undefined) return <main className="startup">
     <Brand />
     {error ? <><p role="alert">{error}</p><button className="secondary" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Try again</button></>
       : <p role="status">Loading your workspace…</p>}
   </main>
-  return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} onMfaRequired={() => setMfaPending(true)} />
+  return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

@@ -101,7 +101,6 @@ PayLume
 │   ├── Session authentication, CSRF protection, password change
 │   ├── Email-based forgot-password and one-time reset links
 │   ├── Matching-workspace checks; registration does not require email verification
-│   ├── TOTP MFA with one-time recovery codes for Owners and Managers
 │   ├── Email invitations with delivery status and resend
 │   ├── Company Owner session review and account-wide session revocation
 │   └── Company audit events and tenant isolation
@@ -148,6 +147,6 @@ PayLume
 
 - Password reset email delivery requires SMTP settings in the deployment.
 - Terms of Service and Privacy Policy are draft pages for review and must be finalized before production launch.
-- MFA with TOTP and recovery codes is implemented for Company Owners, Managers, and the Platform Owner. Session review and revocation are implemented for the Company Owner.
+- MFA with TOTP, recovery codes, and its encryption key is deferred until the hardening pass. Session review and revocation are implemented for the Company Owner.
 - Employee documents are access-controlled in the API and stored in the application database. Configure database security, backups, retention, and encryption at the hosting layer.
 - Monthly payroll drafts calculate gross and net pay, loss-of-pay from attendance, configured Karnataka professional tax, and recorded recurring/variable components. Employees and Managers can view their own payslips after a run is marked paid. PF/ESI eligibility, income tax computation, statutory filing/remittance, benefits, and bank disbursement are not implemented.

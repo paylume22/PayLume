@@ -5,7 +5,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import org.hibernate.annotations.DynamicInsert;
 
 @Entity
@@ -41,16 +40,6 @@ public class AccountEntity {
     private String offboardingReason;
     @Column(name = "leave_until", nullable = true)
     private LocalDate leaveUntil;
-    @Column(name = "mfa_enabled", nullable = false)
-    private Boolean mfaEnabled;
-    @Column(name = "mfa_secret_encrypted", nullable = true)
-    private String mfaSecretEncrypted;
-    @Column(name = "mfa_pending_secret_encrypted", nullable = true)
-    private String mfaPendingSecretEncrypted;
-    @Column(name = "mfa_failed_attempts", nullable = false)
-    private Integer mfaFailedAttempts;
-    @Column(name = "mfa_locked_until", nullable = true)
-    private OffsetDateTime mfaLockedUntil;
 
     public AccountEntity() {}
 
@@ -82,14 +71,4 @@ public class AccountEntity {
     public void setOffboardingReason(String offboardingReason) { this.offboardingReason = offboardingReason; }
     public LocalDate getLeaveUntil() { return leaveUntil; }
     public void setLeaveUntil(LocalDate leaveUntil) { this.leaveUntil = leaveUntil; }
-    public Boolean getMfaEnabled() { return mfaEnabled; }
-    public void setMfaEnabled(Boolean mfaEnabled) { this.mfaEnabled = mfaEnabled; }
-    public String getMfaSecretEncrypted() { return mfaSecretEncrypted; }
-    public void setMfaSecretEncrypted(String mfaSecretEncrypted) { this.mfaSecretEncrypted = mfaSecretEncrypted; }
-    public String getMfaPendingSecretEncrypted() { return mfaPendingSecretEncrypted; }
-    public void setMfaPendingSecretEncrypted(String mfaPendingSecretEncrypted) { this.mfaPendingSecretEncrypted = mfaPendingSecretEncrypted; }
-    public Integer getMfaFailedAttempts() { return mfaFailedAttempts; }
-    public void setMfaFailedAttempts(Integer mfaFailedAttempts) { this.mfaFailedAttempts = mfaFailedAttempts; }
-    public OffsetDateTime getMfaLockedUntil() { return mfaLockedUntil; }
-    public void setMfaLockedUntil(OffsetDateTime mfaLockedUntil) { this.mfaLockedUntil = mfaLockedUntil; }
 }

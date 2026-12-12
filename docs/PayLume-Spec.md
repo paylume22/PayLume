@@ -260,10 +260,10 @@ Account holder name, bank name, account number, IFSC, PAN. All optional now, but
 1. Reset link by email, single-use, expires in 30 to 60 minutes. Store only a hash of the token.
 2. The response to "forgot password" is the same whether or not the email exists.
 3. Rate-limit requests per email and per IP.
-4. After a reset, sign out all other sessions. Owner accounts keep multi-factor authentication.
+4. After a reset, sign out all other sessions. Owner multi-factor authentication is deferred until the hardening pass.
 
 ## Ownership transfer
-1. The current Owner picks an existing active Manager or Employee, or enters a new email. They confirm with their password (and multi-factor code).
+1. The current Owner picks an existing active Manager or Employee, or enters a new email. They confirm with their password (and multi-factor code once the hardening pass enables MFA).
 2. The new person receives an email link and must accept within a limited time (for example 7 days).
 3. On acceptance, the new person becomes Owner. The old Owner becomes Manager or Employee (their choice at transfer time), or is removed.
 4. A company must always have at least one Owner. Block deactivating or demoting the last Owner.

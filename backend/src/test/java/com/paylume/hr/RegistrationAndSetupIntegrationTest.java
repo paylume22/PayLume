@@ -15,22 +15,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterAll;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,7 +50,6 @@ import org.springframework.test.web.servlet.MvcResult;
         "spring.mail.port=2525",
         "app.mail.from=no-reply@paylume.test",
         "app.public-url=https://paylume.test",
-        "app.mfa.encryption-key=integration-test-key-0123456789-abcdefghijklmnopqrstuvwxyz",
         "app.owner.email=",
         "app.owner.password="
 })
@@ -162,7 +156,7 @@ class RegistrationAndSetupIntegrationTest {
     }
 
     @Test
-    void registrationMfaSetupInvitationsAndManagerAuthorizationWorkTogether() throws Exception {
+    void registrationGuidedSetupInvitationsAndManagerAuthorizationWorkTogether() throws Exception {
         String ownerEmail = "owner@paylume.test";
         String ownerPassword = "CompanyOwnerPassword-123";
 
@@ -179,14 +173,6 @@ class RegistrationAndSetupIntegrationTest {
         org.mockito.ArgumentCaptor<SimpleMailMessage> mailCapture = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
 
         MockHttpSession ownerSession = login(ownerEmail, ownerPassword);
-        mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().is(428));
-        mvc.perform(get("/api/mfa/status").session(ownerSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.mfaRequired").value(true))
-                .andExpect(jsonPath("$.verified").value(false));
-        String ownerSecret = beginMfa(ownerSession);
-        String[] ownerRecovery = confirmMfa(ownerEmail, ownerSession, ownerSecret);
-        assertEquals(10, ownerRecovery.length);
-        assertTrue(ownerRecovery[0].matches("[A-Z0-9]{12}"));
         mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("COMPANY_ADMIN"));
 
@@ -225,8 +211,6 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new PasswordReset(managerSetupToken, "ManagerAccountPassword-123"))))
                 .andExpect(status().isNoContent());
         MockHttpSession managerSession = login("manager@paylume.test", "ManagerAccountPassword-123");
-        String managerSecret = beginMfa(managerSession);
-        confirmMfa("manager@paylume.test", managerSession, managerSecret);
         mvc.perform(get("/api/invitations").session(managerSession)).andExpect(status().isForbidden());
 
         mvc.perform(post("/api/people").session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -371,8 +355,6 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(status().isCreated());
         MockHttpSession ownerASession = login(ownerAEmail, ownerPassword);
         MockHttpSession ownerBSession = login(ownerBEmail, ownerPassword);
-        confirmMfa(ownerAEmail, ownerASession, beginMfa(ownerASession));
-        confirmMfa(ownerBEmail, ownerBSession, beginMfa(ownerBSession));
 
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         mvc.perform(post("/api/people").session(ownerBSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -431,19 +413,6 @@ class RegistrationAndSetupIntegrationTest {
         return (MockHttpSession) result.getRequest().getSession(false);
     }
 
-    private String beginMfa(MockHttpSession session) throws Exception {
-        MvcResult result = mvc.perform(post("/api/mfa/enroll").session(session).with(csrf()))
-                .andExpect(status().isOk()).andReturn();
-        return JSON.readTree(result.getResponse().getContentAsString()).get("secret").asText();
-    }
-
-    private String[] confirmMfa(String email, MockHttpSession session, String secret) throws Exception {
-        JsonNode response = JSON.readTree(mvc.perform(post("/api/mfa/confirm").session(session).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(json(new Code(totp(secret)))))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        return JSON.convertValue(response, String[].class);
-    }
-
     private String invitationId(MockHttpSession session) throws Exception {
         JsonNode rows = JSON.readTree(mvc.perform(get("/api/invitations").session(session))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
@@ -462,29 +431,6 @@ class RegistrationAndSetupIntegrationTest {
         Matcher matcher = LINK_TOKEN.matcher(message);
         assertTrue(matcher.find(), "Expected a one-time token in the mocked email.");
         return matcher.group(1);
-    }
-
-    private String totp(String secret) throws Exception {
-        byte[] key = decodeBase32(secret);
-        long step = Instant.now().getEpochSecond() / 30;
-        Mac mac = Mac.getInstance("HmacSHA1");
-        mac.init(new SecretKeySpec(key, "HmacSHA1"));
-        byte[] hash = mac.doFinal(ByteBuffer.allocate(8).putLong(step).array());
-        int offset = hash[hash.length - 1] & 0x0f;
-        int binary = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16)
-                | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
-        return String.format("%06d", binary % 1_000_000);
-    }
-
-    private byte[] decodeBase32(String value) {
-        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-        ByteBuffer output = ByteBuffer.allocate(value.length() * 5 / 8);
-        int buffer = 0, bits = 0;
-        for (char symbol : value.toCharArray()) {
-            buffer = (buffer << 5) | alphabet.indexOf(symbol); bits += 5;
-            if (bits >= 8) { output.put((byte) (buffer >> (bits - 8))); bits -= 8; }
-        }
-        return java.util.Arrays.copyOf(output.array(), output.position());
     }
 
     private String json(Object value) throws Exception { return JSON.writeValueAsString(value); }

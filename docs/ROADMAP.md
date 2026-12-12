@@ -212,6 +212,7 @@ Moving the remaining native SQL to Spring Data JPA, running the full PostgreSQL 
 - Enforce email verification in production (roadmap item 29).
 - Add the SMTP configuration check on startup.
 - Add proxy-safe client IP handling before using IP-based limits behind a proxy.
+- Reintroduce MFA for Owners, Managers, and the Platform Owner, including its stable encryption key, enrollment, recovery codes, and sign-in enforcement.
 - Run the full PostgreSQL test suite.
 
-Do not start these items until the product owner asks for the hardening pass. Development disables password reset IP and per-account throttles and MFA lockout using `application-dev.properties`; the controls remain available and default on outside the development profile.
+Do not start these items until the product owner asks for the hardening pass. Development disables password reset IP and per-account throttles using `application-dev.properties`; those controls remain available and default on outside the development profile.
