@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.security;
 
 import static org.springframework.http.HttpStatus.NO_CONTENT;
 
@@ -10,6 +10,7 @@ import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.repository.AccountRepository;
 
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.session.SessionInformation;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -27,24 +28,21 @@ class SecuritySessionController {
     record SessionSummary(String accountId, String name, String email, String role,
                           int activeSessions, OffsetDateTime lastActiveAt) {}
 
-    private final HrService hr;
     private final AccountRepository accounts;
     private final SessionRegistry sessions;
 
-    SecuritySessionController(HrService hr, AccountRepository accounts, SessionRegistry sessions) {
-        this.hr = hr;
+    SecuritySessionController(AccountRepository accounts, SessionRegistry sessions) {
         this.accounts = accounts;
         this.sessions = sessions;
     }
 
     @GetMapping
     List<SessionSummary> list(Principal principal) {
-        HrService.Person actor = hr.person(principal.getName());
-        requireOwner(actor);
-        List<Member> members = accounts.findAllByCompanyIdOrderByNameAscIdAsc(actor.companyId()).stream()
+        AccountEntity actor = companyOwner(principal);
+        List<Member> members = accounts.findAllByCompanyIdOrderByNameAscIdAsc(actor.getCompanyId()).stream()
                 .map(this::member).toList();
         return members.stream().map(member -> {
-            List<org.springframework.security.core.session.SessionInformation> active = sessionsFor(member.email());
+            List<SessionInformation> active = sessionsFor(member.email());
             OffsetDateTime last = active.stream().map(session -> OffsetDateTime.ofInstant(
                     session.getLastRequest().toInstant(), ZoneOffset.UTC)).max(OffsetDateTime::compareTo).orElse(null);
             return new SessionSummary(member.id(), member.name(), member.email(), member.role(), active.size(), last);
@@ -54,17 +52,16 @@ class SecuritySessionController {
     @PostMapping("/{accountId}/revoke")
     @ResponseStatus(NO_CONTENT)
     void revoke(Principal principal, @PathVariable String accountId) {
-        HrService.Person actor = hr.person(principal.getName());
-        requireOwner(actor);
-        if (actor.id().equals(accountId)) {
+        AccountEntity actor = companyOwner(principal);
+        if (actor.getId().equals(accountId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use Sign out to end your own session.");
         }
-        Member member = accounts.findByIdAndCompanyId(accountId, actor.companyId()).map(this::member)
+        Member member = accounts.findByIdAndCompanyId(accountId, actor.getCompanyId()).map(this::member)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company account not found."));
-        sessionsFor(member.email()).forEach(org.springframework.security.core.session.SessionInformation::expireNow);
+        sessionsFor(member.email()).forEach(SessionInformation::expireNow);
     }
 
-    private List<org.springframework.security.core.session.SessionInformation> sessionsFor(String email) {
+    private List<SessionInformation> sessionsFor(String email) {
         return sessions.getAllPrincipals().stream()
                 .filter(user -> user instanceof UserDetails details && details.getUsername().equalsIgnoreCase(email))
                 .flatMap(user -> sessions.getAllSessions(user, false).stream())
@@ -75,9 +72,9 @@ class SecuritySessionController {
         return new Member(account.getId(), account.getName(), account.getEmail(), account.getRole());
     }
 
-    private void requireOwner(HrService.Person actor) {
-        if (actor.role() != HrService.Role.COMPANY_ADMIN || actor.companyId() == null) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can manage company sessions.");
-        }
+    private AccountEntity companyOwner(Principal principal) {
+        return accounts.findByEmailIgnoreCase(principal.getName())
+                .filter(account -> "COMPANY_ADMIN".equals(account.getRole()) && account.getCompanyId() != null)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can manage company sessions."));
     }
 }

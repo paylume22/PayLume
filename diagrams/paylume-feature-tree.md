@@ -89,7 +89,7 @@ PayLume
 
 - Outbound email for verification, invitations, password setup, or reminders. Team setup links are generated for the creator to copy and share.
 - Actual bank disbursement, statutory returns or remittance, and full statutory calculations for PF, ESI, and income tax.
-- Biometric or geofenced attendance capture, recruitment/ATS, and automated performance-review cycles.
+- Biometric or geofenced attendance capture and automated performance-review cycles.
 - Security hardening deferred in the development roadmap; do not read a deferred item as an active feature.
 
 ## Repository map

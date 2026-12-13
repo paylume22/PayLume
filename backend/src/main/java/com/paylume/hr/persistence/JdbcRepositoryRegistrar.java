@@ -1,10 +1,9 @@
 package com.paylume.hr.persistence;
 
 import java.beans.Introspector;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
-import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
-import org.springframework.beans.BeansException;
 import org.springframework.context.annotation.ImportBeanDefinitionRegistrar;
 import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.core.io.Resource;
@@ -27,10 +26,13 @@ public final class JdbcRepositoryRegistrar implements ImportBeanDefinitionRegist
                 String simpleName = className.substring(className.lastIndexOf('.') + 1);
                 String beanName = Introspector.decapitalize(simpleName);
                 if (registry.containsBeanDefinition(beanName)) continue;
-                registry.registerBeanDefinition(beanName, BeanDefinitionBuilder
+                var definition = BeanDefinitionBuilder
                         .genericBeanDefinition(JdbcRepositoryFactoryBean.class)
-                        .addPropertyValue("repositoryInterfaceName", className)
-                        .getBeanDefinition());
+                        .addConstructorArgValue(repositoryType)
+                        .getBeanDefinition();
+                // Spring can identify repository types during JPA startup before the proxy factory is initialized.
+                definition.setAttribute(FactoryBean.OBJECT_TYPE_ATTRIBUTE, repositoryType);
+                registry.registerBeanDefinition(beanName, definition);
             }
         } catch (Exception failure) {
             throw new IllegalStateException("Could not register JdbcClient repositories", failure);

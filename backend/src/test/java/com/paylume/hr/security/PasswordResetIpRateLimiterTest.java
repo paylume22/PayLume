@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.security;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

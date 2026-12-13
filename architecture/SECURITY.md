@@ -8,14 +8,17 @@
 
 ## Roles and company isolation
 
-The API checks role permissions before business logic runs. Database queries derive company membership from the signed-in account. Clients can choose a record identifier, and the server resolves it within that company. Composite foreign keys also enforce same-company reporting and reviewer assignments.
+The [security package](../backend/src/main/java/com/paylume/hr/security/) holds the Spring Security filter chain, session administration, the former employee access filter, and the password-reset IP limiter. `SecurityConfig` maps account roles to Spring Security authorities and defines the API route rules. Services then enforce company, employee, and reviewer access using the signed-in account. Recruitment loads a candidate by both candidate ID and company ID and returns 404 for a record outside the caller’s company. Composite foreign keys reinforce same-company reporting, reviewer assignments, and recruitment-to-employee links.
 
 | Role | Access boundary |
 | --- | --- |
-| Platform owner | Registered company names, registration dates, and member counts |
-| Company Owner (`COMPANY_ADMIN`) | Own company directory, staff provisioning and employee manager assignment, holiday calendar, audit log, and reviews assigned to that account |
-| Manager | Own company holiday calendar, own leave, and reviews assigned to that account |
-| Employee | Own company holiday calendar and own leave history |
+| Platform Owner (`OWNER`) | Registered company names, registration dates, and member counts |
+| Company Owner (`COMPANY_ADMIN`) | Own company recruitment, staff and organization, lifecycle changes, calendars and leave policies, assigned approvals, payroll, audit, and session administration |
+| Manager (`MANAGER`) | Own employee workspace, own leave and pay records, direct reports, team attendance, and approvals assigned to the manager |
+| Employee (`EMPLOYEE`) | Own profile and permitted records, onboarding tasks, attendance, holidays, leave, and published personal pay records |
+| Former employee (`FORMER_EMPLOYEE`) | Own paid payslips and paid settlements during the company’s configured access window |
+
+The React workspace uses role-specific navigation. Every API call still passes through Spring Security and the service’s record checks. Former employee access is checked against current employment status on protected requests so offboarding also affects existing sessions.
 
 The server validates that a replacement manager belongs to the employee’s company and has the manager role. Reassignment affects new requests. Existing pending and decided requests retain their assigned reviewer.
 

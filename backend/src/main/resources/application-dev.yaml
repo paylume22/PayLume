@@ -1,0 +1,8 @@
+app:
+  security:
+    password-reset:
+      # Local development can repeat account setup without waiting for rate limits to reset.
+      ip-rate-limit:
+        enabled: false
+      account-rate-limit:
+        enabled: false

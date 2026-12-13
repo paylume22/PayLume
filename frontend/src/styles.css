@@ -194,6 +194,8 @@ td { font-size: .92rem; }
 .pending { background: #fcf0d9; color: #735014; }
 .approved { background: #e3f3e6; color: #26583a; }
 .rejected { background: #f9e6e4; color: #862b26; }
+.recruitment-neutral { background: #eef0fb; color: #414879; }
+.recruitment-filters { align-items: end; }
 .employee-onboarding { background: #eaf0fb; color: #355482; text-transform: capitalize; }
 .employee-active { background: #e3f3e6; color: #26583a; text-transform: capitalize; }
 .employee-on_leave { background: #fcf0d9; color: #735014; text-transform: capitalize; }

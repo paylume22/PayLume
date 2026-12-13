@@ -10,31 +10,39 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Coordinates account creation and the initial, effective-dated payroll record. */
+/** Coordinates account creation, initial payroll, and account setup links. */
 @Service
 class TeamMemberProvisioningService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
     private final HrService hr;
     private final PayrollService payroll;
+    private final AccountSetupService accountSetup;
 
-    TeamMemberProvisioningService(HrService hr, PayrollService payroll) {
+    TeamMemberProvisioningService(HrService hr, PayrollService payroll, AccountSetupService accountSetup) {
         this.hr = hr;
         this.payroll = payroll;
+        this.accountSetup = accountSetup;
     }
 
-    HrService.ImportedAccount addPerson(HrService.Person actor, String name, String email, HrService.Role role,
+    record ProvisionedAccount(String id, String email, String setupUrl) {}
+
+    // Roll back the employee record if salary setup or link creation fails.
+    @Transactional
+    public ProvisionedAccount addPerson(HrService.Person actor, String name, String email, HrService.Role role,
             String managerId, LocalDate startDate, String jobTitle, String department,
             String departmentId, String teamId, String locationId, BigDecimal monthlySalary, String salaryCurrency) {
         SalaryStart salary = salaryStart(actor, monthlySalary, salaryCurrency, startDate, null);
         HrService.ImportedAccount account = hr.addPerson(actor, name, email, role, managerId, startDate,
                 jobTitle, department, departmentId, teamId, locationId);
         if (salary != null) createInitialRevision(actor, account.id(), salary);
-        return account;
+        return provisionedAccount(actor, account);
     }
 
-    List<HrService.ImportedAccount> importPeople(HrService.Person actor, List<HrService.BulkPerson> rows) {
+    @Transactional
+    public List<ProvisionedAccount> importPeople(HrService.Person actor, List<HrService.BulkPerson> rows) {
         List<SalaryStart> salaries = new ArrayList<>();
         for (HrService.BulkPerson row : rows) {
             SalaryStart salary = salaryStart(actor, row.monthlySalary(), row.salaryCurrency(), row.startDate(), row.email());
@@ -49,7 +57,12 @@ class TeamMemberProvisioningService {
                     "An imported team member could not be matched to their salary setup.");
             createInitialRevision(actor, employeeId, salary);
         }
-        return accounts;
+        return accounts.stream().map(account -> provisionedAccount(actor, account)).toList();
+    }
+
+    private ProvisionedAccount provisionedAccount(HrService.Person actor, HrService.ImportedAccount account) {
+        String setupUrl = accountSetup.createAccountSetupLink(account.id(), actor.id());
+        return new ProvisionedAccount(account.id(), account.email(), setupUrl);
     }
 
     private SalaryStart salaryStart(HrService.Person actor, BigDecimal amount, String currency,

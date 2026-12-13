@@ -1,0 +1,19 @@
+.api-reference-nav {
+  display: flex;
+  gap: 20px;
+  padding: 16px 24px;
+  background: #14213a;
+  font: 600 14px system-ui, sans-serif;
+}
+
+.api-reference-nav a {
+  color: #e2e8f0;
+  text-decoration: none;
+}
+
+.api-reference-nav a:hover,
+.api-reference-nav a[aria-current="page"] {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

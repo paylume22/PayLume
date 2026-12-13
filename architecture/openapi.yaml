@@ -145,7 +145,7 @@ paths:
       summary: Read the signed-in user’s company logo
       description: Company members can view their own company logo.
       responses:
-        '200': { description: PNG, JPEG, or WebP image bytes }
+        '200': { description: 'PNG, JPEG, or WebP image bytes' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Company setup]
@@ -159,7 +159,7 @@ paths:
               type: object
               required: [file]
               properties:
-                file: { type: string, format: binary, description: PNG, JPEG, or WebP; maximum 5 MB }
+                file: { type: string, format: binary, description: 'PNG, JPEG, or WebP; maximum 5 MB' }
       responses:
         '204': { description: Logo saved }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -295,7 +295,7 @@ paths:
                 token: { type: string, maxLength: 128 }
                 replacement: { type: string, format: password, minLength: 12, maxLength: 72 }
       responses:
-        '204': { description: Password set, other setup links invalidated, and other active account sessions expired }
+        '204': { description: 'Password set, other setup links invalidated, and other active account sessions expired' }
         '400': { $ref: '#/components/responses/BadRequest' }
   /api/companies:
     get:
@@ -465,6 +465,130 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/recruitment:
+    get:
+      tags: [Recruitment]
+      operationId: listCandidates
+      summary: List candidates in the Company Owner's workspace
+      responses:
+        '200':
+          description: Candidates, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RecruitmentCandidate' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Recruitment]
+      operationId: createCandidate
+      summary: Add a candidate to the Company Owner's workspace
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, email, position]
+              properties:
+                fullName: { type: string, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 254 }
+                position: { type: string, maxLength: 120 }
+      responses:
+        '201':
+          description: Candidate added at the Applied stage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecruitmentCandidate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/recruitment/{id}/stage:
+    parameters: [{ $ref: '#/components/parameters/CandidateId' }]
+    patch:
+      tags: [Recruitment]
+      operationId: changeCandidateStage
+      summary: Shortlist a candidate, record an offer, or reject a candidate
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [SHORTLIST, RECORD_OFFER, REJECT] }
+      responses:
+        '200': { $ref: '#/components/responses/CandidateUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/recruitment/{id}/interview:
+    parameters: [{ $ref: '#/components/parameters/CandidateId' }]
+    put:
+      tags: [Recruitment]
+      operationId: scheduleCandidateInterview
+      summary: Schedule or reschedule an interview for a shortlisted candidate
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [interviewAt, location]
+              properties:
+                interviewAt: { type: string, format: date-time, description: Future interview time with UTC offset }
+                location: { type: string, maxLength: 300 }
+      responses:
+        '200': { $ref: '#/components/responses/CandidateUpdated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/recruitment/{id}/hire:
+    parameters: [{ $ref: '#/components/parameters/CandidateId' }]
+    post:
+      tags: [Recruitment]
+      operationId: hireCandidate
+      summary: Start employee onboarding for a candidate with an offer
+      parameters: [{ $ref: '#/components/parameters/Csrf' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate]
+              description: Supply a department name or an existing department ID.
+              properties:
+                startDate: { type: string, format: date }
+                department: { type: string, maxLength: 120 }
+                departmentId: { type: string, format: uuid }
+                managerId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Employee created in onboarding with a one-time account setup link
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employeeId, email, setupUrl]
+                properties:
+                  employeeId: { type: string, format: uuid }
+                  email: { type: string, format: email }
+                  setupUrl: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/people:
     get:
       tags: [People]
@@ -814,7 +938,7 @@ paths:
       tags: [Employee self-service]
       summary: Read your employee profile
       responses:
-        '200': { description: Profile details, employment information, and compensation }
+        '200': { description: 'Profile details, employment information, and compensation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
     patch:
       tags: [Employee self-service]
@@ -851,7 +975,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, description: Employment type, department/team/location IDs, probation date, salary, pay frequency, and contact details }
+            schema: { type: object, description: 'Employment type, department/team/location IDs, probation date, salary, pay frequency, and contact details' }
       responses:
         '204': { description: Employee record updated }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -882,7 +1006,7 @@ paths:
       tags: [Leave]
       summary: List leave policies
       responses:
-        '200': { description: Leave allowances, accrual rates, and carryover limits }
+        '200': { description: 'Leave allowances, accrual rates, and carryover limits' }
     post:
       tags: [Leave]
       summary: Configure an employee leave policy
@@ -908,7 +1032,7 @@ paths:
       tags: [Employee self-service]
       summary: View your leave balances
       responses:
-        '200': { description: Accrued, used, adjusted, and available leave days }
+        '200': { description: 'Accrued, used, adjusted, and available leave days' }
   /api/employee-documents:
     get:
       tags: [Employee self-service]
@@ -956,7 +1080,7 @@ paths:
       tags: [Employee self-service]
       summary: View your employment history
       responses:
-        '200': { description: Lifecycle, transfer, role, and salary history }
+        '200': { description: 'Lifecycle, transfer, role, and salary history' }
   /api/employee-absences:
     get:
       tags: [Employee self-service]
@@ -971,7 +1095,7 @@ paths:
         - { in: query, name: year, schema: { type: integer } }
         - { in: query, name: month, schema: { type: integer, minimum: 1, maximum: 12 } }
       responses:
-        '200': { description: Own attendance, direct reports, or company attendance for the Company Owner }
+        '200': { description: 'Own attendance, direct reports, or company attendance for the Company Owner' }
   /api/attendance/my:
     put:
       tags: [Attendance]
@@ -1101,6 +1225,11 @@ components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: JSESSIONID }
   parameters:
+    CandidateId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Csrf:
       in: header
       name: X-CSRF-TOKEN
@@ -1108,6 +1237,11 @@ components:
       schema: { type: string }
     Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
   responses:
+    CandidateUpdated:
+      description: Updated candidate
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RecruitmentCandidate' }
     Unauthorized: { description: Sign-in required }
     Forbidden: { description: Role is forbidden or CSRF token is invalid or absent }
     BadRequest:
@@ -1120,6 +1254,19 @@ components:
       description: Duplicate record, overlapping request, or state conflict
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   schemas:
+    RecruitmentCandidate:
+      type: object
+      required: [id, fullName, email, position, stage, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string, maxLength: 120 }
+        email: { type: string, format: email }
+        position: { type: string, maxLength: 120 }
+        stage: { type: string, enum: [APPLIED, SHORTLISTED, INTERVIEW_SCHEDULED, OFFERED, HIRED, REJECTED] }
+        interviewAt: { type: string, format: date-time, nullable: true }
+        interviewLocation: { type: string, nullable: true }
+        employeeId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
     AttendanceInput:
       type: object
       required: [workDate]

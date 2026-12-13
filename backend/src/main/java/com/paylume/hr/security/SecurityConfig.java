@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.security;
 
 import jakarta.servlet.DispatcherType;
 import java.util.Locale;
@@ -61,10 +61,11 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain security(HttpSecurity http, AccountRepository accounts,
                                  PayrollSettingsRepository payrollSettings) throws Exception {
+        // Matchers grant endpoint access. Services still verify company and record ownership.
         http.authorizeHttpRequests(routes -> routes
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/terms.html", "/privacy.html", "/swagger.html", "/assets/**",
-                                "/api/health", "/api/csrf").permitAll()
+                                "/api/health", "/api/csrf", "/v3/api-docs", "/v3/api-docs.yaml").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/register", "/api/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/registration/check").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/password/reset").permitAll()
@@ -73,6 +74,7 @@ class SecurityConfig {
                         .requestMatchers("/api/company-profile", "/api/company-profile/logo", "/api/company-setup/**")
                                 .hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/companies").hasRole("OWNER")
+                        .requestMatchers("/api/recruitment", "/api/recruitment/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/people").hasAnyRole("COMPANY_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/people/import").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/people").hasAnyRole("COMPANY_ADMIN", "MANAGER")

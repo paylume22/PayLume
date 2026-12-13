@@ -1,7 +1,9 @@
-import { cloneElement, Component, useCallback, useEffect, useId, useState } from 'react'
+import { Component, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api } from './api.js'
 import Calendar from './Calendar.jsx'
+import RecruitmentPage from './RecruitmentPage.jsx'
+import { ActionForm, Field, Panel, SetupLinkCard, Table, formValues } from './components.jsx'
 import './styles.css'
 
 const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company Owner', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
@@ -16,6 +18,7 @@ const routes = {
   leave: ['◷', 'My leave'],
   reviews: ['✓', 'Approvals'],
   people: ['◎', 'People'],
+  recruitment: ['◈', 'Recruitment'],
   organization: ['▥', 'Organization'],
   'leave-policies': ['◧', 'Leave policies'],
   profile: ['◉', 'My profile'],
@@ -33,7 +36,7 @@ const routes = {
 }
 const sections = {
   OWNER: ['companies'],
-  COMPANY_ADMIN: ['holidays', 'reviews', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll', 'payslips'],
+  COMPANY_ADMIN: ['holidays', 'reviews', 'recruitment', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll', 'payslips'],
   MANAGER: ['holidays', 'leave', 'reviews', 'people', 'attendance', 'payslips'],
   EMPLOYEE: ['holidays', 'leave', 'attendance', 'payslips'],
 }
@@ -55,6 +58,10 @@ const auditActions = {
   ACCOUNT_ROLE_CHANGED: 'Account role changed',
   ONBOARDING_TEMPLATE_UPDATED: 'Onboarding template updated',
   EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
+  CANDIDATE_ADDED: 'Candidate added',
+  CANDIDATE_STAGE_CHANGED: 'Candidate stage changed',
+  CANDIDATE_INTERVIEW_SCHEDULED: 'Candidate interview scheduled',
+  CANDIDATE_HIRED: 'Candidate entered employee onboarding',
   EMPLOYEE_UPDATED: 'Employee updated',
   EMPLOYEE_ACTIVATED: 'Employee activated',
   EMPLOYEE_OFFBOARDED: 'Employee offboarded',
@@ -84,7 +91,6 @@ const attendanceLabel = (value) => ({
   WEEKLY_OFF: 'Weekly off', PRESENT: 'Present', ABSENT: 'Absent', HOLIDAY: 'Holiday',
   SELF: 'Self', MANAGER: 'Manager', OWNER: 'Owner', LEAVE_APPROVAL: 'Leave approval', NEW: 'New record', REMOVED: 'Removed (leave cancelled)',
 }[value] || statusLabel(value))
-const formValues = (event) => Object.fromEntries(new FormData(event.currentTarget))
 function parseCsv(text) {
   const rows = []
   let row = [], value = '', quoted = false
@@ -111,51 +117,9 @@ function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true">P</span><span>PayLume</span></div>
 }
 
-function Field({ label, children, ...props }) {
-  const id = useId()
-  return <div className="field">
-    <label htmlFor={id}>{label}</label>
-    {children ? cloneElement(children, { id }) : <input required id={id} {...props} />}
-  </div>
-}
-
 function PasswordField({ label = 'Password', name = 'password', existing = false }) {
   return <Field label={label} name={name} type="password" minLength={existing ? undefined : 12} maxLength={72}
     autoComplete={existing ? 'current-password' : 'new-password'} />
-}
-
-function ActionForm({ children, onSave, button, className = '', onSuccess, successMessage = 'Saved.' }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
-
-  async function submit(event) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const values = formValues(event)
-    setBusy(true)
-    setError('')
-    setSaved(false)
-    try {
-      const result = await onSave(values)
-      form.reset()
-      setSaved(true)
-      onSuccess?.(result)
-    } catch (failure) {
-      setError(failure.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <form className={className} onSubmit={submit}>
-    <fieldset disabled={busy}>
-      {children}
-      <div className="form-actions"><button className="primary">{busy ? 'Working…' : button}</button></div>
-    </fieldset>
-    {error && <p className="feedback error" role="alert">{error}</p>}
-    {saved && <p className="feedback success" role="status">{successMessage}</p>}
-  </form>
 }
 
 function Auth({ onLogin }) {
@@ -256,21 +220,6 @@ function Auth({ onLogin }) {
   </main>
 }
 
-function Panel({ title, description, children }) {
-  return <section className="panel">
-    <div className="panel-heading"><h2>{title}</h2>{description && <p>{description}</p>}</div>
-    {children}
-  </section>
-}
-
-function Table({ headings, rows, empty }) {
-  if (!rows.length) return <p className="empty">{empty}</p>
-  return <div className="table-scroll"><table>
-    <thead><tr>{headings.map((heading) => <th key={heading} scope="col">{heading}</th>)}</tr></thead>
-    <tbody>{rows.map(({ id, cells }) => <tr key={id}>{cells.map((cell, index) => <td key={index}>{cell}</td>)}</tr>)}</tbody>
-  </table></div>
-}
-
 function LeaveTable({ list, reviewing = false, onCancel }) {
   return <Table headings={[reviewing ? 'Employee' : 'Reviewer', 'Leave type', 'Dates', 'Status', 'Decision note', ...(onCancel ? ['Action'] : [])]}
     empty={reviewing ? 'No completed decisions.' : 'You haven’t submitted a leave request yet.'}
@@ -291,6 +240,7 @@ function dateRange(item) {
 const pagePaths = {
   holidays: '/holidays', leave: '/leave', reviews: '/reviews', people: '/people', companies: '/companies', security: '/security/sessions', onboarding: '/onboarding/templates',
   audit: '/audit', me: '/me',
+  recruitment: '/recruitment',
   'leave-types': '/leave-types',
   organization: '/organization', 'leave-policies': '/leave-policies',
   profile: '/employee-profile', 'employee-documents': '/employee-documents',
@@ -698,25 +648,6 @@ function PeopleCsvImport({ refresh }) {
       rows={rows.map((person, index) => ({ id: `${person.email}-${index}`, cells: [person.name,person.email,roleNames[person.role] || 'Invalid role',person.managerEmail || 'Company Owner',person.startDate || '—',person.jobTitle || '—',person.department || '—',person.monthlySalary == null ? 'Not set' : `${person.salaryCurrency} ${Number(person.monthlySalary).toFixed(2)}`] }))} />}
     {rows.length > 0 && <button className="primary" disabled={busy || errors.length > 0} onClick={confirmImport}>{busy ? 'Importing…' : `Confirm import of ${rows.length} people`}</button>}
   </Panel>
-}
-
-function SetupLinkCard({ url, email }) {
-  const [copied, setCopied] = useState(false)
-  if (!url) return null
-  const fullUrl = new URL(url, window.location.origin).toString()
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(fullUrl)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
-  return <div className="setup-link-card">
-    <div><strong>{email || 'Account setup link'}</strong><p className="muted">Share this one-time link with the team member so they can set a password. It expires in 30 minutes.</p></div>
-    <input aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
-    <button type="button" className="secondary" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
-  </div>
 }
 
 function InvitationPanel({ list, refresh }) {
@@ -1540,6 +1471,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
       : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
       : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization'], ['invitations', '/invitations']]
+      : page === 'recruitment' ? [['recruitment', pagePaths.recruitment], ['people', pagePaths.people], ['organization', pagePaths.organization]]
       : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']], ['balanceSettings', '/leave-policies/settings']]
       : page === 'security' ? [['sessions', pagePaths.security]]
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
@@ -1573,6 +1505,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
+    case 'recruitment': return <RecruitmentPage candidates={data.recruitment} people={data.people}
+      departments={data.organization.departments} refresh={refresh} openPeople={() => navigate('people')} />
     case 'profile': return <EmployeeProfilePage profile={data.profile} employeeId={user.id} refresh={refresh} />
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
     case 'balances': return <BalancesPage list={data.balances} />

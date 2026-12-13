@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.security;
 
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;

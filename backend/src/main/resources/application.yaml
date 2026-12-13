@@ -1,0 +1,73 @@
+server:
+  port: "${PORT:8080}"
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      timeout: 30m
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: "${SESSION_COOKIE_SECURE:false}"
+  tomcat:
+    threads:
+      max: 40
+      min-spare: 4
+
+spring:
+  application:
+    name: paylume-hr
+  profiles:
+    default: dev
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+  datasource:
+    url: "${DATABASE_JDBC_URL:jdbc:h2:file:./data/paylume}"
+    username: "${DATABASE_USER:sa}"
+    password: "${DATABASE_PASSWORD:}"
+    hikari:
+      minimum-idle: 0
+      maximum-pool-size: 5
+      idle-timeout: 60000
+  sql:
+    init:
+      # Apply the checked-in schema on startup. Stop startup if the database cannot be initialized.
+      mode: always
+      continue-on-error: false
+  jpa:
+    hibernate:
+      # schema.sql owns the schema for both JDBC and JPA.
+      ddl-auto: none
+    # Resolve JPA data in the service transaction before rendering an API response.
+    open-in-view: false
+
+springdoc:
+  paths-to-match: /api/**
+  # Preserve the errors documented for each operation.
+  override-with-generic-response: false
+
+app:
+  owner:
+    email: "${PAYLUME_OWNER_EMAIL:}"
+    password: "${PAYLUME_OWNER_PASSWORD:}"
+  security:
+    password-reset:
+      ip-rate-limit:
+        enabled: "${PASSWORD_RESET_IP_RATE_LIMIT_ENABLED:true}"
+        max-requests: "${PASSWORD_RESET_IP_RATE_LIMIT_MAX_REQUESTS:10}"
+        window-seconds: "${PASSWORD_RESET_IP_RATE_LIMIT_WINDOW_SECONDS:900}"
+      account-rate-limit:
+        enabled: "${PASSWORD_RESET_ACCOUNT_RATE_LIMIT_ENABLED:true}"
+        max-requests: "${PASSWORD_RESET_ACCOUNT_RATE_LIMIT_MAX_REQUESTS:3}"
+        window-minutes: "${PASSWORD_RESET_ACCOUNT_RATE_LIMIT_WINDOW_MINUTES:15}"
+
+paylume:
+  gratuity:
+    # Confirm these statutory assumptions with a CA before production use.
+    minimum-company-employees: "${PAYLUME_GRATUITY_MINIMUM_COMPANY_EMPLOYEES:10}"
+    regular-minimum-service-years: "${PAYLUME_GRATUITY_REGULAR_MINIMUM_SERVICE_YEARS:5}"
+    fixed-term-minimum-service-years: "${PAYLUME_GRATUITY_FIXED_TERM_MINIMUM_SERVICE_YEARS:1}"
+    round-up-after-months: "${PAYLUME_GRATUITY_ROUND_UP_AFTER_MONTHS:6}"
+    maximum-benefit-inr: "${PAYLUME_GRATUITY_MAXIMUM_BENEFIT_INR:2000000}"

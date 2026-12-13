@@ -46,6 +46,23 @@ CREATE TABLE IF NOT EXISTS accounts (
     )
 );
 
+CREATE TABLE IF NOT EXISTS recruitment_candidates (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
+    full_name VARCHAR(120) NOT NULL,
+    email VARCHAR(254) NOT NULL,
+    position_title VARCHAR(120) NOT NULL,
+    stage VARCHAR(24) NOT NULL CHECK (stage IN ('APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'OFFERED', 'HIRED', 'REJECTED')),
+    interview_at TIMESTAMP WITH TIME ZONE,
+    interview_location VARCHAR(300),
+    employee_id VARCHAR(36),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id),
+    CHECK ((stage = 'HIRED' AND employee_id IS NOT NULL) OR (stage <> 'HIRED' AND employee_id IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS recruitment_by_company ON recruitment_candidates(company_id, created_at, id);
+
 CREATE TABLE IF NOT EXISTS account_invitations (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL REFERENCES companies(id),

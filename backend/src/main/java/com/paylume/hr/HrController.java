@@ -107,7 +107,7 @@ class HrController {
     }
 
     @GetMapping("/csrf")
-    ResponseEntity<Map<String, String>> csrf(CsrfToken token) {
+    ResponseEntity<Map<String, String>> csrf(@io.swagger.v3.oas.annotations.Parameter(hidden = true) CsrfToken token) {
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .body(Map.of("header", token.getHeaderName(), "token", token.getToken()));
     }
@@ -159,11 +159,10 @@ class HrController {
     @ResponseStatus(CREATED)
     CreatedTeamMember addPerson(Principal principal, @Valid @RequestBody NewPerson input) {
         HrService.Person actor = me(principal);
-        HrService.ImportedAccount account = teamMembers.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
+        var account = teamMembers.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
                 input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId(),
                 input.monthlySalary(), input.salaryCurrency());
-        String setupUrl = accountSetup.createAccountSetupLink(account.id(), actor.id());
-        return new CreatedTeamMember(account.id(), account.email(), setupUrl);
+        return new CreatedTeamMember(account.id(), account.email(), account.setupUrl());
     }
 
     @PostMapping("/people/import")
@@ -172,9 +171,9 @@ class HrController {
         HrService.Person actor = me(principal);
         List<HrService.BulkPerson> rows = input.people().stream().map(row -> new HrService.BulkPerson(row.name(), row.email(),
                 row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department(), row.monthlySalary(), row.salaryCurrency())).toList();
-        List<HrService.ImportedAccount> accounts = teamMembers.importPeople(actor, rows);
+        var accounts = teamMembers.importPeople(actor, rows);
         List<SetupLink> setupLinks = accounts.stream()
-                .map(account -> new SetupLink(account.email(), accountSetup.createAccountSetupLink(account.id(), actor.id())))
+                .map(account -> new SetupLink(account.email(), account.setupUrl()))
                 .toList();
         return new ImportResult(accounts.size(), setupLinks);
     }

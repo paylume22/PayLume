@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | See registered companies and account counts | Yes | | | |
 | Create managers and employees in own company | | Yes | | |
+| Add candidates, shortlist, schedule interviews, record offers, and start onboarding | | Yes | | |
 | Temporarily receive employee approvals until a Manager is available | | Yes | | |
 | Change Manager/Employee roles and permissions | | Yes | | |
 | Add employees assigned to self and view own direct reports | | | Yes | |
@@ -45,6 +46,7 @@ Company registration collects the company name, Company Owner’s name, work ema
 3b. Company Owners can import up to 100 team members from a CSV. The interface previews rows and validation before explicit confirmation; imported accounts receive a password setup link rather than credentials in the CSV.
 3c. Team-member creation generates a one-time account setup link. The Company Owner copies and shares it directly; PayLume does not send email. The invitee uses the link to set a password. This does not verify the email address.
 3d. The team page shows the built-in role permission matrix before account creation. Company Owners can choose reporting managers and see reporting lines in the organization preview; authorization is checked on the server for protected actions.
+3e. Company Owners track candidates in Recruitment by name, email, position, and stage. Shortlisting enables interview scheduling, recording an offer enables hiring, and hiring creates one employee record in onboarding with an account setup link. A candidate is visible only to their own Company Owner.
 4. The Company Owner publishes holidays and company members view them by year.
 5. The employee submits a leave type and an inclusive date range. The request appears in the assigned manager’s approval queue with a Pending status.
 6. The assigned reviewer approves or rejects it, optionally adding a note. The requester sees the updated decision in My Leave.

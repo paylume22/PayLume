@@ -16,7 +16,7 @@ flowchart LR
     M --> UI
     E --> UI
     UI -->|Same-origin HTTPS in hosting| API
-    API -->|Parameterized JDBC over TLS in hosting| DB
+    API -->|Spring Data JPA and JDBC over TLS in hosting| DB
 ```
 
 The hosted artifact is one Docker image. It builds the React assets, packages them in the Spring Boot JAR, and serves UI and API on the same origin. Development can run Vite and Spring Boot independently through Vite’s local API proxy.
@@ -27,9 +27,15 @@ The hosted artifact is one Docker image. It builds the React assets, packages th
 | --- | --- |
 | React workspace | Role-specific navigation, forms, calendars, request history, and approval queues |
 | Spring Security | Session authentication, password hashing, route authorization, and CSRF protection |
-| Spring MVC and HR service | Input validation, business rules, company-scoped lookups, and transactional writes |
+| Spring MVC controllers | Validate HTTP inputs and delegate to application services |
+| Application services | Apply company and record access rules, enforce workflow transitions, and coordinate transactions |
+| Persistence | Spring Data JPA for recruitment, with JDBC repositories for existing HR and payroll workflows |
 | SQL database | Durable company profiles and logos, accounts, HR history, holidays, leave, and document metadata with foreign keys and indexes |
 | Swagger UI | Browser-based API reference backed by the checked-in OpenAPI contract |
+
+## Recruitment and employee lifecycle
+
+The Company Owner adds candidates, shortlists them, schedules interviews, and records offers. Hiring creates the employee record, prepares a one-time account setup link, and marks the candidate hired in one database transaction. Employee administration then continues in People through onboarding, active employment, leave of absence, offboarding, and rehire. [Employee lifecycle diagram](../diagrams/employee-lifecycle.md)
 
 ## Approval path
 

@@ -43,12 +43,13 @@
 
 ## Working rules (apply to every item)
 - Work on main. Commit and push after each item.
-- Follow the current Spring JDBC/JdbcClient patterns. Do not introduce JPA, Hibernate, Flyway, or Liquibase. Full test runs remain deferred until feature development is complete.
+- Use Spring Data JPA derived methods for Recruitment and Spring JDBC/JdbcClient repositories for the existing modules. Keep database changes in the checked-in SQL schema and run the integration tests against PostgreSQL.
 - Never use `findAll()` or `findById()` for company data. Use only methods that include the company id.
 - Put every statutory number (rates, ceilings, thresholds, rounding rules, multipliers) in one configuration place, never scattered in code. Mark each with "confirm with CA" in the code and in the UI where the owner sees it.
 - Never print or log passwords, bank details, PAN, or real personal data.
 - Salary, bank and PAN data are visible only to the Owner and to the employee themselves. Managers never see them.
-- Do not build: employee monitoring, live location, GPS or geo-fencing, call tracking, biometric integration, recruitment, asset management, AI features, statutory e-filing, or direct bank API payments.
+- Do not build: employee monitoring, live location, GPS or geo-fencing, call tracking, biometric integration, asset management, AI features, statutory e-filing, or direct bank API payments.
+- Recruitment covers company-managed candidates, shortlisting, interview scheduling, offer recording, and handoff to employee onboarding.
 - After each item: stop, then tell me (a) what changed in a few lines, (b) 3 to 5 things to try in the app, including one privacy check (another role or another company must not see the data), and (c) any decision you need from me. Then wait for me to say "next". If I say "continue with the next 3 items", do them one after another, each with its own commit.
 
 ## Decisions already made (do not ask again)

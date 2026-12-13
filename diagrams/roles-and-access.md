@@ -13,7 +13,7 @@ flowchart TD
 
     OWNER --> O1["Company profile and organization settings"]
     OWNER --> O2["Create and manage Managers and Employees"]
-    OWNER --> O3["Employee lifecycle, documents and onboarding"]
+    OWNER --> O3["Recruitment, employee lifecycle, documents and onboarding"]
     OWNER --> O4["Leave policies, balances and company approvals"]
     OWNER --> O5["Company attendance and payroll"]
     OWNER --> O6["Audit history and account sessions"]

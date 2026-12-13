@@ -2,7 +2,16 @@
 
 ```mermaid
 stateDiagram-v2
-    [*] --> NeedsSetup: Owner or Manager creates account
+    [*] --> Applied: Company Owner adds candidate
+    Applied --> Shortlisted
+    Shortlisted --> InterviewScheduled
+    InterviewScheduled --> Offered
+    Offered --> NeedsSetup: Company Owner hires candidate
+    Applied --> Rejected
+    Shortlisted --> Rejected
+    InterviewScheduled --> Rejected
+    Offered --> Rejected
+    [*] --> NeedsSetup: Direct hire or import
     NeedsSetup --> Onboarding: Person opens setup link and sets password
     Onboarding --> Active: Company Owner updates employment status
     Active --> OnLeave: Company Owner records leave of absence
@@ -21,6 +30,8 @@ stateDiagram-v2
 ```mermaid
 flowchart LR
     OWNER["Company Owner"] -->|Creates Manager or Employee| ACCOUNT["Company account and employee record"]
+    OWNER --> CANDIDATE["Add candidate, shortlist, interview, record offer"]
+    CANDIDATE -->|Hire and start onboarding| ACCOUNT
     MANAGER["Manager"] -->|Creates Employee for own team| ACCOUNT
     CSV["Owner imports Employee CSV"] --> ACCOUNT
     ACCOUNT --> LINK["Generate one-time password setup link"]

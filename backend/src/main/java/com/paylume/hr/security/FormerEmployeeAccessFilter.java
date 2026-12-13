@@ -1,4 +1,4 @@
-package com.paylume.hr;
+package com.paylume.hr.security;
 
 import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.repository.AccountRepository;

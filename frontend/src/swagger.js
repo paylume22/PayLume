@@ -1,13 +1,18 @@
 import SwaggerUIBundle from 'swagger-ui-dist/swagger-ui-bundle.js'
 import 'swagger-ui-dist/swagger-ui.css'
 import spec from '../../architecture/openapi.yaml?url&no-inline'
+import './swagger.css'
 
+const showingGuide = new URLSearchParams(window.location.search).get('contract') === 'guide'
+document.querySelector(`a[href="${showingGuide ? '/swagger.html?contract=guide' : '/swagger.html'}"]`)
+  .setAttribute('aria-current', 'page')
 SwaggerUIBundle({
   dom_id: '#swagger-ui',
-  url: spec,
+  url: showingGuide ? spec : '/v3/api-docs',
   validatorUrl: null,
   persistAuthorization: false,
   withCredentials: true,
+  docExpansion: 'none',
   requestInterceptor: async (request) => {
     const destination = new URL(request.url, window.location.origin)
     if (destination.origin === window.location.origin && destination.pathname.startsWith('/api/') &&

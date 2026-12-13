@@ -32,7 +32,9 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open [PayLume](http://localhost:5173) or [Swagger UI](http://localhost:5173/swagger.html). Vite proxies `/api` to port 8080. When launched from the backend module, local data is stored in `backend/data/`. Owner bootstrap runs only while the database has no platform owner. Use **Account → Change password** to update an existing owner’s password.
+Open [PayLume](http://localhost:5173) or [Swagger UI](http://localhost:5173/swagger.html). Vite proxies `/api` and the generated `/v3/api-docs` contract to port 8080. When launched from the backend module, local data is stored in `backend/data/`. Owner bootstrap runs only while the database has no platform owner. Use **Account → Change password** to update an existing owner’s password.
+
+Spring Boot settings are grouped in [application.yaml](../backend/src/main/resources/application.yaml), with development overrides in [application-dev.yaml](../backend/src/main/resources/application-dev.yaml). Set deployment-specific values and secrets through environment variables.
 
 ## Build and run as one application
 

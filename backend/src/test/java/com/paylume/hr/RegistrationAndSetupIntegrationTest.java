@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,8 +20,12 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -28,6 +33,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterAll;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -40,6 +46,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 @SpringBootTest(properties = {
         "app.owner.email=",
@@ -63,6 +70,27 @@ class RegistrationAndSetupIntegrationTest {
     static void removeIsolatedTestSchema() { TEST_DATABASE.dropSchema(TEST_DATABASE.schema); }
 
     @Autowired MockMvc mvc;
+    @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes;
+
+    @Test
+    void swaggerIncludesEveryApiRouteAndSecurityFilterEndpoints() throws Exception {
+        MvcResult response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn();
+        JsonNode paths = JSON.readTree(response.getResponse().getContentAsString()).get("paths");
+        routes.getHandlerMethods().keySet().forEach(mapping -> {
+            for (String path : mapping.getPatternValues()) {
+                if (!path.startsWith("/api/")) continue;
+                assertTrue(paths.has(path), "Missing OpenAPI path: " + path);
+                for (var method : mapping.getMethodsCondition().getMethods()) {
+                    assertTrue(paths.get(path).has(method.name().toLowerCase(Locale.ROOT)),
+                            "Missing OpenAPI operation: " + method + " " + path);
+                }
+            }
+        });
+        assertTrue(paths.path("/api/login").has("post"));
+        assertTrue(paths.path("/api/logout").has("post"));
+        assertTrue(paths.path("/api/recruitment/{id}/hire").path("post").path("responses").path("201")
+                .path("content").size() > 0);
+    }
 
     @Test
     void schemaSqlIsIdempotentAndPreservesExistingData() throws Exception {
@@ -400,6 +428,74 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("[]"));
         mvc.perform(get("/api/payroll/runs/" + workspaceBRunId + "/items").session(ownerASession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/payslips/" + workspaceBItemId).session(ownerASession)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void recruitmentIsCompanyScopedAndStartsOnboardingOnce() throws Exception {
+        String password = "RecruitmentOwnerPassword-123";
+        String owner = "owner@recruitment-a.test";
+        String otherOwner = "owner@recruitment-b.test";
+        registerRecruitingCompany("Recruitment A", owner, password);
+        registerRecruitingCompany("Recruitment B", otherOwner, password);
+        MockHttpSession ownerSession = login(owner, password);
+        MockHttpSession otherSession = login(otherOwner, password);
+        String email = "candidate@recruitment-a.test";
+        String application = json(Map.of("fullName", "Test Candidate", "email", email, "position", "Analyst"));
+
+        mvc.perform(get("/api/recruitment")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/recruitment").with(user("employee").roles("EMPLOYEE"))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/recruitment").session(ownerSession).contentType(MediaType.APPLICATION_JSON)
+                .content(application)).andExpect(status().isForbidden());
+
+        MvcResult created = mvc.perform(post("/api/recruitment").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(application))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.stage").value("APPLIED")).andReturn();
+        String candidatePath = "/api/recruitment/" + JSON.readTree(created.getResponse().getContentAsString()).get("id").asText();
+        String shortlist = "{\"action\":\"SHORTLIST\"}";
+        mvc.perform(get("/api/recruitment").session(otherSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(patch(candidatePath + "/stage").session(otherSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(shortlist))
+                .andExpect(status().isNotFound());
+
+        String interview = json(Map.of("interviewAt", OffsetDateTime.now().plusDays(2).toString(),
+                "location", "Meeting room B"));
+        mvc.perform(put(candidatePath + "/interview").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(interview))
+                .andExpect(status().isConflict());
+        mvc.perform(patch(candidatePath + "/stage").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(shortlist))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("SHORTLISTED"));
+        mvc.perform(put(candidatePath + "/interview").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(interview))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("INTERVIEW_SCHEDULED"));
+        mvc.perform(patch(candidatePath + "/stage").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"RECORD_OFFER\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("OFFERED"));
+
+        String hire = json(Map.of("startDate", LocalDate.now().plusDays(5).toString(), "department", "Operations"));
+        MvcResult hired = mvc.perform(post(candidatePath + "/hire").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(hire))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.email").value(email)).andReturn();
+        JsonNode hireResult = JSON.readTree(hired.getResponse().getContentAsString());
+        assertTrue(LINK_TOKEN.matcher(hireResult.get("setupUrl").asText()).find());
+        String employeeId = hireResult.get("employeeId").asText();
+        mvc.perform(post(candidatePath + "/hire").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(hire))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/recruitment").session(ownerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].stage").value("HIRED"))
+                .andExpect(jsonPath("$[0].employeeId").value(employeeId));
+        mvc.perform(get("/api/people").session(ownerSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + employeeId + "')].employmentStatus")
+                        .value(org.hamcrest.Matchers.contains("ONBOARDING")));
+    }
+
+    private void registerRecruitingCompany(String company, String email, String password) throws Exception {
+        mvc.perform(post("/api/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new Registration(company, "Recruiting Owner", email, password, password, true, true))))
+                .andExpect(status().isCreated());
     }
 
     private MockHttpSession login(String email, String password) throws Exception {
