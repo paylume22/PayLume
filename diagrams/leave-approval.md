@@ -2,21 +2,28 @@
 
 ```mermaid
 flowchart TD
-    U["Manager or Employee"] --> REQ["Submit leave type and date range"]
-    REQ --> R{"Assigned reviewer"}
-    R -->|Has assigned Manager| M["That Manager"]
-    R -->|No active Manager| O["Company Owner"]
-    M --> DEC{"Review request"}
-    O --> DEC
-    DEC -->|Approve| AP["Mark approved"]
-    DEC -->|Decline| NO["Mark declined with review outcome"]
-    DEC -->|Request changes| PEND["Keep pending for follow-up"]
-    AP --> BAL["Update leave balance"]
-    NO --> HIST["Keep request in history"]
-    PEND --> HIST
-    AP --> HIST
-    AS["Company Owner updates employee's Manager"] --> NEXT["Future requests route to new Manager"]
-    AS -. "Existing requests keep their original reviewer" .-> HIST
+    PERSON["Employee or Manager"] --> REQUEST["Submit leave type and date range"]
+    REQUEST --> REVIEWER{"Assigned reviewer"}
+    REVIEWER -->|Manager assigned| MANAGER["Assigned Manager"]
+    REVIEWER -->|No Manager assigned| OWNER["Company Owner"]
+    MANAGER --> DECISION{"Review request"}
+    OWNER --> DECISION
+    DECISION -->|Approve| APPROVED["Mark approved"]
+    DECISION -->|Reject| REJECTED["Mark rejected"]
+    DECISION -->|Still pending| PENDING["Keep request pending"]
+    APPROVED --> DAYS["Find company working days<br/>Skip configured weekly offs and holidays"]
+    DAYS --> ATTENDANCE["Create linked attendance records<br/>Paid or unpaid status from leave type"]
+    REJECTED --> HISTORY["Keep request in leave history"]
+    PENDING --> HISTORY
+    ATTENDANCE --> HISTORY
+    PERSON --> CANCEL["Requester cancels request"]
+    CANCEL --> REMOVE["Remove linked leave attendance<br/>when month is open and records unchanged"]
 ```
 
-The employee or Manager can track their own requests. Managers see requests assigned to them; the Company Owner can administer company leave policies, balances, and requests assigned to the Owner. Holiday calendars and leave policies are configured per company.
+## What the app checks
+
+- The Company Owner manages company leave types, policies, and balances.
+- Approval creates attendance for requested working days; configured weekly-off days and company holidays are skipped.
+- Approval stops when existing attendance conflicts with requested dates, or the attendance month is locked. Resolve the conflict or have the Company Owner reopen the month.
+- Managers review requests assigned to them. The Company Owner can review requests assigned to the Owner.
+- Employees and Managers can see and track their own requests.

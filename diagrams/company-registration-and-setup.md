@@ -2,24 +2,29 @@
 
 ```mermaid
 flowchart TD
-    V["Visitor"] --> R["Register a company<br/>Company name, owner name, work email,<br/>password and policy consent"]
-    R --> D{"Possible existing workspace?"}
-    D -->|Yes| J["Prompt to sign in<br/>or ask the existing owner for an invitation"]
-    D -->|No| C["Create workspace and Company Owner"]
-    C --> S["Owner signs in and starts guided setup<br/>No email verification required"]
-    S --> P["Company profile<br/>Country, time zone, optional details and logo"]
-    P --> O["Organization<br/>Departments, teams, locations and reporting"]
-    O --> T["Team members<br/>Add a Manager or Employee, or import CSV"]
-    T --> I["Generate one-time account setup links<br/>Owner copies and shares directly"]
-    I --> L["Leave settings"]
-    L --> REV["Review setup summary"]
-    REV -->|Confirm| DONE["Company dashboard<br/>Incomplete tasks can be finished later"]
-    P -. "Optional steps can be skipped and resumed" .-> DONE
-    O -. "Optional steps can be skipped and resumed" .-> DONE
-    T -. "Optional steps can be skipped and resumed" .-> DONE
-    L -. "Optional steps can be skipped and resumed" .-> DONE
+    V["Visitor"] --> R["Register company<br/>Company name, Owner name and email,<br/>password, confirmation and policy consent"]
+    R --> CHECK{"Name or email domain<br/>matches a workspace?"}
+    CHECK -->|Possible match| EXIST["Show workspace match notice<br/>Sign in or contact its Company Owner"]
+    CHECK -->|No match| CREATE["Create company and first account<br/>Role shown as Company Owner"]
+    CREATE --> LOGIN["Sign in automatically<br/>No email verification step"]
+    LOGIN --> PROFILE["Company profile<br/>Country, time zone, details and logo"]
+    PROFILE --> ORG["Organization<br/>Departments, teams, locations and reporting"]
+    ORG --> PEOPLE["Add Managers and Employees<br/>or import Employees from CSV"]
+    PEOPLE --> LINKS["Generate one-time account setup links<br/>Copy and share links directly"]
+    LINKS --> LEAVE["Set leave types, policies and balances"]
+    LEAVE --> REVIEW["Review setup progress and finish"]
+    REVIEW --> WORKSPACE["Company workspace"]
+    PROFILE -. "Save progress; skip optional setup and return later" .-> WORKSPACE
+    ORG -. "Save progress; skip optional setup and return later" .-> WORKSPACE
+    PEOPLE -. "Save progress; skip optional setup and return later" .-> WORKSPACE
+    LEAVE -. "Save progress; skip optional setup and return later" .-> WORKSPACE
 ```
 
-The Company Owner creates both Managers and Employees. Managers can add Employees to their own team. PayLume generates a one-time password setup link after account creation; the Company Owner copies and shares it with the team member. No email is sent. Company registration signs the Owner in directly. Email-based password recovery and onboarding reminders are deferred until email delivery is implemented.
+## How team accounts are created
 
-Payroll legal details, tax identifiers, currency, and pay schedule belong to the later payroll setup—not basic company registration.
+- The Company Owner can add a Manager or Employee. A Manager can add Employees to their own team.
+- The Company Owner can import Employees from CSV and review the import before creating accounts.
+- Creating a team account creates the company account and employee record. The app generates a one-time password setup link; the creator copies and shares it with that person.
+- No invitation or verification email is sent by the current setup flow. A fresh link can be generated for accounts that still need password setup.
+
+Payroll-specific details such as legal name, payroll country, currency, tax identifiers, and pay schedule belong in payroll setup, after the company workspace is created.

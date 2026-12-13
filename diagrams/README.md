@@ -1,20 +1,18 @@
 # PayLume diagrams
 
-Use the focused diagrams below to understand one workflow at a time. The diagrams describe the current product behavior and clearly mark areas that are still planned.
+These diagrams describe workflows implemented in the current application, grouped by task.
 
-| Diagram | What it explains |
+| Diagram | What it shows |
 | --- | --- |
-| [Company registration and setup](company-registration-and-setup.md) | How a company becomes a workspace, verifies its owner, and adds its first team members |
-| [Roles and access](roles-and-access.md) | The difference between Platform Owner and company roles, and each role's access |
-| [Employee lifecycle](employee-lifecycle.md) | Hiring, onboarding, employment changes, leave of absence, offboarding, and rehire |
-| [Leave approval](leave-approval.md) | How a leave request is reviewed and reflected in balances |
-| [Payroll, attendance, and payslips](payroll-scope.md) | Monthly draft-to-paid payroll, attendance, payslip self-service, and statutory boundaries |
-| [Feature tree](paylume-feature-tree.md) | The full capability tree and repository map |
+| [Company registration and setup](company-registration-and-setup.md) | Register a company, complete guided setup, and create team accounts |
+| [Roles and access](roles-and-access.md) | What the Platform Owner, Company Owner, Manager, and Employee can do |
+| [Employee lifecycle](employee-lifecycle.md) | Create an account, onboard, manage employment changes, offboard, and rehire |
+| [Leave approval](leave-approval.md) | Request, review, and connect approved leave to attendance |
+| [Payroll, attendance, and payslips](payroll-scope.md) | Confirm attendance, create and pay payroll, and access payslips |
+| [Feature tree](paylume-feature-tree.md) | Current application capabilities and boundaries |
 
-## Role naming
+## Role names
 
-The registration flow displays the first company account as **Company Owner**. The backend stores its permission role as `COMPANY_ADMIN`. **Platform Owner** is a separate account with platform-level access; it is not the owner of a customer's workspace.
+The registering company account is displayed as **Company Owner** and uses the internal role name `COMPANY_ADMIN`. **Platform Owner** is a separate platform-level role; it is not the owner of a customer company.
 
-## Implementation status
-
-These are product diagrams, not a release timeline. The linked feature tree records what is implemented and what remains future scope. Payroll calculations now support a limited monthly workflow; statutory filing and remittance remain outside the product.
+These diagrams describe current application behavior, not a legal compliance guarantee or delivery timeline.

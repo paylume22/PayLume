@@ -2,35 +2,39 @@
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Invited: Company Owner or Manager adds Employee
-    Invited --> Onboarding: Employee accepts invite and sets password
-    Onboarding --> Active: Company Owner activates on/after start date
-    Active --> LeaveOfAbsence: Company Owner records leave and return date
-    LeaveOfAbsence --> Active: Company Owner records return
-    Active --> Offboarded: Company Owner records reason and end date
+    [*] --> NeedsSetup: Owner or Manager creates account
+    NeedsSetup --> Onboarding: Person opens setup link and sets password
+    Onboarding --> Active: Company Owner updates employment status
+    Active --> OnLeave: Company Owner records leave of absence
+    OnLeave --> Active: Company Owner records return
+    Active --> Offboarded: Company Owner records end date and reason
     Offboarded --> Onboarding: Company Owner rehires employee
     Offboarded --> [*]
 
     state Onboarding {
-        [*] --> ProfileAndJob
-        ProfileAndJob --> TasksAndDocuments
-        TasksAndDocuments --> ReadyForActivation
+        [*] --> ProfileAndJob: Job and start details
+        ProfileAndJob --> TasksAndDocuments: Assigned checklist
+        TasksAndDocuments --> Ready: Complete onboarding work
     }
 ```
 
 ```mermaid
 flowchart LR
-    CO["Company Owner"] -->|Creates Manager or Employee| INV["Invitation and account setup"]
-    M["Manager"] -->|Creates Employee for own team| INV
-    INV --> EMP["Employee record"]
-    EMP --> ORG["Job title, department,<br/>team, location, manager"]
-    EMP --> TASK["Onboarding task and document checklist"]
-    EMP --> HIST["Employment event history"]
-    HIST --> CHG["Role, salary or department change"]
-    HIST --> ABS["Leave of absence and return"]
-    HIST --> OFF["Offboarding with reason and date"]
-    OFF --> RE["Rehire into onboarding"]
-    RE --> EMP
+    OWNER["Company Owner"] -->|Creates Manager or Employee| ACCOUNT["Company account and employee record"]
+    MANAGER["Manager"] -->|Creates Employee for own team| ACCOUNT
+    CSV["Owner imports Employee CSV"] --> ACCOUNT
+    ACCOUNT --> LINK["Generate one-time password setup link"]
+    LINK --> SHARE["Creator copies and shares link"]
+    SHARE --> EMPLOYEE["Employee sets password"]
+    EMPLOYEE --> PROFILE["Profile, job, department, team,<br/>location, manager and starting salary"]
+    PROFILE --> TASKS["Onboarding tasks and documents"]
+    PROFILE --> HISTORY["Employment history"]
+    HISTORY --> CHANGE["Role, salary, reporting or department changes"]
+    HISTORY --> ABSENCE["Leave of absence and return"]
+    HISTORY --> EXIT["Offboard with reason and date"]
+    EXIT --> SETTLEMENT["Create full and final settlement draft"]
+    EXIT --> REHIRE["Rehire employee"]
+    REHIRE --> PROFILE
 ```
 
-Offboarded accounts cannot sign in or submit new leave requests, but remain in the directory with their employment history. A Manager can create Employees only; the Company Owner controls activation, offboarding, rehire, and company-wide lifecycle records.
+The account setup link is shared manually; the current app does not email it. Offboarded employees leave normal company workflows and can access their paid payslips and paid final settlement during the Company Owner’s configured read-only period.
