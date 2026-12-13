@@ -106,7 +106,10 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/pay-components/*/wage-classification").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/pay-components/*").hasRole("COMPANY_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/payroll/attendance-readiness").hasRole("COMPANY_ADMIN")
-                        .requestMatchers("/api/payroll/settings", "/api/payroll/runs", "/api/payroll/runs/**").hasRole("COMPANY_ADMIN")
+                        .requestMatchers("/api/payroll/settings", "/api/payroll/runs", "/api/payroll/runs/**",
+                                "/api/payroll/advances", "/api/payroll/advances/**",
+                                "/api/payroll/bonuses", "/api/payroll/bonuses/**",
+                                "/api/payroll/minimum-wages", "/api/payroll/minimum-wages/**").hasRole("COMPANY_ADMIN")
                         .requestMatchers("/api/payroll/settlements", "/api/payroll/settlements/**",
                                 "/api/payroll/leave-encashment", "/api/payroll/leave-encashment/**",
                                 "/api/payroll/gratuity/**").hasRole("COMPANY_ADMIN")

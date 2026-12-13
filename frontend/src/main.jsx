@@ -1586,7 +1586,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
           auditTime.format(new Date(event.createdAt)), event.actorName, auditActions[event.action] || event.action, event.targetLabel, event.details || '—',
         ] }))} />
     </Panel>
-    case 'security': return <SecuritySessions list={data.sessions} refresh={refresh} />
+    case 'security': return <SecuritySessions list={data.sessions} currentAccountId={user.id} refresh={refresh} />
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
     case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
@@ -2339,7 +2339,7 @@ function PayslipsPage({ slips, settlements = [] }) {
   </>
 }
 
-function SecuritySessions({ list, refresh }) {
+function SecuritySessions({ list, currentAccountId, refresh }) {
   const [workingId, setWorkingId] = useState(null)
   const [error, setError] = useState('')
   async function revoke(accountId) {
@@ -2359,9 +2359,11 @@ function SecuritySessions({ list, refresh }) {
     <Table headings={['Name','Email','Role','Active sessions','Last active','Action']} empty="No company accounts."
       rows={list.map((item) => ({ id: item.accountId, cells: [item.name, item.email, roleNames[item.role] || item.role, item.activeSessions,
         item.lastActiveAt ? auditTime.format(new Date(item.lastActiveAt)) : 'No active session',
-        <button className="text-button danger" disabled={!item.activeSessions || workingId === item.accountId}
-          onClick={() => revoke(item.accountId)}>{workingId === item.accountId ? 'Revoking…' : 'Revoke sessions'}</button>] }))} />
-    <p className="muted">Your own session is not revocable here. Use Sign out to end it.</p>
+        item.accountId === currentAccountId
+          ? <span className="muted">Current account</span>
+          : <button className="text-button danger" disabled={!item.activeSessions || workingId === item.accountId}
+              onClick={() => revoke(item.accountId)}>{workingId === item.accountId ? 'Revoking…' : 'Revoke sessions'}</button>] }))} />
+    <p className="muted">To end your own session, use Sign out. You can revoke sessions for other company accounts.</p>
   </Panel>
 }
 
