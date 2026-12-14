@@ -1,5 +1,6 @@
 package com.paylume.hr.persistence;
 
+import com.paylume.hr.security.PayrollFieldEncryption;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -39,10 +40,12 @@ import org.springframework.stereotype.Component;
 public class JdbcRepositoryFactory {
     private static final Pattern LOGICAL = Pattern.compile("(And|Or)");
     private final JdbcClient jdbc;
+    private final PayrollFieldEncryption encryption;
     private final Map<Class<?>, Model<?>> models = new HashMap<>();
 
-    public JdbcRepositoryFactory(JdbcClient jdbc) {
+    public JdbcRepositoryFactory(JdbcClient jdbc, PayrollFieldEncryption encryption) {
         this.jdbc = jdbc;
+        this.encryption = encryption;
     }
 
     @SuppressWarnings("unchecked")
@@ -106,7 +109,7 @@ public class JdbcRepositoryFactory {
         S entity = model.type.cast(value);
         Object id = model.get(model.id, entity);
         if (id == null) throw new IllegalArgumentException("Missing id for " + model.type.getSimpleName());
-        Map<String, Object> parameters = model.values(entity);
+        Map<String, Object> parameters = model.values(entity, id, encryption);
         String updateSql;
         if (model.version == null) {
             List<FieldMapping> changedFields = model.fields.stream().filter(field -> field != model.id).toList();
@@ -199,7 +202,7 @@ public class JdbcRepositoryFactory {
     }
 
     private List<?> queryList(Model<?> model, String sql, Map<String, Object> parameters) {
-        RowMapper<?> mapper = (row, rowNumber) -> model.map(row);
+        RowMapper<?> mapper = (row, rowNumber) -> model.map(row, encryption);
         return jdbc.sql(sql).params(parameters).query(mapper).list();
     }
 
@@ -208,7 +211,7 @@ public class JdbcRepositoryFactory {
         return "SELECT " + columns + " FROM " + quote(model.table);
     }
 
-    private static String quote(String identifier) {
+    static String quote(String identifier) {
         return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
 
@@ -239,7 +242,11 @@ public class JdbcRepositoryFactory {
                     JdbcColumn column = field.getAnnotation(JdbcColumn.class);
                     if (column == null) throw new IllegalArgumentException("Missing @JdbcColumn on " + type.getName() + "." + field.getName());
                     field.setAccessible(true);
-                    return new FieldMapping(field, column.value());
+                    boolean encrypted = field.isAnnotationPresent(JdbcEncrypted.class);
+                    if (encrypted && field.getType() != String.class) {
+                        throw new IllegalArgumentException("@JdbcEncrypted requires a String field.");
+                    }
+                    return new FieldMapping(field, column.value(), encrypted);
                 }).toList();
         FieldMapping id = fields.stream().filter(field -> field.field.isAnnotationPresent(JdbcId.class)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Missing @JdbcId on " + type.getName()));
@@ -247,7 +254,15 @@ public class JdbcRepositoryFactory {
         return new Model<>(type, table.value(), fields, id, version);
     }
 
-    private record FieldMapping(Field field, String column) {}
+    List<EncryptedTable> encryptedTables(Class<?>... types) {
+        return Arrays.stream(types).map(this::inspect).map(model -> new EncryptedTable(model.table, model.id.column,
+                model.fields.stream().filter(FieldMapping::encrypted).map(FieldMapping::column).toList()))
+                .filter(table -> !table.columns().isEmpty()).toList();
+    }
+
+    record EncryptedTable(String table, String id, List<String> columns) {}
+
+    private record FieldMapping(Field field, String column, boolean encrypted) {}
 
     private static final class Model<T> {
         private final Class<T> type;
@@ -264,9 +279,13 @@ public class JdbcRepositoryFactory {
             this.version = version;
         }
 
-        private Map<String, Object> values(T entity) {
+        private Map<String, Object> values(T entity, Object idValue, PayrollFieldEncryption encryption) {
             Map<String, Object> values = new LinkedHashMap<>();
-            for (FieldMapping mapping : fields) values.put(mapping.field.getName(), get(mapping, entity));
+            for (FieldMapping mapping : fields) {
+                Object value = get(mapping, entity);
+                values.put(mapping.field.getName(), mapping.encrypted
+                        ? encryption.protect((String) value, table, mapping.column, idValue) : value);
+            }
             return values;
         }
 
@@ -280,10 +299,15 @@ public class JdbcRepositoryFactory {
             catch (IllegalAccessException error) { throw new IllegalStateException(error); }
         }
 
-        private T map(ResultSet row) throws SQLException {
+        private T map(ResultSet row, PayrollFieldEncryption encryption) throws SQLException {
             try {
                 T target = type.getDeclaredConstructor().newInstance();
-                for (FieldMapping mapping : fields) set(mapping, target, row.getObject(mapping.column));
+                Object idValue = row.getObject(id.column);
+                for (FieldMapping mapping : fields) {
+                    Object value = mapping == id ? idValue : row.getObject(mapping.column);
+                    set(mapping, target, mapping.encrypted
+                            ? encryption.read((String) value, table, mapping.column, idValue) : value);
+                }
                 return target;
             } catch (ReflectiveOperationException error) {
                 throw new SQLException("Could not map a row to " + type.getName(), error);
@@ -374,6 +398,7 @@ public class JdbcRepositoryFactory {
             for (FieldMapping field : fields) {
                 String property = pascal(field.field.getName());
                 if (token.startsWith(property)) {
+                    if (field.encrypted) throw unsupported(method);
                     String suffix = token.substring(property.length());
                     boolean ignoreCase = suffix.endsWith("IgnoreCase");
                     if (ignoreCase) suffix = suffix.substring(0, suffix.length() - "IgnoreCase".length());
@@ -392,6 +417,7 @@ public class JdbcRepositoryFactory {
                         .filter(field -> remaining.startsWith(pascal(field.field.getName())))
                         .max(Comparator.comparingInt(field -> pascal(field.field.getName()).length()))
                         .orElseThrow(() -> unsupported(method));
+                if (match.encrypted) throw unsupported(method);
                 cursor += pascal(match.field.getName()).length();
                 boolean descending = text.startsWith("Desc", cursor);
                 if (descending) cursor += "Desc".length();

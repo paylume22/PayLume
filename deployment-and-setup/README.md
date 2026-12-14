@@ -67,6 +67,17 @@ Set these environment variables before starting Spring Boot. Their defaults are 
 
 After setting `PAYLUME_JWT_ENABLED=true` and a signing key, send your email and password as JSON to `POST /api/auth/token`. Use the response's `accessToken` in the `Authorization: Bearer` header. Send `{"refreshToken":"…"}` to `POST /api/auth/refresh` to replace both tokens, or to `POST /api/auth/revoke` to end the token session. The browser continues to use its existing cookie sign-in. Open [Swagger UI](http://localhost:8080/swagger.html) to try the enabled API endpoints.
 
+## Enable payroll field encryption
+
+`PAYLUME_PAYROLL_ENCRYPTION_ENABLED` defaults to `false`. Switch it to `true` to migrate and protect employee bank account holder names, bank names, account numbers, IFSC codes, employee PANs, pending and historical changes to those fields, and company PANs. Store `PAYLUME_PAYROLL_ENCRYPTION_KEY` as a deployment secret. The key must be Base64-encoded random data containing exactly 32 bytes.
+
+1. In a disposable environment, restore a protected copy of the target database and rehearse the migration with a test key. Verify masked views, authorized reveals, employee change requests, payroll approval, and bank CSV export.
+2. For the target database, take a verified backup and stop every application instance and background writer before enabling encryption. Backups and database logs from before migration can still contain plaintext and need their existing access and retention controls.
+3. Set `PAYLUME_PAYROLL_ENCRYPTION_ENABLED=true` and the deployment key, then start one application instance. Startup encrypts the existing values in one database transaction. Successful activation logs only the number of values migrated. An error rolls back the migration so startup can be retried.
+4. After verification, start the remaining instances with the same flag and key. PayLume verifies the key on every startup. After activation, a database requires encryption and the original key. To restore the previous app version, restore the pre-migration backup as part of a coordinated rollback and account for any writes made after cutover.
+
+Keep the key in the deployment secret store and back it up separately from the database. Retain it for restores of encrypted backups.
+
 ## Deploy a free pilot with Render and Neon
 
 1. Create a free Neon PostgreSQL project. In **Connect**, collect the direct hostname, database name, database role, and password.

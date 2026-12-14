@@ -32,6 +32,7 @@ class BankTransferController {
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename()).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .body(file.content());
     }
 }

@@ -7,7 +7,7 @@
 - [x] 5. Configurable deduction rules (Spec Part A) — commit: 6f2e76c
 - [x] 6. Corrections after paid (Spec Part D) — commit: 0fa8ba5
 - [x] 7. Salary revisions with effective dates — commit: a210c5d
-- [x] 8. Company details, bank details and PAN (Spec Part G; encryption deferred with TODO hardening) — commit: 4a7ff10
+- [x] 8. Company details, bank details and PAN (Spec Part G, including configurable field encryption and migration) — initial commit: 4a7ff10
 - [x] 9. Bank transfer file — commit: a4c9e25
 - [x] 10. Owner receives a salary (Spec Part F) — commit: 252cf92
 - [x] 11. Full and final settlement and gratuity (Spec Part E) — commits: 110d063, b13b71e, 1edc4d7
@@ -208,7 +208,7 @@ Running the full PostgreSQL test suite, biometric and geo features, WhatsApp and
 ## Hardening pass (end of development)
 
 - Re-enable the per-IP password reset rate limit outside development.
-- Encrypt bank details, PAN, and employee documents at rest.
+- Encrypt employee documents at rest. Bank details and PAN already have a separate rollout flag and migration.
 - Add the salary, payroll, bank, and PAN access log (roadmap item 30).
 - Enforce email verification in production (roadmap item 29).
 - Add the SMTP configuration check on startup.

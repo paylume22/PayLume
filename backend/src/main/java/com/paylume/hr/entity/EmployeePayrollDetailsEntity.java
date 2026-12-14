@@ -1,5 +1,6 @@
 package com.paylume.hr.entity;
 import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcEncrypted;
 import com.paylume.hr.persistence.JdbcId;
 import com.paylume.hr.persistence.JdbcTable;
 import com.paylume.hr.persistence.JdbcVersion;
@@ -13,16 +14,19 @@ public class EmployeePayrollDetailsEntity {
     @JdbcColumn("company_id")
     private String companyId;
     @JdbcColumn("account_holder_name")
+    @JdbcEncrypted
     private String accountHolderName;
     @JdbcColumn("bank_name")
+    @JdbcEncrypted
     private String bankName;
     @JdbcColumn("account_number")
-    // TODO hardening: encrypt account numbers at rest before launch.
+    @JdbcEncrypted
     private String accountNumber;
     @JdbcColumn("ifsc")
+    @JdbcEncrypted
     private String ifsc;
     @JdbcColumn("pan")
-    // TODO hardening: encrypt PAN at rest before launch.
+    @JdbcEncrypted
     private String pan;
     @JdbcColumn("uan")
     private String uan;

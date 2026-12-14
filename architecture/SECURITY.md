@@ -46,6 +46,12 @@ The audit log stores admin and record display names. Leave reasons and review no
 
 ## Production controls
 
+### Payroll identifiers at rest
+
+The `app.security.payroll-encryption.enabled` feature flag enables AES-256-GCM at the JDBC boundary. Protected values are tied to the table, column, and record ID. The application applies the same role, ownership, masking, and reveal-audit rules to the decrypted values. Authorized bank exports contain payment-routing data and are sent with private, no-store cache headers.
+
+The first enabled startup encrypts existing values and saves an encrypted key check in the same transaction. Later starts verify that key check, and an encrypted database cannot start with the flag off or a different key. [Migration and deployment steps](../deployment-and-setup/README.md#enable-payroll-field-encryption)
+
 For real employee data, configure HTTPS, encrypted database storage, verified database TLS, secret rotation, backups with recovery tests, and alerts. Add MFA or SSO, account recovery and offboarding, abuse controls, and longer-term audit retention and access policies before a production rollout. A shared session store is required to scale across app instances, and password changes currently revoke the session used for the change.
 
 [Deployment options](../deployment-and-setup/ENTERPRISE-HOSTING.md) · [Role requirements](../requirements/README.md)

@@ -1,5 +1,6 @@
 package com.paylume.hr.entity;
 import com.paylume.hr.persistence.JdbcColumn;
+import com.paylume.hr.persistence.JdbcEncrypted;
 import com.paylume.hr.persistence.JdbcId;
 import com.paylume.hr.persistence.JdbcTable;
 import com.paylume.hr.persistence.JdbcVersion;
@@ -15,7 +16,7 @@ public class PayrollSettingsEntity {
     @JdbcColumn("legal_name")
     private String legalName;
     @JdbcColumn("company_pan")
-    // TODO hardening: encrypt company PAN at rest before launch.
+    @JdbcEncrypted
     private String companyPan;
     @JdbcColumn("company_tan")
     private String companyTan;

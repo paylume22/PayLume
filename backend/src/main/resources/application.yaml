@@ -57,6 +57,9 @@ app:
     email: "${PAYLUME_OWNER_EMAIL:}"
     password: "${PAYLUME_OWNER_PASSWORD:}"
   security:
+    payroll-encryption:
+      enabled: "${PAYLUME_PAYROLL_ENCRYPTION_ENABLED:false}"
+      key: "${PAYLUME_PAYROLL_ENCRYPTION_KEY:}"
     jwt:
       enabled: "${PAYLUME_JWT_ENABLED:false}"
       # Base64-encoded signing key supplied by the deployment. Never commit a key.

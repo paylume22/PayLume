@@ -1,6 +1,7 @@
 package com.paylume.hr;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
@@ -20,6 +21,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.paylume.hr.repository.EmployeePayrollDetailsRepository;
+import com.paylume.hr.repository.EmployeePayrollDetailsChangeRequestRepository;
+import com.paylume.hr.repository.PayrollSettingsRepository;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +62,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -68,7 +73,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
         "app.owner.email=",
         "app.owner.password=",
         "app.security.jwt.enabled=true",
-        "app.security.jwt.secret=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
+        "app.security.jwt.secret=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+        "app.security.payroll-encryption.enabled=true",
+        "app.security.payroll-encryption.key=QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="
 })
 @AutoConfigureMockMvc
 class RegistrationAndSetupIntegrationTest {
@@ -91,6 +98,31 @@ class RegistrationAndSetupIntegrationTest {
     @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes;
     @Autowired JwtEncoder jwtEncoder;
     @Autowired JwtDecoder jwtDecoder;
+    @Autowired JdbcClient jdbc;
+    @Autowired EmployeePayrollDetailsRepository employeeBankDetails;
+    @Autowired EmployeePayrollDetailsChangeRequestRepository employeeBankRequests;
+    @Autowired PayrollSettingsRepository payrollSettingsRepository;
+
+    @Test
+    void startupMigratesExistingPayrollFieldsInPostgres() {
+        var legacy = employeeBankDetails.findById("legacy-payroll-user").orElseThrow();
+        assertEquals("Legacy Employee", legacy.getAccountHolderName());
+        assertEquals("Legacy Branch", legacy.getBankName());
+        assertEquals("00012345", legacy.getAccountNumber());
+        assertEquals("TEST0001234", legacy.getIfsc());
+        assertEquals("ABCDE1234F", legacy.getPan());
+        assertEquals("00023456", employeeBankRequests.findById("legacy-request").orElseThrow().getAccountNumber());
+        assertEquals("ABCCD2345E", payrollSettingsRepository.findById("legacy-payroll-company").orElseThrow().getCompanyPan());
+        var stored = jdbc.sql("""
+                SELECT account_holder_name, bank_name, account_number, ifsc, pan FROM employee_payroll_details
+                WHERE employee_id = 'legacy-payroll-user'
+                """).query().singleRow();
+        assertTrue(stored.values().stream().allMatch(value -> value.toString().startsWith("enc:v1:")));
+        assertNotEquals("00023456", jdbc.sql("SELECT account_number FROM employee_payroll_detail_change_requests WHERE id = 'legacy-request'")
+                .query(String.class).single());
+        assertNotEquals("ABCCD2345E", jdbc.sql("SELECT company_pan FROM payroll_settings WHERE company_id = 'legacy-payroll-company'")
+                .query(String.class).single());
+    }
 
     @Test
     void apiTokensRotateRevokeAndUseTheAccountRole() throws Exception {
@@ -205,7 +237,29 @@ class RegistrationAndSetupIntegrationTest {
             String schema = "paylume_test_" + UUID.randomUUID().toString().replace("-", "");
             TestDatabase database = new TestDatabase(url, username, password, schema);
             database.createSchema(schema);
+            database.seedLegacyPayroll();
             return database;
+        }
+
+        void seedLegacyPayroll() {
+            var source = new DriverManagerDataSource(applicationUrl(), username, password);
+            DatabasePopulatorUtils.execute(new ResourceDatabasePopulator(new ClassPathResource("schema.sql")), source);
+            var jdbc = JdbcClient.create(source);
+            jdbc.sql("INSERT INTO companies (id, name, created_on) VALUES ('legacy-payroll-company', 'Legacy Workspace', CURRENT_DATE)").update();
+            jdbc.sql("""
+                    INSERT INTO accounts (id, company_id, email, name, password_hash, role)
+                    VALUES ('legacy-payroll-user', 'legacy-payroll-company', 'legacy-payroll@fixture.test',
+                            'Legacy Employee', 'unusable-test-password', 'COMPANY_ADMIN')
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO employee_payroll_details (employee_id, company_id, account_holder_name, bank_name, account_number, ifsc, pan)
+                    VALUES ('legacy-payroll-user', 'legacy-payroll-company', 'Legacy Employee', 'Legacy Branch', '00012345', 'TEST0001234', 'ABCDE1234F')
+                    """).update();
+            jdbc.sql("""
+                    INSERT INTO employee_payroll_detail_change_requests (id, employee_id, company_id, requested_by, account_number, pan, status)
+                    VALUES ('legacy-request', 'legacy-payroll-user', 'legacy-payroll-company', 'legacy-payroll-user', '00023456', 'ABCCE3456D', 'PENDING')
+                    """).update();
+            jdbc.sql("INSERT INTO payroll_settings (company_id, company_pan) VALUES ('legacy-payroll-company', 'ABCCD2345E')").update();
         }
 
         private static String environment(String preferred, String fallback) {
@@ -362,10 +416,11 @@ class RegistrationAndSetupIntegrationTest {
         ObjectNode payrollSettings = (ObjectNode) JSON.readTree(mvc.perform(get("/api/payroll/settings").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         payrollSettings.put("legalName", "Northwind Studio Pvt Ltd").put("lwfEnabled", true)
-                .put("lwfDeductionMonth", today.getMonthValue());
+                .put("lwfDeductionMonth", today.getMonthValue()).put("companyPan", "AABCN9876R");
         mvc.perform(put("/api/payroll/settings").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(payrollSettings)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.lwfEnabled").value(true));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lwfEnabled").value(true))
+                .andExpect(jsonPath("$.companyPan").value("AABCN9876R"));
 
         mvc.perform(post("/api/leave-policies").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"leaveTypeId\":\"ANNUAL\",\"annualAllowance\":24,\"monthlyAccrual\":2,\"carryoverLimit\":0,\"effectiveOn\":\"2020-01-01\"}"))
@@ -418,6 +473,40 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new PasswordReset(employeeSetupToken, "EmployeeAccountPassword-123"))))
                 .andExpect(status().isNoContent());
         MockHttpSession employeeSession = login("employee@paylume.test", "EmployeeAccountPassword-123");
+        String employeeBank = "/api/people/" + employeeId + "/payroll-details";
+        mvc.perform(put(employeeBank).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pan\":\"SYNTHETIC-INVALID-PAN\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Check the payroll fields and try again."));
+        mvc.perform(put("/api/people/" + managerId + "/payroll-details").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of(
+                                "accountNumber", "0000987654", "ifsc", "TEST0001234", "pan", "ABCDE1234F"))))
+                .andExpect(status().isOk());
+        MvcResult requestedBank = mvc.perform(post(employeeBank + "/change-request").session(employeeSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of(
+                                "accountHolderName", "Taylor Employee", "bankName", "Demo Bank",
+                                "accountNumber", "0000123456", "ifsc", "TEST0002345", "pan", "ABCDF2345G"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.maskedAccountNumber").value(org.hamcrest.Matchers.endsWith("3456"))).andReturn();
+        String requestId = JSON.readTree(requestedBank.getResponse().getContentAsString()).get("id").asText();
+        String bankRequest = "/api/bank-details/change-requests/" + requestId;
+        mvc.perform(post(bankRequest + "/reveal").session(ownerSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accountNumber").value("0000123456"))
+                .andExpect(jsonPath("$.pan").value("ABCDF2345G"));
+        mvc.perform(patch(bankRequest).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approved\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(post(employeeBank + "/reveal").session(managerSession).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(employeeBank + "/reveal").session(employeeSession).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accountNumber").value("0000123456"));
+        var encryptedBank = jdbc.sql("SELECT account_number, pan FROM employee_payroll_details WHERE employee_id = :id")
+                .param("id", employeeId).query().singleRow();
+        assertTrue(encryptedBank.values().stream().allMatch(value -> value.toString().startsWith("enc:v1:")));
+        String transfer = "/api/payroll/runs/" + runId + "/bank-transfer.csv";
+        mvc.perform(get(transfer).session(employeeSession)).andExpect(status().isForbidden());
+        mvc.perform(get(transfer).session(ownerSession)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"0000123456\",\"TEST0002345\"")));
         byte[] offerBytes = "%PDF-1.4\n% Sample offer letter".getBytes(StandardCharsets.US_ASCII);
         var offerLetter = new MockMultipartFile("file", "offer-letter.pdf", "application/pdf", offerBytes);
         mvc.perform(multipart("/api/employee-documents").file(offerLetter).param("category", "OFFER_LETTER")

@@ -298,6 +298,7 @@ ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS statutory_rounding_mode VA
     CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE'));
 ALTER TABLE payroll_settings ALTER COLUMN statutory_rounding_mode SET DEFAULT 'CEILING_RUPEE';
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_pan VARCHAR(10);
+ALTER TABLE payroll_settings ALTER COLUMN company_pan SET DATA TYPE VARCHAR(1024);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_tan VARCHAR(10);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS registered_address VARCHAR(500);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_establishment_code VARCHAR(40);
@@ -439,6 +440,25 @@ CREATE TABLE IF NOT EXISTS employee_payroll_detail_change_requests (
 );
 CREATE INDEX IF NOT EXISTS bank_detail_requests_pending_by_company
     ON employee_payroll_detail_change_requests(company_id, status, requested_at);
+
+-- Preserve legacy values while allowing authenticated ciphertext to fit in the same columns.
+ALTER TABLE employee_payroll_details ALTER COLUMN account_holder_name SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_details ALTER COLUMN bank_name SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_details ALTER COLUMN account_number SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_details ALTER COLUMN ifsc SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_details ALTER COLUMN pan SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_detail_change_requests ALTER COLUMN account_holder_name SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_detail_change_requests ALTER COLUMN bank_name SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_detail_change_requests ALTER COLUMN account_number SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_detail_change_requests ALTER COLUMN ifsc SET DATA TYPE VARCHAR(1024);
+ALTER TABLE employee_payroll_detail_change_requests ALTER COLUMN pan SET DATA TYPE VARCHAR(1024);
+
+CREATE TABLE IF NOT EXISTS payroll_encryption_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    key_check VARCHAR(1024)
+);
+INSERT INTO payroll_encryption_state (id) SELECT 1
+WHERE NOT EXISTS (SELECT 1 FROM payroll_encryption_state WHERE id = 1);
 
 CREATE TABLE IF NOT EXISTS payroll_runs (
     id VARCHAR(36) PRIMARY KEY,
