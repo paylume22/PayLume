@@ -72,11 +72,13 @@ class EmployeeController {
     private final HrService hr;
     private final EmployeeService employees;
     private final PayrollService payroll;
+    private final OfferLetterService offerLetters;
 
-    EmployeeController(HrService hr, EmployeeService employees, PayrollService payroll) {
+    EmployeeController(HrService hr, EmployeeService employees, PayrollService payroll, OfferLetterService offerLetters) {
         this.hr = hr;
         this.employees = employees;
         this.payroll = payroll;
+        this.offerLetters = offerLetters;
     }
 
     private HrService.Person me(Principal principal) { return hr.person(principal.getName()); }
@@ -103,6 +105,12 @@ class EmployeeController {
     @ResponseStatus(NO_CONTENT)
     void deleteOrganizationItem(Principal principal, @PathVariable String kind, @PathVariable String id) {
         employees.deleteOrganizationItem(me(principal), kind, id);
+    }
+
+    @PostMapping("/people/{employeeId}/offer-letter/generate")
+    @ResponseStatus(CREATED)
+    EmployeeService.EmployeeDocument generateOfferLetter(Principal principal, @PathVariable String employeeId) {
+        return offerLetters.generate(me(principal), employeeId);
     }
 
     @GetMapping("/employee-profile")

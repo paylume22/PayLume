@@ -508,6 +508,28 @@ class EmployeeService {
         }
     }
 
+    @Transactional
+    EmployeeDocument saveGeneratedOfferLetter(HrService.Person actor, String employeeId, String fileName, byte[] pdf) {
+        requireAdmin(actor);
+        ensureEmployeeRecord(actor.companyId(), employeeId);
+        if (pdf == null || pdf.length == 0 || pdf.length > MAX_DOCUMENT_BYTES || !hasPdfHeader(pdf)) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The generated offer letter is not a valid PDF.");
+        }
+        String fileId = id();
+        // TODO hardening: encrypt employee documents at rest.
+        jdbc.sql("""
+                INSERT INTO employee_documents (id, company_id, employee_id, file_name, category, content_type, content_base64)
+                VALUES (:id, :company, :employee, :name, 'OFFER_LETTER', 'application/pdf', :content)
+                """).param("id", fileId).param("company", actor.companyId()).param("employee", employeeId)
+                .param("name", fileName).param("content", Base64.getEncoder().encodeToString(pdf)).update();
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(id()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
+        event.setAction(HrService.AuditAction.OFFER_LETTER_GENERATED.name()); event.setTargetId(employeeId);
+        event.setTargetLabel("Offer letter"); event.setDetails("Generated an offer letter PDF from the current onboarding and salary details.");
+        event.setCreatedAt(OffsetDateTime.now()); companyAuditRepository.save(event);
+        return document(actor.companyId(), fileId).metadata();
+    }
+
     private static boolean hasPdfHeader(byte[] bytes) {
         return bytes.length >= 5 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D'
                 && bytes[3] == 'F' && bytes[4] == '-';

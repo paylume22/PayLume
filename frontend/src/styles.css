@@ -67,6 +67,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .setup-link-card p { margin: .3rem 0 0; }
 .setup-link-card input { min-width: 0; }
 .setup-link-card button { white-space: nowrap; }
+.setup-link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.setup-offer-download { display: inline-flex; align-items: center; padding: .72rem 1rem; border-radius: 8px; font-weight: 650; text-decoration: none; white-space: nowrap; }
 .status { display: inline-block; padding: .3rem .65rem; border-radius: 99px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
 .status.open { color: #315c43; background: #eaf4e6; }
 .status.confirmed, .status.approved { color: #26583a; background: #e3f3e6; }

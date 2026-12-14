@@ -59,7 +59,7 @@ export function Table({ headings, rows, empty }) {
   </table></div>
 }
 
-export function SetupLinkCard({ url, email }) {
+export function SetupLinkCard({ url, email, offerLetterDocumentId }) {
   const [copied, setCopied] = useState(false)
   if (!url) return null
   const fullUrl = new URL(url, window.location.origin).toString()
@@ -72,8 +72,9 @@ export function SetupLinkCard({ url, email }) {
     }
   }
   return <div className="setup-link-card">
-    <div><strong>{email || 'Account setup link'}</strong><p className="muted">Share this one-time link with the team member so they can set a password. It expires in 30 minutes.</p></div>
+    <div><strong>{email || 'Account setup link'}</strong><p className="muted">Share this one-time link with the team member so they can set a password. It expires in 30 minutes.{offerLetterDocumentId ? ' The offer letter was generated from the onboarding details.' : ''}</p></div>
     <input aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
-    <button type="button" className="secondary" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
+    <div className="setup-link-actions"><button type="button" className="secondary" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
+      {offerLetterDocumentId && <a className="secondary setup-offer-download" href={`/api/documents/${offerLetterDocumentId}`}>Download offer letter</a>}</div>
   </div>
 }

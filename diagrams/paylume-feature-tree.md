@@ -15,6 +15,8 @@ mindmap
       Reporting structure tree
       Organization changes in audit history
       Team member and CSV setup
+      Offer letter generated from onboarding and salary details
+      Offer letter saved to employee documents for download
       Manual password setup links
     Roles and access
       Platform Owner
@@ -71,6 +73,7 @@ PayLume
 │   ├── Employee records, profile and self-service
 │   ├── Add Employees by Company Owner or their Manager
 │   ├── CSV import, onboarding templates, tasks and documents
+│   ├── Owner-generated offer letter PDF from job, start date and salary details
 │   ├── Salary revisions and employment history
 │   ├── Leave of absence, return, offboarding, settlement and rehire
 │   └── Goals, reviews, training, certifications and skills

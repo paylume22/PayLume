@@ -63,6 +63,7 @@ const auditActions = {
   ACCOUNT_CREATED: 'Account created',
   ACCOUNT_ROLE_CHANGED: 'Account role changed',
   ORGANIZATION_STRUCTURE_CHANGED: 'Organization structure changed',
+  OFFER_LETTER_GENERATED: 'Offer letter generated',
   ONBOARDING_TEMPLATE_UPDATED: 'Onboarding template updated',
   EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
   CANDIDATE_ADDED: 'Candidate added',
@@ -497,6 +498,8 @@ function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
 function EmployeeRecord({ employee, managers, people, close, refreshPeople, salaryManagementEnabled = false }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [offerLetterError, setOfferLetterError] = useState('')
+  const [generatingOfferLetter, setGeneratingOfferLetter] = useState(false)
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision((value) => value + 1)
   useEffect(() => {
@@ -518,6 +521,21 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   if (error) return <Panel title={`HR record · ${employee.name}`}><p className="feedback error" role="alert">{error}</p><button className="secondary" onClick={close}>Back to directory</button></Panel>
   if (!data) return <p role="status" className="muted">Loading employee record…</p>
   const { profile, organization, types } = data
+  const offerLetter = data.documents.find((document) => document.category === 'OFFER_LETTER')
+  const offerEffectiveDate = employee.startDate || localToday()
+  const salaryReadyForOffer = data.salaryRevisions.some((item) => item.effectiveFrom <= offerEffectiveDate)
+  async function generateOfferLetter() {
+    setGeneratingOfferLetter(true)
+    setOfferLetterError('')
+    try {
+      await api(`/people/${employee.id}/offer-letter/generate`, { method: 'POST', body: {} })
+      refresh()
+    } catch (failure) {
+      setOfferLetterError(failure.message)
+    } finally {
+      setGeneratingOfferLetter(false)
+    }
+  }
   return <>
     <div className="record-toolbar"><button className="secondary" onClick={close}>← Team directory</button><span className={`badge employee-${employee.employmentStatus.toLowerCase()}`}>{employee.employmentStatus.replace('_', ' ')}</span></div>
     <Panel title={`Employee record · ${employee.name}`} description={`${employee.jobTitle || 'Employee'} · ${employee.email}`}>
@@ -543,6 +561,12 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
     </Panel>
     {salaryManagementEnabled && <SalaryRevisionPanel employee={employee} profile={profile} revisions={data.salaryRevisions}
       components={data.payComponents.filter((item) => item.active)} refresh={refresh} />}
+    {salaryManagementEnabled && <Panel title="Offer letter" description="Generated from the employee’s onboarding details and starting salary. The PDF is saved to their employee documents.">
+      {offerLetter ? <p><a href={`/api/documents/${offerLetter.id}`}>Download offer letter</a></p>
+        : salaryReadyForOffer ? <button className="secondary" disabled={generatingOfferLetter} onClick={generateOfferLetter}>{generatingOfferLetter ? 'Generating…' : 'Generate offer letter'}</button>
+          : <p className="muted">Add a starting salary effective on or before the employee’s start date, then generate the offer letter.</p>}
+      {offerLetterError && <p className="feedback error" role="alert">{offerLetterError}</p>}
+    </Panel>}
     {employee.employmentStatus === 'ACTIVE' && <Panel title="Leave of absence" description="Record an extended absence separately from day-to-day leave requests.">
       <ActionForm className="panel-form" button="Start leave of absence" onSuccess={refresh}
         onSave={(body) => api(`/people/${employee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'ON_LEAVE' } })}>
@@ -663,13 +687,13 @@ function PeopleCsvImport({ refresh }) {
     } catch (failure) { setErrors([failure.message]) }
     finally { setBusy(false) }
   }
-  return <Panel title="Import team members from CSV" description="Preview and correct the rows first. After confirmation, PayLume creates accounts and generates one-time setup links for you to share directly.">
+  return <Panel title="Import team members from CSV" description="Preview and correct the rows first. Each imported member with a starting monthly salary receives an offer letter PDF, saved to their employee documents and available to download below.">
     <p><a href="/employee-import-template.csv" download>Download the CSV template</a></p>
     <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(event) => loadFile(event.target.files?.[0]).catch((failure) => setErrors([failure.message]))} /></Field>
     {fileName && <p className="muted">Previewing {fileName} · {rows.length} row(s)</p>}
     {errors.length > 0 && <div className="feedback error" role="alert"><strong>Fix these import issues before continuing</strong><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
     {message && <p className="feedback success" role="status">{message}</p>}
-    {setupLinks.length > 0 && <div className="setup-links-list">{setupLinks.map((item) => <SetupLinkCard key={item.email} email={item.email} url={item.setupUrl} />)}</div>}
+    {setupLinks.length > 0 && <div className="setup-links-list">{setupLinks.map((item) => <SetupLinkCard key={item.email} email={item.email} url={item.setupUrl} offerLetterDocumentId={item.offerLetterDocumentId} />)}</div>}
     {rows.length > 0 && <Table headings={['Name','Email','Role','Manager email','Start date','Job title','Department','Starting monthly salary']} empty=""
       rows={rows.map((person, index) => ({ id: `${person.email}-${index}`, cells: [person.name,person.email,roleNames[person.role] || 'Invalid role',person.managerEmail || 'Company Owner',person.startDate || '—',person.jobTitle || '—',person.department || '—',person.monthlySalary == null ? 'Not set' : `${person.salaryCurrency} ${Number(person.monthlySalary).toFixed(2)}`] }))} />}
     {rows.length > 0 && <button className="primary" disabled={busy || errors.length > 0} onClick={confirmImport}>{busy ? 'Importing…' : `Confirm import of ${rows.length} people`}</button>}
@@ -708,6 +732,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   const [workingId, setWorkingId] = useState(null)
   const [actionError, setActionError] = useState('')
   const [setupUrl, setSetupUrl] = useState('')
+  const [offerLetterDocumentId, setOfferLetterDocumentId] = useState(null)
   const [recordId, setRecordId] = useState(null)
   const [roleChangeId, setRoleChangeId] = useState(null)
   const managers = list.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
@@ -732,7 +757,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
     <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume creates a one-time password setup link for you to share directly; no email is sent.">
-      <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setRole('MANAGER'); refresh() }}
+      <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole,
           monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
           salaryCurrency: body.monthlySalary ? (body.salaryCurrency || 'INR').toUpperCase() : null } })}>
@@ -767,10 +792,11 @@ function People({ list, refresh, managerMode = false, organization, invitations 
           </>}
         </div>
         {!managerMode && selectedRole === 'EMPLOYEE' && <p className="muted">If provided, this creates the employee’s first effective-dated salary revision from their start date. Leave it blank to add salary later.</p>}
+        {!managerMode && <p className="muted">When a starting salary is provided, PayLume generates an offer letter PDF from the recorded role, start date, organization details where available, and salary. You can download it after adding the person.</p>}
         <p className="muted">{managerMode ? roleAccess.EMPLOYEE : roleAccess[selectedRole]}</p>
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
       </ActionForm>
-      {setupUrl && <SetupLinkCard url={setupUrl} />}
+      {setupUrl && <SetupLinkCard url={setupUrl} offerLetterDocumentId={offerLetterDocumentId} />}
     </Panel>
     {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status']} empty="You have not added any employees yet."
       rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' ')] }))} /></Panel>}
@@ -1406,6 +1432,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [teamSetupUrl, setTeamSetupUrl] = useState('')
+  const [teamOfferLetterDocumentId, setTeamOfferLetterDocumentId] = useState(null)
   const managers = people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
 
   function setStep(nextStep) {
@@ -1469,8 +1496,8 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 
     {step === 2 && <>
       <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form, including a starting monthly salary. If no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose their role, start date, and organization details. Add the starting salary so the person is ready for a monthly payroll draft. PayLume generates a one-time setup link for you to share directly; no email is sent.">
-        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
+      <Panel title="Add a team member" description="Choose their role, start date, organization details, and starting salary. PayLume creates the salary revision and an offer letter PDF, then saves the letter to the employee’s documents. You can download it with the setup link below; no email is sent.">
+        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setTeamOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
           onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null,
             monthlySalary: Number(body.monthlySalary), salaryCurrency: payrollSettings?.currency || 'INR' } })}>
           <div className="form-grid">
@@ -1496,7 +1523,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
           <p className="setup-note">{roleAccess[role]}</p>
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
         </ActionForm>
-        {teamSetupUrl && <SetupLinkCard url={teamSetupUrl} />}
+        {teamSetupUrl && <SetupLinkCard url={teamSetupUrl} offerLetterDocumentId={teamOfferLetterDocumentId} />}
         <Table headings={['Name','Email','Role','Reports to','Status']} empty="No additional team members added yet. The Company Owner account is ready."
           rows={people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).map((person) => ({ id: person.id, cells: [person.name,person.email,roleNames[person.role],person.managerName || '—',person.employmentStatus.replace('_',' ')] }))} />
       </Panel>

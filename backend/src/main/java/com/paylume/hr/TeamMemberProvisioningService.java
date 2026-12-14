@@ -20,14 +20,17 @@ class TeamMemberProvisioningService {
     private final HrService hr;
     private final PayrollService payroll;
     private final AccountSetupService accountSetup;
+    private final OfferLetterService offerLetters;
 
-    TeamMemberProvisioningService(HrService hr, PayrollService payroll, AccountSetupService accountSetup) {
+    TeamMemberProvisioningService(HrService hr, PayrollService payroll, AccountSetupService accountSetup,
+                                 OfferLetterService offerLetters) {
         this.hr = hr;
         this.payroll = payroll;
         this.accountSetup = accountSetup;
+        this.offerLetters = offerLetters;
     }
 
-    record ProvisionedAccount(String id, String email, String setupUrl) {}
+    record ProvisionedAccount(String id, String email, String setupUrl, String offerLetterDocumentId) {}
 
     // Roll back the employee record if salary setup or link creation fails.
     @Transactional
@@ -38,7 +41,7 @@ class TeamMemberProvisioningService {
         HrService.ImportedAccount account = hr.addPerson(actor, name, email, role, managerId, startDate,
                 jobTitle, department, departmentId, teamId, locationId);
         if (salary != null) createInitialRevision(actor, account.id(), salary);
-        return provisionedAccount(actor, account);
+        return provisionedAccount(actor, account, salary != null);
     }
 
     @Transactional
@@ -57,12 +60,16 @@ class TeamMemberProvisioningService {
                     "An imported team member could not be matched to their salary setup.");
             createInitialRevision(actor, employeeId, salary);
         }
-        return accounts.stream().map(account -> provisionedAccount(actor, account)).toList();
+        var paidAccounts = salaries.stream().map(salary -> normalize(salary.email())).collect(java.util.stream.Collectors.toSet());
+        return accounts.stream().map(account -> provisionedAccount(actor, account, paidAccounts.contains(normalize(account.email())))).toList();
     }
 
-    private ProvisionedAccount provisionedAccount(HrService.Person actor, HrService.ImportedAccount account) {
+    private ProvisionedAccount provisionedAccount(HrService.Person actor, HrService.ImportedAccount account, boolean salaryProvided) {
         String setupUrl = accountSetup.createAccountSetupLink(account.id(), actor.id());
-        return new ProvisionedAccount(account.id(), account.email(), setupUrl);
+        String offerLetterId = salaryProvided && actor.role() == HrService.Role.COMPANY_ADMIN
+                ? offerLetters.generateIfReady(actor, account.id()).map(EmployeeService.EmployeeDocument::id).orElse(null)
+                : null;
+        return new ProvisionedAccount(account.id(), account.email(), setupUrl, offerLetterId);
     }
 
     private SalaryStart salaryStart(HrService.Person actor, BigDecimal amount, String currency,

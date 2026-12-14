@@ -60,8 +60,8 @@ class HrController {
                         @DecimalMin("0.01") @Digits(integer = 12, fraction = 2) BigDecimal monthlySalary,
                         @Pattern(regexp = "[A-Za-z]{3}") String salaryCurrency) {}
     record ImportPeople(@NotEmpty @Size(max = 100) List<@Valid ImportPerson> people) {}
-    record SetupLink(String email, String setupUrl) {}
-    record CreatedTeamMember(String id, String email, String setupUrl) {}
+    record SetupLink(String email, String setupUrl, String offerLetterDocumentId) {}
+    record CreatedTeamMember(String id, String email, String setupUrl, String offerLetterDocumentId) {}
     record ImportResult(int created, List<SetupLink> setupLinks) {}
     record NewHoliday(@NotBlank @Size(max = 120) String name, @NotNull LocalDate date) {}
     record ManagerChange(@NotBlank @Size(max = 36) String managerId) {}
@@ -183,7 +183,7 @@ class HrController {
         var account = teamMembers.addPerson(actor, input.name(), input.email(), input.role(), input.managerId(),
                 input.startDate(), input.jobTitle(), input.department(), input.departmentId(), input.teamId(), input.locationId(),
                 input.monthlySalary(), input.salaryCurrency());
-        return new CreatedTeamMember(account.id(), account.email(), account.setupUrl());
+        return new CreatedTeamMember(account.id(), account.email(), account.setupUrl(), account.offerLetterDocumentId());
     }
 
     @PostMapping("/people/import")
@@ -194,7 +194,7 @@ class HrController {
                 row.role(), row.managerEmail(), row.startDate(), row.jobTitle(), row.department(), row.monthlySalary(), row.salaryCurrency())).toList();
         var accounts = teamMembers.importPeople(actor, rows);
         List<SetupLink> setupLinks = accounts.stream()
-                .map(account -> new SetupLink(account.email(), account.setupUrl()))
+                .map(account -> new SetupLink(account.email(), account.setupUrl(), account.offerLetterDocumentId()))
                 .toList();
         return new ImportResult(accounts.size(), setupLinks);
     }
