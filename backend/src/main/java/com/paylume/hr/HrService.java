@@ -237,7 +237,13 @@ class HrService {
                 || department == null || department.isBlank())) {
             throw badRequest("Employees need a start date, job title, and department.");
         }
-        if (role == Role.EMPLOYEE) validateOrganizationAssignment(admin.companyId(), departmentId, teamId, locationId);
+        if (role == Role.EMPLOYEE) {
+            // Onboarding forms submit an empty string for unselected organization assignments.
+            departmentId = optionalOrganizationId(departmentId);
+            teamId = optionalOrganizationId(teamId);
+            locationId = optionalOrganizationId(locationId);
+            validateOrganizationAssignment(admin.companyId(), departmentId, teamId, locationId);
+        }
         String reviewer = switch (role) {
             case MANAGER -> admin.id();
             case EMPLOYEE -> admin.role() == Role.MANAGER ? admin.id()
@@ -373,6 +379,10 @@ class HrService {
     }
 
     private record TemplateTask(String itemType, String title, String description, int dueAfterDays, String assigneeRole) {}
+
+    private static String optionalOrganizationId(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
 
     private void validateOrganizationAssignment(String companyId, String departmentId, String teamId, String locationId) {
         validateOrgLink(companyId, departmentId, "org_departments", "Department");

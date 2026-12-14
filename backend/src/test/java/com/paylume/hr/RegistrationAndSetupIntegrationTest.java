@@ -757,6 +757,61 @@ class RegistrationAndSetupIntegrationTest {
     }
 
     @Test
+    void onboardingWithStartingSalaryGeneratesOfferAndActivatesEmployee() throws Exception {
+        String company = "Offer Letter Onboarding";
+        String ownerEmail = "owner@offer-onboarding.test";
+        String ownerPassword = "CompanyOwnerPassword-123";
+        String employeeEmail = "analyst@offer-onboarding.test";
+        String employeePassword = "EmployeeAccountPassword-123";
+        LocalDate today = LocalDate.now();
+        registerRecruitingCompany(company, ownerEmail, ownerPassword);
+        MockHttpSession owner = login(ownerEmail, ownerPassword);
+
+        ObjectNode input = JSON.createObjectNode()
+                .put("name", "Taylor Analyst").put("email", employeeEmail).put("role", "EMPLOYEE")
+                .put("startDate", today.toString()).put("jobTitle", "Analyst").put("department", "Finance")
+                .put("departmentId", "").put("teamId", "").put("locationId", "")
+                .put("monthlySalary", 45000).put("salaryCurrency", "INR");
+        MvcResult created = mvc.perform(post("/api/people").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(input)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.offerLetterDocumentId").isNotEmpty())
+                .andExpect(jsonPath("$.setupUrl").isNotEmpty()).andReturn();
+        JsonNode employee = JSON.readTree(created.getResponse().getContentAsString());
+        String employeePath = "/api/people/" + employee.get("id").asText();
+        String documentId = employee.get("offerLetterDocumentId").asText();
+        String documentPath = "/api/documents/" + documentId;
+        MvcResult downloaded = mvc.perform(get(documentPath).session(owner)).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF)).andReturn();
+        byte[] pdf = downloaded.getResponse().getContentAsByteArray();
+        try (var letter = Loader.loadPDF(pdf)) {
+            String text = new PDFTextStripper().getText(letter);
+            assertTrue(text.contains(company));
+            assertTrue(text.contains("Taylor Analyst"));
+            assertTrue(text.contains("Monthly salary: INR 45000.00"));
+        }
+        mvc.perform(post(employeePath + "/offer-letter/generate").session(owner).with(csrf()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.category").value("OFFER_LETTER"));
+        mvc.perform(get(documentPath)).andExpect(status().isUnauthorized());
+
+        String token = tokenFrom(employee.get("setupUrl").asText());
+        mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(new PasswordReset(token, employeePassword))))
+                .andExpect(status().isNoContent());
+        MockHttpSession employeeSession = login(employeeEmail, employeePassword);
+        mvc.perform(get("/api/me").session(employeeSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.employmentStatus").value("ONBOARDING"));
+        mvc.perform(patch(employeePath + "/lifecycle").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("status", "ACTIVE", "effectiveDate", today))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/me").session(employeeSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.employmentStatus").value("ACTIVE"));
+        mvc.perform(get("/api/employee-documents").session(employeeSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", org.hamcrest.Matchers.hasItem(documentId)));
+        mvc.perform(get(documentPath).session(employeeSession)).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF)).andExpect(content().bytes(pdf));
+    }
+
+    @Test
     void changingPasswordExpiresOtherBrowserSessions() throws Exception {
         String email = "owner@password-change.test";
         String password = "CompanyOwnerPassword-123";

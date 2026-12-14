@@ -14,6 +14,7 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.pdmodel.graphics.state.RenderingMode;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -21,7 +22,6 @@ class OfferLetterPdf {
     record Download(String filename, byte[] bytes) {}
 
     private static final String FONT = "/org/apache/pdfbox/resources/ttf/LiberationSans-Regular.ttf";
-    private static final String BOLD_FONT = "/org/apache/pdfbox/resources/ttf/LiberationSans-Bold.ttf";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH);
 
     Download generate(CompanySetupService.Profile company, EmployeeService.EmployeeProfile employee,
@@ -37,12 +37,11 @@ class OfferLetterPdf {
     private byte[] render(CompanySetupService.Profile company, EmployeeService.EmployeeProfile employee,
                           HrService.Person person, PayrollService.SalaryRevision salary, String title, LocalDate issuedOn) {
         try (var pdf = new PDDocument(); var bytes = new ByteArrayOutputStream();
-             var regularResource = PDDocument.class.getResourceAsStream(FONT);
-             var boldResource = PDDocument.class.getResourceAsStream(BOLD_FONT)) {
-            var regular = PDType0Font.load(pdf, regularResource);
-            var bold = PDType0Font.load(pdf, boldResource);
+             var fontResource = PDDocument.class.getResourceAsStream(FONT)) {
+            if (fontResource == null) throw new IOException("The offer letter font is missing from the PDFBox dependency.");
+            var font = PDType0Font.load(pdf, fontResource);
             pdf.getDocumentInformation().setTitle("Offer letter - " + employee.name());
-            try (var page = new Page(pdf, regular, bold)) {
+            try (var page = new Page(pdf, font)) {
                 page.paragraph(company.companyName(), 13, true);
                 if (company.businessAddress() != null && !company.businessAddress().isBlank())
                     page.paragraph(company.businessAddress(), 9, false);
@@ -98,14 +97,15 @@ class OfferLetterPdf {
 
     private static final class Page implements AutoCloseable {
         private static final float LEFT = 52, RIGHT = 543, BOTTOM = 52;
+        private static final Color TEXT_COLOR = new Color(28, 55, 45);
         private final PDDocument pdf;
-        private final PDType0Font regular;
-        private final PDType0Font bold;
+        private final PDType0Font font;
         private PDPageContentStream stream;
         private float y;
 
-        Page(PDDocument pdf, PDType0Font regular, PDType0Font bold) throws IOException {
-            this.pdf = pdf; this.regular = regular; this.bold = bold;
+        Page(PDDocument pdf, PDType0Font font) throws IOException {
+            this.pdf = pdf;
+            this.font = font;
             newPage();
         }
 
@@ -122,12 +122,17 @@ class OfferLetterPdf {
         }
 
         void paragraph(String value, float size, boolean strong) throws IOException {
-            var font = strong ? bold : regular;
             for (String line : wrap(supportedText(value, font), font, size, RIGHT - LEFT)) {
                 ensureSpace(size + 7);
+                if (strong) {
+                    stream.setStrokingColor(TEXT_COLOR);
+                    stream.setLineWidth(0.25f);
+                }
                 stream.beginText();
                 stream.setFont(font, size);
-                stream.setNonStrokingColor(new Color(28, 55, 45));
+                stream.setNonStrokingColor(TEXT_COLOR);
+                // PDFBox ships the regular face. Stroke headings to emphasize them with the same glyph coverage.
+                stream.setRenderingMode(strong ? RenderingMode.FILL_STROKE : RenderingMode.FILL);
                 stream.newLineAtOffset(LEFT, y);
                 stream.showText(line);
                 stream.endText();
