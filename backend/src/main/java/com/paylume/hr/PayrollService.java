@@ -72,6 +72,9 @@ class PayrollService {
     record AttendanceMonth(int year, int month, String status, String confirmedBy, OffsetDateTime confirmedAt, OffsetDateTime lockedAt) {}
     record UnconfirmedEmployee(String employeeId, String employeeName, String managerName, String reason) {}
     record AttendanceReadiness(int year, int month, String status, List<UnconfirmedEmployee> unconfirmed, boolean canLock) {}
+    record MissingSalaryEmployee(String employeeId, String employeeName, String reason) {}
+    record PayrollDraftReadiness(int year, int month, String status, List<UnconfirmedEmployee> unconfirmed,
+                                 List<MissingSalaryEmployee> missingSalary, boolean canPrepare) {}
     record AttendanceEdit(String id, String employeeName, LocalDate workDate, String oldStatus, String newStatus,
                          String oldCheckIn, String newCheckIn, String oldCheckOut, String newCheckOut,
                          String oldNote, String newNote, String oldSource, String newSource,
@@ -268,10 +271,13 @@ class PayrollService {
     }
 
     @Transactional
-    AttendanceReadiness attendanceReadiness(HrService.Person actor, int year, int month) {
+    PayrollDraftReadiness payrollDraftReadiness(HrService.Person actor, int year, int month) {
         requireCompanyOwner(actor);
         YearMonth period = period(year, month);
-        return readiness(actor.companyId(), period);
+        AttendanceReadiness attendance = readiness(actor.companyId(), period);
+        List<MissingSalaryEmployee> missingSalary = missingPayrollSalaries(actor.companyId(), period);
+        return new PayrollDraftReadiness(year, month, attendance.status(), attendance.unconfirmed(), missingSalary,
+                missingSalary.isEmpty());
     }
 
     @Transactional
@@ -552,6 +558,13 @@ class PayrollService {
         if (!readiness.unconfirmed().isEmpty() && !acknowledgeUnconfirmedAttendance)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Attendance is not fully confirmed. Review the warning and acknowledge it before continuing.");
         ensureSettings(actor.companyId());
+        List<MissingSalaryEmployee> missingSalary = missingPayrollSalaries(actor.companyId(), period);
+        if (!missingSalary.isEmpty()) {
+            String names = missingSalary.stream().map(MissingSalaryEmployee::employeeName)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Add an effective monthly salary for every listed person before creating payroll: " + names + ".");
+        }
         if (payrollRuns.existsByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll run already exists for this month.");
         Settings config = loadSettings(actor.companyId());
@@ -581,7 +594,9 @@ class PayrollService {
         List<PayEmployee> configured = employees.stream().filter(employee -> employee.salaryAmount() != null
                 && employee.salaryAmount().signum() > 0 && employee.payFrequency() != null
                 && employee.payFrequency().toUpperCase(Locale.ROOT).startsWith("MONTH")).toList();
-        if (config.ownerSalaryEnabled() && configured.stream().noneMatch(employee -> actor.id().equals(employee.id())))
+        boolean ownerSalaryAppliesToPeriod = config.ownerSalaryEnabled()
+                && (config.ownerSalaryStartDate() == null || !config.ownerSalaryStartDate().isAfter(period.atEndOfMonth()));
+        if (ownerSalaryAppliesToPeriod && configured.stream().noneMatch(employee -> actor.id().equals(employee.id())))
             throw badRequest("Owner salary is enabled. Record the Owner’s first effective-dated salary before creating this payroll draft.");
         if (configured.isEmpty()) throw badRequest("Add a monthly salary to at least one active Employee, Manager, or opted-in Company Owner before creating a payroll run.");
         payrollExtras.validateBonusesForRun(actor.companyId(), period, configured.stream().map(PayEmployee::id).toList());
@@ -1474,6 +1489,39 @@ class PayrollService {
                 .sorted(java.util.Comparator.comparing(UnconfirmedEmployee::employeeName)).toList();
         AttendanceMonthEntity state = attendanceMonths.findByCompanyIdAndPeriodYearAndPeriodMonth(companyId, period.getYear(), period.getMonthValue()).orElse(null);
         return new AttendanceReadiness(period.getYear(), period.getMonthValue(), state == null ? "OPEN" : state.getStatus(), unconfirmed, unconfirmed.isEmpty());
+    }
+
+    private List<MissingSalaryEmployee> missingPayrollSalaries(String companyId, YearMonth period) {
+        ensureSettings(companyId);
+        Settings config = loadSettings(companyId);
+        Map<String, EmployeeProfileEntity> profiles = employeeProfiles.findAllByCompanyId(companyId).stream()
+                .collect(java.util.stream.Collectors.toMap(EmployeeProfileEntity::getEmployeeId, profile -> profile));
+        return accounts.findAllByCompanyId(companyId).stream()
+                .filter(person -> List.of("MANAGER", "EMPLOYEE").contains(person.getRole())
+                        || (config.ownerSalaryEnabled() && "COMPANY_ADMIN".equals(person.getRole())))
+                .filter(person -> List.of("ACTIVE", "ON_LEAVE").contains(person.getEmploymentStatus()))
+                .filter(person -> {
+                    LocalDate employmentStart = "COMPANY_ADMIN".equals(person.getRole())
+                            ? config.ownerSalaryStartDate() : person.getStartDate();
+                    return employmentStart == null || !employmentStart.isAfter(period.atEndOfMonth());
+                })
+                .filter(person -> person.getEndDate() == null || !person.getEndDate().isBefore(period.atDay(1)))
+                .map(person -> {
+                    EmployeeProfileEntity profile = profiles.get(person.getId());
+                    BigDecimal legacySalary = profile == null ? null : profile.getSalaryAmount();
+                    String legacyFrequency = profile == null ? null : profile.getPayFrequency();
+                    SalarySchedule schedule = salarySchedule(companyId, person.getId(), period, legacySalary, legacyFrequency);
+                    boolean monthlySalaryConfigured = schedule.baseSalary() != null && schedule.baseSalary().signum() > 0
+                            && schedule.payFrequency() != null
+                            && schedule.payFrequency().toUpperCase(Locale.ROOT).startsWith("MONTH");
+                    return monthlySalaryConfigured ? null : new MissingSalaryEmployee(person.getId(), person.getName(),
+                            schedule.baseSalary() == null || schedule.baseSalary().signum() <= 0
+                                    ? "No effective monthly salary for this pay period."
+                                    : "Pay frequency is not monthly.");
+                })
+                .filter(java.util.Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(MissingSalaryEmployee::employeeName))
+                .toList();
     }
 
     private AttendanceMonthEntity writableMonth(String companyId, YearMonth period) {

@@ -309,8 +309,8 @@ class PayrollController {
     List<PayrollService.PayrollRun> runs(Principal principal) { return payroll.runs(me(principal)); }
 
     @GetMapping("/payroll/attendance-readiness")
-    PayrollService.AttendanceReadiness attendanceReadiness(Principal principal, @RequestParam int year, @RequestParam int month) {
-        return payroll.attendanceReadiness(me(principal), year, month);
+    PayrollService.PayrollDraftReadiness attendanceReadiness(Principal principal, @RequestParam int year, @RequestParam int month) {
+        return payroll.payrollDraftReadiness(me(principal), year, month);
     }
 
     @PostMapping("/payroll/runs")

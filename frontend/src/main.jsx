@@ -739,6 +739,11 @@ function People({ list, refresh, managerMode = false, organization, invitations 
           {!managerMode && <Field label="Assign role"><select name="role" value={selectedRole} onChange={(event) => setRole(event.target.value)}>
             <option value="MANAGER">Manager</option><option value="EMPLOYEE">Employee</option>
           </select></Field>}
+          {!managerMode && selectedRole === 'MANAGER' && <>
+            <Field label="Start date" name="startDate" type="date" defaultValue={localToday()} />
+            <Field label="Starting monthly salary (optional)" name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 35000.00" />
+            <Field label="Salary currency" name="salaryCurrency" maxLength={3} defaultValue="INR" />
+          </>}
           {selectedRole === 'EMPLOYEE' && !managerMode && <Field label="Reporting manager"><select name="managerId" defaultValue={managers.length ? '' : companyOwner?.id || ''} required>
             {managers.length ? <option value="" disabled>Choose a manager</option> : null}
             {managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
@@ -1289,6 +1294,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const [profile, setProfile] = useState(null)
   const [organization, setOrganization] = useState(null)
   const [people, setPeople] = useState([])
+  const [payrollSettings, setPayrollSettings] = useState(null)
   const [leaveTypes, setLeaveTypes] = useState([])
   const [leavePolicies, setLeavePolicies] = useState([])
   const [role, setRole] = useState('MANAGER')
@@ -1304,8 +1310,8 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   }
 
   async function loadSetup() {
-    const [company, org, members, types, policies] = await Promise.all([
-      api('/company-profile'), api('/organization'), api('/people'), api('/leave-types'), api('/leave-policies'),
+    const [company, org, members, types, policies, payroll] = await Promise.all([
+      api('/company-profile'), api('/organization'), api('/people'), api('/leave-types'), api('/leave-policies'), api('/payroll/settings'),
     ])
     setProfile(company)
     setStepState(company.setupStep || 0)
@@ -1313,6 +1319,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
     setPeople(members)
     setLeaveTypes(types)
     setLeavePolicies(policies)
+    setPayrollSettings(payroll)
     setError('')
   }
   useEffect(() => { loadSetup().catch((failure) => setError(failure.message)) }, [])
@@ -1356,21 +1363,23 @@ function CompanySetup({ user, onComplete, onSignOut }) {
     </>}
 
     {step === 2 && <>
-      <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form. Assign a role to each person; if no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose their role and organization details. PayLume generates a one-time setup link for you to share directly; no email is sent.">
+      <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form, including a starting monthly salary. If no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
+      <Panel title="Add a team member" description="Choose their role, start date, and organization details. Add the starting salary so the person is ready for a monthly payroll draft. PayLume generates a one-time setup link for you to share directly; no email is sent.">
         <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
-          onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null } })}>
+          onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null,
+            monthlySalary: Number(body.monthlySalary), salaryCurrency: payrollSettings?.currency || 'INR' } })}>
           <div className="form-grid">
             <Field label="Full name" name="name" maxLength={120} />
             <Field label="Work email" name="email" type="email" maxLength={254} />
             <Field label="Assign role"><select name="role" value={role} onChange={(event) => setRole(event.target.value)}><option value="MANAGER">Manager</option><option value="EMPLOYEE">Employee</option></select></Field>
+            <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
+            <Field label={`Starting monthly salary (${payrollSettings?.currency || 'INR'})`} name="monthlySalary" type="number" min="0.01" step="0.01" required placeholder="e.g. 35000.00" />
             {role === 'EMPLOYEE' && <>
               <Field label="Reporting manager"><select name="managerId" defaultValue={managers.length ? '' : user.id} required>
                 {managers.length ? <option value="" disabled>Choose a manager</option> : null}
                 {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}
                 {!managers.length && <option value={user.id}>{user.name} (temporary approver)</option>}
               </select></Field>
-              <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
               <Field label="Job title" name="jobTitle" maxLength={120} placeholder="e.g. Payroll specialist" />
               <Field label="Department" name="department" maxLength={120} placeholder="e.g. Finance" />
               <Field label="Department assignment"><select name="departmentId" defaultValue=""><option value="">Choose later</option>{organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
@@ -1378,6 +1387,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
               <Field label="Location assignment"><select name="locationId" defaultValue=""><option value="">Choose later</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
             </>}
           </div>
+          <p className="setup-note">Starting pay is saved as the person’s first effective-dated salary revision. PayLume uses the company payroll currency; later salary changes are recorded separately.</p>
           <p className="setup-note">{roleAccess[role]}</p>
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
         </ActionForm>
@@ -1400,9 +1410,9 @@ function CompanySetup({ user, onComplete, onSignOut }) {
         <Table headings={['Step','Status','Details']} empty="" rows={[
           { id: 'profile', cells: ['Company profile', profile.country && profile.timezone ? 'Ready' : 'Required', `${profile.companyName} · ${profile.country || 'Country missing'} · ${profile.timezone || 'Time zone missing'} · Logo ${profile.hasLogo ? 'added' : 'not added'}`] },
           { id: 'organization', cells: ['Organization', organization.departments.length || organization.teams.length || organization.locations.length ? 'Started' : 'Can finish later', `${organization.departments.length} departments · ${organization.teams.length} teams · ${organization.locations.length} locations`] },
-          { id: 'team', cells: ['Team members', people.some((person) => ['MANAGER','EMPLOYEE'].includes(person.role)) ? 'Started' : 'Can finish later', `${people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).length} Managers and Employees added`] },
+          { id: 'team', cells: ['Team members', people.some((person) => ['MANAGER','EMPLOYEE'].includes(person.role)) ? 'Started' : 'Can finish later', `${people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).length} Managers and Employees added. The guided form records each person’s starting monthly salary.`] },
           { id: 'leave', cells: ['Leave policies', leavePolicies.length ? 'Started' : 'Can finish later', `${leavePolicies.length} policies configured`] },
-          { id: 'payroll', cells: ['Payroll setup', 'Available later', 'Legal company name, tax IDs, payroll country, currency, and pay schedule are collected when Payroll setup is built.'] },
+          { id: 'payroll', cells: ['Payroll setup', 'Partly ready', `Starting salary is captured with each person added here in ${payrollSettings?.currency || 'INR'}. Legal company name and tax identifiers can be completed later in Payroll settings.`] },
         ]} />
       </Panel>
       <div className="setup-actions"><button className="secondary" onClick={() => setStep(3)}>← Back</button><span /><button className="primary" disabled={saving || !profile.country || !profile.timezone} onClick={finish}>{saving ? 'Finishing…' : 'Confirm and finish setup'}</button></div>
@@ -1564,7 +1574,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
       personalView={personalView} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
       settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig}
-      advances={data.advances} bonuses={data.bonuses} minimumWages={data.minimumWages} refresh={refresh} />
+      advances={data.advances} bonuses={data.bonuses} minimumWages={data.minimumWages} refresh={refresh} navigate={navigate} />
     case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
@@ -1961,7 +1971,7 @@ function moneyFormat(amount, currency) {
 }
 
 function PayrollPage({ settings, runs, people, user, settlements, leaveEncashment, gratuityConfig,
-                      advances = [], bonuses = [], minimumWages = [], refresh }) {
+                      advances = [], bonuses = [], minimumWages = [], refresh, navigate }) {
   const [config, setConfig] = useState(settings)
   const [selectedRun, setSelectedRun] = useState('')
   const selectedRunStatus = runs.find((run) => run.id === selectedRun)?.status
@@ -1995,7 +2005,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
       .then((result) => { if (active) setReadiness(result) })
       .catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
-  }, [payPeriod.year, payPeriod.month])
+  }, [payPeriod.year, payPeriod.month, people])
   useEffect(() => {
     if (!selectedRun) { setItems([]); return }
     let active = true
@@ -2103,10 +2113,14 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
       gratuityConfig={gratuityConfig} currency={config.currency || 'INR'} refresh={refresh} />
     <Panel title="Create payroll run" description="Review attendance first. Creating a draft locks that month until the Owner reopens it with a reason.">
       <form className="panel-form" onSubmit={createRun}><div className="inline-form"><Field label="Month"><select value={payPeriod.month} onChange={(event) => setPayPeriod((period) => ({ ...period, month: Number(event.target.value) }))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><input type="number" min="2020" max="2100" value={payPeriod.year} onChange={(event) => setPayPeriod((period) => ({ ...period, year: Number(event.target.value) }))} /></Field></div>
+        {readiness?.missingSalary?.length > 0 && <div className="panel-inset attendance-warning"><h3>Payroll compensation needs attention</h3><p>Set an effective monthly salary for these people before creating this payroll draft. This prevents anyone from being left out of payroll.</p>
+          <Table headings={['Employee','Issue']} empty="Everyone has a monthly salary for this period." rows={readiness.missingSalary.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.reason] }))} />
+          <button type="button" className="text-button" onClick={() => navigate('people')}>Open People to add salary revisions</button></div>}
+        {readiness && readiness.missingSalary?.length === 0 && <p className="feedback success">Every active payroll member has an effective monthly salary for this period.</p>}
         {readiness && readiness.unconfirmed.length > 0 && <div className="panel-inset attendance-warning"><h3>Attendance needs attention</h3><p>{readiness.unconfirmed.length} employee(s) have no attendance recorded or have unconfirmed entries for this month.</p><Table headings={['Employee','Reporting manager','Issue']} empty="All attendance is confirmed." rows={readiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} />
           <label className="checkbox-line"><input type="checkbox" checked={acknowledgeUnconfirmed} onChange={(event) => setAcknowledgeUnconfirmed(event.target.checked)} /> I reviewed this list and want to create the draft anyway.</label></div>}
         {readiness && readiness.unconfirmed.length === 0 && <p className="feedback success">All active employees and managers with attendance records for this month are confirmed.</p>}
-        <button className="primary" type="submit" disabled={!readiness || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
+        <button className="primary" type="submit" disabled={!readiness || readiness.missingSalary?.length > 0 || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
     </Panel>
     <Panel title="Payroll history"><Table headings={['Period','Revision','Employees','Gross','Net','Status','Attendance','Deduction warning','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${run.revision || 1}${run.revision > 1 && run.revisionDate ? ` · ${formatDate(run.revisionDate)}` : ''}`, run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', run.deductionWarningCount > 0 ? <span className="feedback warning">{run.deductionWarningCount} employee(s) over threshold</span> : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
     {selectedRunPeriod && ['APPROVED', 'PAID'].includes(selectedRunStatus) && <BankTransferPanel run={selectedRunPeriod} />}

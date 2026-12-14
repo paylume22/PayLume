@@ -260,6 +260,10 @@ class HrService {
             employmentHistory(admin.companyId(), accountId, "ONBOARDING", startDate, null,
                     jobTitle.strip() + " · " + department.strip(), "Employee added to onboarding.");
         } else {
+            if (startDate != null) {
+                jdbc.sql("UPDATE accounts SET start_date = :startDate WHERE id = :id AND company_id = :company")
+                        .param("startDate", startDate).param("id", accountId).param("company", admin.companyId()).update();
+            }
             audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_CREATED, accountId, name.strip());
         }
         applyOnboardingTemplates(admin.companyId(), role, departmentId, accountId, reviewer,
@@ -299,7 +303,7 @@ class HrService {
         for (BulkPerson row : input) {
             if (row.role() != Role.MANAGER) continue;
             String email = normalizedEmail(row.email());
-            addPerson(admin, row.name(), email, Role.MANAGER, null, null, null, null, null, null, null);
+            addPerson(admin, row.name(), email, Role.MANAGER, null, row.startDate(), null, null, null, null, null);
             managerIds.put(email, jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
                     .param("company", admin.companyId()).param("email", email).query(String.class).single());
         }
