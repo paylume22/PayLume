@@ -1,4 +1,4 @@
-import { cloneElement, useId, useState } from 'react'
+import { cloneElement, useId, useRef, useState } from 'react'
 
 export const formValues = (event) => Object.fromEntries(new FormData(event.currentTarget))
 
@@ -60,21 +60,40 @@ export function Table({ headings, rows, empty }) {
 }
 
 export function SetupLinkCard({ url, email, offerLetterDocumentId }) {
-  const [copied, setCopied] = useState(false)
+  const [copyResult, setCopyResult] = useState(null)
+  const linkInput = useRef(null)
   if (!url) return null
   const fullUrl = new URL(url, window.location.origin).toString()
+  const result = copyResult?.url === fullUrl ? copyResult.message : null
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(fullUrl)
-      setCopied(true)
+      setCopyResult({ url: fullUrl, message: 'Setup link copied.' })
     } catch {
-      setCopied(false)
+      linkInput.current.focus()
+      linkInput.current.select()
+      setCopyResult({ url: fullUrl, message: 'Copy the selected link to share it.' })
     }
   }
   return <div className="setup-link-card">
-    <div><strong>{email || 'Account setup link'}</strong><p className="muted">Share this one-time link with the team member so they can set a password. It expires in 30 minutes.{offerLetterDocumentId ? ' The offer letter was generated from the onboarding details.' : ''}</p></div>
-    <input aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
-    <div className="setup-link-actions"><button type="button" className="secondary" onClick={copyLink}>{copied ? 'Copied' : 'Copy link'}</button>
-      {offerLetterDocumentId && <a className="secondary setup-offer-download" href={`/api/documents/${offerLetterDocumentId}`}>Download offer letter</a>}</div>
+    <div className="setup-link-heading">
+      <div><strong>Account setup link</strong>{email && <small>{email}</small>}</div>
+      <span className="setup-link-expiry">Expires in 30 minutes</span>
+    </div>
+    <p>Share the link directly with the team member so they can set a password.</p>
+    <div className="setup-link-actions">
+      <input ref={linkInput} aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
+      <button type="button" className="secondary" onClick={copyLink}>Copy link</button>
+    </div>
+    {result && <p className="setup-link-result" role="status">{result}</p>}
+    {offerLetterDocumentId && <OfferLetterDownload id={offerLetterDocumentId} detail="Saved to the employee’s documents." />}
+  </div>
+}
+
+export function OfferLetterDownload({ id, detail, actionLabel = 'Download offer letter' }) {
+  return <div className="offer-letter-row">
+    <span className="offer-letter-icon" aria-hidden="true">PDF</span>
+    <div className="offer-letter-file"><strong>Offer letter</strong>{detail && <small>{detail}</small>}</div>
+    <a className="offer-letter-action" href={`/api/documents/${id}`}><span aria-hidden="true">↓</span> {actionLabel}</a>
   </div>
 }

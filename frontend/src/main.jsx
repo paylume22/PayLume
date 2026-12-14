@@ -4,7 +4,7 @@ import { api } from './api.js'
 import Calendar from './Calendar.jsx'
 import RecruitmentPage from './RecruitmentPage.jsx'
 import { PayrollInbox, PayslipDownload, PayslipSummary } from './PayslipExtras.jsx'
-import { ActionForm, Field, Panel, SetupLinkCard, Table, formValues } from './components.jsx'
+import { ActionForm, Field, OfferLetterDownload, Panel, SetupLinkCard, Table, formValues } from './components.jsx'
 import './styles.css'
 
 const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company Owner', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
@@ -538,6 +538,14 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   }
   return <>
     <div className="record-toolbar"><button className="secondary" onClick={close}>← Team directory</button><span className={`badge employee-${employee.employmentStatus.toLowerCase()}`}>{employee.employmentStatus.replace('_', ' ')}</span></div>
+    {salaryManagementEnabled && <Panel title="Offer letter">
+      <div className="panel-inset offer-letter-panel">
+        {offerLetter ? <OfferLetterDownload id={offerLetter.id} detail={offerLetter.fileName} />
+          : salaryReadyForOffer ? <button className="primary" disabled={generatingOfferLetter} onClick={generateOfferLetter}>{generatingOfferLetter ? 'Generating…' : 'Generate offer letter'}</button>
+            : <p className="muted">Add a starting salary effective on or before the employee’s start date to generate the offer letter.</p>}
+        {offerLetterError && <p className="feedback error" role="alert">{offerLetterError}</p>}
+      </div>
+    </Panel>}
     <Panel title={`Employee record · ${employee.name}`} description={`${employee.jobTitle || 'Employee'} · ${employee.email}`}>
       <dl className="profile-details"><div><dt>Reports to</dt><dd>{employee.managerName || '—'}</dd></div><div><dt>Start date</dt><dd>{employee.startDate ? formatDate(employee.startDate) : '—'}</dd></div>
         <div><dt>Offboarded</dt><dd>{employee.endDate ? formatDate(employee.endDate) : '—'}</dd></div><div><dt>Reason</dt><dd>{employee.offboardingReason || '—'}</dd></div></dl>
@@ -561,12 +569,6 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
     </Panel>
     {salaryManagementEnabled && <SalaryRevisionPanel employee={employee} profile={profile} revisions={data.salaryRevisions}
       components={data.payComponents.filter((item) => item.active)} refresh={refresh} />}
-    {salaryManagementEnabled && <Panel title="Offer letter" description="Generated from the employee’s onboarding details and starting salary. The PDF is saved to their employee documents.">
-      {offerLetter ? <p><a href={`/api/documents/${offerLetter.id}`}>Download offer letter</a></p>
-        : salaryReadyForOffer ? <button className="secondary" disabled={generatingOfferLetter} onClick={generateOfferLetter}>{generatingOfferLetter ? 'Generating…' : 'Generate offer letter'}</button>
-          : <p className="muted">Add a starting salary effective on or before the employee’s start date, then generate the offer letter.</p>}
-      {offerLetterError && <p className="feedback error" role="alert">{offerLetterError}</p>}
-    </Panel>}
     {employee.employmentStatus === 'ACTIVE' && <Panel title="Leave of absence" description="Record an extended absence separately from day-to-day leave requests.">
       <ActionForm className="panel-form" button="Start leave of absence" onSuccess={refresh}
         onSave={(body) => api(`/people/${employee.id}/lifecycle`, { method: 'PATCH', body: { ...body, status: 'ON_LEAVE' } })}>
@@ -756,21 +758,18 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   }
   if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
-    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. PayLume creates a one-time password setup link for you to share directly; no email is sent.">
-      <ActionForm className="panel-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); refresh() }}
+    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="Create their account and share the one-time password setup link directly.">
+      <ActionForm className="panel-form onboarding-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole,
           monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
           salaryCurrency: body.monthlySalary ? (body.salaryCurrency || 'INR').toUpperCase() : null } })}>
-        <div className="form-grid">
+        <div className="form-grid onboarding-fields">
           <Field label="Full name" name="name" maxLength={120} /><Field label="Work email" name="email" type="email" maxLength={254} />
           {!managerMode && <Field label="Assign role"><select name="role" value={selectedRole} onChange={(event) => setRole(event.target.value)}>
             <option value="MANAGER">Manager</option><option value="EMPLOYEE">Employee</option>
           </select></Field>}
-          {!managerMode && selectedRole === 'MANAGER' && <>
-            <Field label="Start date" name="startDate" type="date" defaultValue={localToday()} />
-            <Field label="Starting monthly salary (optional)" name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 35000.00" />
-            <Field label="Salary currency" name="salaryCurrency" maxLength={3} defaultValue="INR" />
-          </>}
+          {!managerMode && selectedRole === 'MANAGER' && <Field label="Start date" name="startDate" type="date" defaultValue={localToday()} />}
+          {selectedRole === 'EMPLOYEE' && <h3>Position and reporting</h3>}
           {selectedRole === 'EMPLOYEE' && !managerMode && <Field label="Reporting manager"><select name="managerId" defaultValue={managers.length ? '' : companyOwner?.id || ''} required>
             {managers.length ? <option value="" disabled>Choose a manager</option> : null}
             {managers.map((person) => <option value={person.id} key={person.id}>{person.name} ({person.email})</option>)}
@@ -780,20 +779,20 @@ function People({ list, refresh, managerMode = false, organization, invitations 
             <Field label="Planned start date" name="startDate" type="date" defaultValue={localToday()} />
             <Field label="Job title" name="jobTitle" maxLength={120} placeholder="e.g. Payroll specialist" />
             <Field label="Department" name="department" maxLength={120} placeholder="e.g. Finance" />
-            {!managerMode && <>
-              <Field label="Starting monthly salary (optional)" name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 35000.00" />
-              <Field label="Salary currency" name="salaryCurrency" maxLength={3} defaultValue="INR" />
-            </>}
             {!managerMode && organization && <>
+              <h3>Organization assignments <small>Optional</small></h3>
               <Field label="Department assignment"><select name="departmentId" defaultValue=""><option value="">Choose later</option>{organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
               <Field label="Team assignment"><select name="teamId" defaultValue=""><option value="">Choose later</option>{organization.teams.map((item) => <option key={item.id} value={item.id}>{item.name}{item.detail ? ` · ${organization.departments.find((department) => department.id === item.detail)?.name || 'Department'}` : ''}</option>)}</select></Field>
               <Field label="Location assignment"><select name="locationId" defaultValue=""><option value="">Choose later</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
             </>}
           </>}
+          {!managerMode && <>
+            <h3>Starting pay and offer letter</h3>
+            <Field label="Starting monthly salary (optional)" name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 35000.00" />
+            <Field label="Salary currency" name="salaryCurrency" maxLength={3} defaultValue="INR" />
+            <p className="onboarding-note">Enter a starting salary to create the first salary revision and generate the offer letter PDF.</p>
+          </>}
         </div>
-        {!managerMode && selectedRole === 'EMPLOYEE' && <p className="muted">If provided, this creates the employee’s first effective-dated salary revision from their start date. Leave it blank to add salary later.</p>}
-        {!managerMode && <p className="muted">When a starting salary is provided, PayLume generates an offer letter PDF from the recorded role, start date, organization details where available, and salary. You can download it after adding the person.</p>}
-        <p className="muted">{managerMode ? roleAccess.EMPLOYEE : roleAccess[selectedRole]}</p>
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
       </ActionForm>
       {setupUrl && <SetupLinkCard url={setupUrl} offerLetterDocumentId={offerLetterDocumentId} />}
@@ -865,7 +864,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
             {person.role === 'EMPLOYEE' && <>
               <button className="text-button" aria-label={`Edit ${person.name}`} onClick={() => setEmployeeId(person.id)}>Edit</button>
               <button className="text-button" aria-label={`Open HR record for ${person.name}`} onClick={() => setRecordId(person.id)}>HR record</button>
-              {person.employmentStatus === 'ONBOARDING' && <button className="text-button" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
+              {person.employmentStatus === 'ONBOARDING' && <button className="activate-employee" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
                 aria-label={`Activate ${person.name}`} onClick={() => activate(person)}>{workingId === person.id ? 'Saving…' : 'Activate'}</button>}
               {['ACTIVE','ON_LEAVE'].includes(person.employmentStatus) && <button className="text-button danger" aria-label={`Offboard ${person.name}`}
                 onClick={() => setOffboardingId(person.id)}>Offboard</button>}
@@ -1230,12 +1229,21 @@ function DocumentDownload({ doc }) {
 }
 
 function DocumentsPage({ list, refresh }) {
+  const currentOffer = list.find((doc) => doc.category === 'OFFER_LETTER')
+  const otherDocuments = list.filter((doc) => doc.id !== currentOffer?.id)
   return <>
-    <Panel title="Add a document" description="Files are limited to 10 MB. Retention dates prevent early deletion."><DocumentUpload refresh={refresh} /></Panel>
     <Panel title="My documents">
-      <Table headings={['File', 'Type', 'Uploaded', 'Keep until', 'Download']} empty="No documents have been added."
-        rows={list.map((doc) => ({ id: doc.id, cells: [doc.fileName, documentLabels[doc.category], auditTime.format(new Date(doc.uploadedAt)), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <DocumentDownload doc={doc} />] }))} />
+      {currentOffer && <div className="panel-inset offer-letter-panel">
+        <OfferLetterDownload id={currentOffer.id} actionLabel="Download PDF" detail={[
+          currentOffer.fileName,
+          auditTime.format(new Date(currentOffer.uploadedAt)),
+          currentOffer.retentionUntil && `Keep until ${formatDate(currentOffer.retentionUntil)}`,
+        ].filter(Boolean).join(' · ')} />
+      </div>}
+      {(otherDocuments.length > 0 || !currentOffer) && <Table headings={['File', 'Type', 'Uploaded', 'Keep until', 'Download']} empty="No documents have been added."
+        rows={otherDocuments.map((doc) => ({ id: doc.id, cells: [doc.fileName, documentLabels[doc.category], auditTime.format(new Date(doc.uploadedAt)), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <DocumentDownload doc={doc} />] }))} />}
     </Panel>
+    <Panel title="Add a document" description="Files are limited to 10 MB. Retention dates prevent early deletion."><DocumentUpload refresh={refresh} /></Panel>
   </>
 }
 
