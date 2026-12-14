@@ -42,6 +42,12 @@ const sections = {
   MANAGER: ['holidays', 'reviews', 'people', 'attendance'],
 }
 const personalSections = ['profile', 'documents', 'balances', 'growth']
+const navigationGroups = [
+  { label: 'Workspace', items: ['overview', 'companies', 'holidays'] },
+  { label: 'People', items: ['people', 'recruitment', 'onboarding', 'profile', 'documents', 'growth'] },
+  { label: 'Time and pay', items: ['reviews', 'leave', 'balances', 'attendance', 'payroll', 'payslips'] },
+  { label: 'Settings', items: ['organization', 'leave-types', 'leave-policies', 'audit', 'security', 'account'] },
+]
 const documentLabels = {
   OFFER_LETTER: 'Offer letter', CONTRACT: 'Contract', TAX_FORM: 'Tax form',
   POLICY_ACK: 'Policy acknowledgement', PAYSLIP: 'Payslip', OTHER: 'Other',
@@ -313,11 +319,11 @@ function Overview({ user, data, navigate, onRequest, refresh, personalView, canR
       { id: 'leave', label: 'Configure leave policies', detail: 'Allowances and accrual', done: (data.policies || []).length > 0, route: 'leave-policies' },
     ]
     const openInvitations = (data.invitations || []).filter((invite) => invite.status !== 'ACCEPTED').length
+    const completedTasks = setupTasks.filter((task) => task.done).length
     return <div className="dashboard">
       <section className="dashboard-hero company-hero">
         <div><span className="eyebrow">{user.companyName || 'COMPANY WORKSPACE'}</span>
           <h2>{greeting}, {user.name.split(' ')[0]}.</h2>
-          <p>Your people, approvals, and workplace activity at a glance.</p>
           <div className="dashboard-hero-actions"><button className="primary" onClick={() => navigate('people')}>Manage team</button>
             <button className="hero-secondary" onClick={() => navigate('reviews')}>Review requests{pendingReviews.length ? ` · ${pendingReviews.length}` : ''}</button></div>
         </div>
@@ -331,19 +337,12 @@ function Overview({ user, data, navigate, onRequest, refresh, personalView, canR
         <DashboardStat icon="▦" label="Upcoming holidays" value={upcomingHolidays.length} detail="On the calendar" onClick={() => navigate('holidays')} />
       </section>
 
-      <Panel title="Company setup checklist" description="Pick up where you left off. You can update these settings any time.">
-    <div className="dashboard-list">{setupTasks.map((task) => <button className="dashboard-list-item" key={task.id} onClick={() => navigate(task.route)}>
-          <span className={`request-mark ${task.done ? 'approved' : 'pending'}`}>{task.done ? '✓' : '·'}</span><span><strong>{task.label}</strong><small>{task.done ? 'Complete' : task.detail}</small></span><span className="list-arrow">›</span>
-        </button>)}
-        {openInvitations > 0 && <button className="dashboard-list-item" onClick={() => navigate('people')}><span className="request-mark pending">!</span><span><strong>{openInvitations} team member{openInvitations === 1 ? '' : 's'} awaiting setup</strong><small>Generate and share an account setup link</small></span><span className="list-arrow">›</span></button>}</div>
-      </Panel>
-
       <div className="dashboard-grid">
-        <MyOnboardingTasks tasks={data.onboardingTasks} refresh={refresh} />
-        <Panel title="Needs attention" description="Items that may need a follow up.">
+        <Panel title="Needs attention">
           {pendingReviews.length ? <div className="dashboard-list">{pendingReviews.slice(0, 4).map((item) => <button className="dashboard-list-item" key={item.id} onClick={() => navigate('reviews')}>
             <span className="list-avatar">{Array.from(item.employeeName || '?')[0]}</span><span><strong>{item.employeeName}</strong><small>{item.typeName} · {dateRange(item)}</small></span><span className="list-arrow">›</span>
           </button>)}</div> : <p className="dashboard-empty">You’re all caught up on approvals.</p>}
+          {openInvitations > 0 && <div className="dashboard-list"><button className="dashboard-list-item" onClick={() => navigate('people')}><span className="request-mark pending" aria-hidden="true">!</span><span><strong>{openInvitations} team member{openInvitations === 1 ? '' : 's'} awaiting setup</strong><small>Generate and share an account setup link</small></span><span className="list-arrow">›</span></button></div>}
           {onboardingCount > 0 && <button className="dashboard-callout" onClick={() => navigate('people')}><span className="callout-icon">↗</span><span><strong>{onboardingCount} teammate{onboardingCount === 1 ? '' : 's'} in onboarding</strong><small>Review profiles and onboarding progress</small></span><span className="list-arrow">›</span></button>}
         </Panel>
         <Panel title="Workforce" description="Current employment status across your company.">
@@ -352,12 +351,22 @@ function Overview({ user, data, navigate, onRequest, refresh, personalView, canR
           </div>)}</div>
           <button className="inline-link" onClick={() => navigate('people')}>Open team directory <span>→</span></button>
         </Panel>
+        <Panel title="Company setup checklist">
+          <div className="setup-checklist-progress">
+            <span>{completedTasks} of {setupTasks.length} complete</span>
+            <progress aria-label="Company setup progress" value={completedTasks} max={setupTasks.length} />
+          </div>
+          <div className="dashboard-list">{setupTasks.map((task) => <button className="dashboard-list-item" key={task.id} onClick={() => navigate(task.route)}>
+            <span className={`request-mark ${task.done ? 'approved' : 'pending'}`} aria-hidden="true">{task.done ? '✓' : '·'}</span><span><strong>{task.label}</strong><small>{task.done ? 'Complete' : task.detail}</small></span><span className="list-arrow">›</span>
+          </button>)}</div>
+        </Panel>
         <Panel title="Coming up" description="Next company holidays.">
           {upcomingHolidays.length ? <div className="dashboard-list">{upcomingHolidays.map((day) => <div className="dashboard-list-item static" key={day.id}>
             <span className="date-tile"><strong>{new Date(`${day.date}T00:00:00Z`).getUTCDate()}</strong><small>{new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' }).format(new Date(`${day.date}T00:00:00Z`))}</small></span><span><strong>{day.name}</strong><small>{formatDate(day.date)}</small></span>
           </div>)}</div> : <p className="dashboard-empty">No upcoming holidays yet. Add your company calendar.</p>}
           <button className="inline-link" onClick={() => navigate('holidays')}>View calendar <span>→</span></button>
         </Panel>
+        <MyOnboardingTasks tasks={data.onboardingTasks} refresh={refresh} />
         <Panel title="Quick access" description="Jump into the tools you use to run your team.">
           <div className="dashboard-shortcuts">{[
             ['Organization', 'organization', '▥'], ['Leave policies', 'leave-policies', '◧'], ['Company audit log', 'audit', '≡'],
@@ -2646,6 +2655,7 @@ function Workspace({ user, onSignOut, onSetupComplete }) {
   const [requestedPayslip, setRequestedPayslip] = useState(null)
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const canSwitchView = user.workspaceViews.length > 1
   const personalView = view === 'EMPLOYEE'
   const canRequestLeave = personalView && ['MANAGER', 'EMPLOYEE'].includes(user.role)
@@ -2656,6 +2666,8 @@ function Workspace({ user, onSignOut, onSetupComplete }) {
   const available = ['overview', ...workspaceSections, 'account']
 
   function navigate(destination) {
+    if (menuOpen) document.getElementById('main')?.focus()
+    setMenuOpen(false)
     setRequestedDate('')
     setRequestedPayslip(null)
     setPage(destination)
@@ -2701,21 +2713,33 @@ function Workspace({ user, onSignOut, onSetupComplete }) {
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar">
-      <Brand />
-      <nav aria-label="Workspace">{available.map((item) => <button key={item} onClick={() => navigate(item)} aria-current={page === item ? 'page' : undefined}>
-        <span aria-hidden="true">{routes[item][0]}</span>{routes[item][1]}
-      </button>)}</nav>
-      <div className="sidebar-bottom">
-        {canSwitchView && <div className="workspace-switch">
-          <Field label="Workspace view">
-            <select value={view} onChange={switchWorkspace}>
-              {user.workspaceViews.map((name) => <option key={name} value={name}>{workspaceNames[name]}</option>)}
-            </select>
-          </Field>
-        </div>}
-        <div className="sidebar-footer">
-          <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
-          <div><strong>{user.name}</strong><small>{roleNames[user.role]}</small></div>
+      <div className="sidebar-top">
+        <Brand />
+        <button type="button" className="workspace-menu-toggle" aria-expanded={menuOpen} aria-controls="workspace-controls"
+          onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? 'Close menu' : 'Menu'} <span aria-hidden="true">{menuOpen ? '×' : '☰'}</span></button>
+      </div>
+      <div className="workspace-controls" id="workspace-controls" data-open={menuOpen}>
+        <nav aria-label="Workspace">{navigationGroups.map(({ label, items }) => {
+          const visible = items.filter((item) => available.includes(item))
+          return visible.length > 0 && <div className="sidebar-group" role="group" aria-label={label} key={label}>
+            <div className="sidebar-group-label" aria-hidden="true">{label}</div>
+            {visible.map((item) => <button type="button" key={item} onClick={() => navigate(item)} aria-current={page === item ? 'page' : undefined}>
+              <span aria-hidden="true">{routes[item][0]}</span>{routes[item][1]}
+            </button>)}
+          </div>
+        })}</nav>
+        <div className="sidebar-bottom">
+          {canSwitchView && <div className="workspace-switch">
+            <Field label="Workspace view">
+              <select value={view} onChange={switchWorkspace}>
+                {user.workspaceViews.map((name) => <option key={name} value={name}>{workspaceNames[name]}</option>)}
+              </select>
+            </Field>
+          </div>}
+          <div className="sidebar-footer">
+            <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
+            <div><strong>{user.name}</strong><small>{roleNames[user.role]}</small></div>
+          </div>
         </div>
       </div>
     </aside>
