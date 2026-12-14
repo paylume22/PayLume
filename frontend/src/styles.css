@@ -267,6 +267,21 @@ td { font-size: .92rem; }
 .payroll-row h3 { margin: 0 0 .35rem; }
 .payroll-row h3 span { color: var(--muted); font-size: .8rem; font-weight: 400; }
 .payroll-row p { color: var(--muted); font-size: .86rem; }
+.table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; white-space: nowrap; }
+.organization-edit { margin: .2rem 1.3rem 1rem; padding: 1rem 0; border-top: 1px solid var(--line); }
+.organization-edit h3 { margin: 0; }
+.organization-tree, .organization-tree ul { list-style: none; margin: 0; padding-left: 1.3rem; }
+.organization-tree { padding: .2rem 1.3rem 1.3rem; }
+.organization-tree > li { padding-left: 0; border-left: 0; }
+.organization-tree li { position: relative; padding: .45rem 0 .2rem 1rem; border-left: 1px solid var(--line); }
+.organization-tree li::before { content: ''; position: absolute; left: 0; top: 1.7rem; width: .8rem; border-top: 1px solid var(--line); }
+.organization-tree li:last-child { border-left-color: transparent; }
+.organization-tree-node { display: flex; align-items: center; gap: .7rem; max-width: 42rem; min-width: 0; padding: .7rem .85rem; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.organization-tree-avatar { display: grid; flex: 0 0 2rem; width: 2rem; height: 2rem; place-items: center; border-radius: 50%; background: #e8f4cf; color: var(--green); font-weight: 700; }
+.organization-tree-person { display: grid; min-width: 0; gap: .12rem; }
+.organization-tree-person strong { overflow-wrap: anywhere; }
+.organization-tree-person small { color: var(--muted); }
+.organization-tree-count { margin-left: auto; color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .payslip { max-width: 46rem; margin: 0 auto 1.3rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: 10px; background: white; }
 .payslip-header { display: flex; align-items: center; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
 .payslip-header img { max-width: 6rem; max-height: 4rem; object-fit: contain; }
@@ -294,6 +309,10 @@ td { font-size: .92rem; }
   .calendar-agenda { border-left: 0; border-top: 1px solid var(--line); }
 }
 @media (max-width: 510px) {
+  .organization-tree, .organization-tree ul { padding-left: .8rem; }
+  .organization-tree { padding-inline: .85rem; }
+  .organization-tree-node { gap: .45rem; padding: .6rem; }
+  .organization-tree-count { font-size: .68rem; }
   .form-grid, .form-grid.three { grid-template-columns: 1fr; }
   .setup-shell { width: min(100% - 1.2rem, 68rem); padding-top: .8rem; }.setup-progress { gap: .35rem; }.setup-progress button { padding: .55rem .4rem; flex-direction: column; align-items: flex-start; font-size: .72rem; }.setup-actions { align-items: stretch; flex-direction: column; }.setup-actions .primary { width: 100%; }.company-logo-preview { padding-inline: .8rem; flex-wrap: wrap; }
   .dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }.dashboard-stat { padding: .8rem; }.dashboard-stat-label { font-size: .76rem; }.dashboard-stat-detail { font-size: .72rem; }.dashboard-stat > strong { font-size: 1.4rem; }

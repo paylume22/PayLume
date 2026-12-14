@@ -200,7 +200,7 @@ class EmployeeService {
             switch (kind) {
                 case "departments" -> {
                     if (managerId != null && !managerId.isBlank()) {
-                        long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role = 'MANAGER'")
+                        long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role = 'MANAGER' AND employment_status <> 'OFFBOARDED'")
                                 .param("id", managerId).param("company", actor.companyId()).query(Long.class).single();
                         if (validManager == 0) throw badRequest("Choose a manager from your company.");
                         jdbc.sql("INSERT INTO org_departments (id, company_id, name, manager_id) VALUES (:id, :company, :name, :manager)")
@@ -227,9 +227,117 @@ class EmployeeService {
                 }
                 default -> throw badRequest("Choose a department, location, or team.");
             }
+            auditOrganization(actor, id, kind.substring(0, kind.length() - 1), cleanName, "Created.");
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An item with that name already exists.");
         }
+    }
+
+    @Transactional
+    void updateOrganizationItem(HrService.Person actor, String kind, String itemId, String name, String detail, String managerId) {
+        requireAdmin(actor);
+        String normalizedKind = normalizedOrganizationKind(kind);
+        OrgItem current = organization(actor).get(normalizedKind).stream()
+                .filter(item -> item.id().equals(itemId)).findFirst()
+                .orElseThrow(() -> notFound("Organization item not found."));
+        String cleanName = name.strip();
+        String cleanDetail = trimOrNull(detail);
+        String cleanManagerId = trimOrNull(managerId);
+        try {
+            switch (normalizedKind) {
+                case "departments" -> {
+                    if (cleanManagerId != null) requireActiveOrganizationManager(actor.companyId(), cleanManagerId);
+                    jdbc.sql("UPDATE org_departments SET name = :name, manager_id = :manager WHERE company_id = :company AND id = :id")
+                            .param("name", cleanName).param("manager", cleanManagerId).param("company", actor.companyId()).param("id", itemId).update();
+                    if (!current.name().equals(cleanName)) {
+                        jdbc.sql("UPDATE accounts SET department = :newName WHERE company_id = :company AND department = :oldName")
+                                .param("newName", cleanName).param("company", actor.companyId()).param("oldName", current.name()).update();
+                    }
+                }
+                case "locations" -> jdbc.sql("UPDATE org_locations SET name = :name, address = :address WHERE company_id = :company AND id = :id")
+                        .param("name", cleanName).param("address", cleanDetail).param("company", actor.companyId()).param("id", itemId).update();
+                case "teams" -> {
+                    if (cleanDetail != null) validateOrgLink(actor.companyId(), cleanDetail, "org_departments", "Department");
+                    if (!java.util.Objects.equals(current.detail(), cleanDetail)
+                            && organizationReferenceCount(actor.companyId(), "employee_profiles", "team_id", itemId) > 0) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Move assigned employees to another team before changing this team’s department.");
+                    }
+                    jdbc.sql("UPDATE org_teams SET name = :name, department_id = :department WHERE company_id = :company AND id = :id")
+                            .param("name", cleanName).param("department", cleanDetail).param("company", actor.companyId()).param("id", itemId).update();
+                }
+                default -> throw badRequest("Choose a department, location, or team.");
+            }
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An item with that name already exists.");
+        }
+        auditOrganization(actor, itemId, normalizedKind.substring(0, normalizedKind.length() - 1), cleanName,
+                "Updated from '" + current.name() + "'.");
+    }
+
+    @Transactional
+    void deleteOrganizationItem(HrService.Person actor, String kind, String itemId) {
+        requireAdmin(actor);
+        String normalizedKind = normalizedOrganizationKind(kind);
+        OrgItem current = organization(actor).get(normalizedKind).stream()
+                .filter(item -> item.id().equals(itemId)).findFirst()
+                .orElseThrow(() -> notFound("Organization item not found."));
+        long references = switch (normalizedKind) {
+            case "departments" -> organizationReferenceCount(actor.companyId(), "employee_profiles", "department_id", itemId)
+                    + organizationReferenceCount(actor.companyId(), "org_teams", "department_id", itemId)
+                    + organizationReferenceCount(actor.companyId(), "onboarding_templates", "department_id", itemId)
+                    + jdbc.sql("SELECT COUNT(*) FROM accounts WHERE company_id = :company AND department = :name")
+                            .param("company", actor.companyId()).param("name", current.name()).query(Long.class).single();
+            case "locations" -> organizationReferenceCount(actor.companyId(), "employee_profiles", "location_id", itemId);
+            case "teams" -> organizationReferenceCount(actor.companyId(), "employee_profiles", "team_id", itemId);
+            default -> throw badRequest("Choose a department, location, or team.");
+        };
+        if (references > 0) {
+            String message = switch (normalizedKind) {
+                case "departments" -> "This department is still assigned to employees, teams, or onboarding templates. Reassign them before deleting it.";
+                case "locations" -> "This location is assigned to employees. Reassign them before deleting it.";
+                default -> "This team is assigned to employees. Reassign them before deleting it.";
+            };
+            throw new ResponseStatusException(HttpStatus.CONFLICT, message);
+        }
+        String table = switch (normalizedKind) {
+            case "departments" -> "org_departments";
+            case "locations" -> "org_locations";
+            case "teams" -> "org_teams";
+            default -> throw badRequest("Choose a department, location, or team.");
+        };
+        int deleted = jdbc.sql("DELETE FROM " + table + " WHERE company_id = :company AND id = :id")
+                .param("company", actor.companyId()).param("id", itemId).update();
+        if (deleted == 0) throw notFound("Organization item not found.");
+        auditOrganization(actor, itemId, normalizedKind.substring(0, normalizedKind.length() - 1), current.name(), "Deleted.");
+    }
+
+    private String normalizedOrganizationKind(String kind) {
+        if (!List.of("departments", "locations", "teams").contains(kind)) {
+            throw badRequest("Choose a department, location, or team.");
+        }
+        return kind;
+    }
+
+    private void requireActiveOrganizationManager(String companyId, String managerId) {
+        long validManager = jdbc.sql("SELECT COUNT(*) FROM accounts WHERE id = :id AND company_id = :company AND role = 'MANAGER' AND employment_status <> 'OFFBOARDED'")
+                .param("id", managerId).param("company", companyId).query(Long.class).single();
+        if (validManager == 0) throw badRequest("Choose an active Manager from your company.");
+    }
+
+    private long organizationReferenceCount(String companyId, String table, String column, String id) {
+        return jdbc.sql("SELECT COUNT(*) FROM " + table + " WHERE company_id = :company AND " + column + " = :id")
+                .param("company", companyId).param("id", id).query(Long.class).single();
+    }
+
+    private void auditOrganization(HrService.Person actor, String itemId, String kind, String name, String details) {
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(id()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
+        event.setAction(HrService.AuditAction.ORGANIZATION_STRUCTURE_CHANGED.name()); event.setTargetId(itemId);
+        String label = kind.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + kind.substring(1) + " · " + name;
+        event.setTargetLabel(label.length() > 120 ? label.substring(0, 120) : label);
+        event.setDetails(details); event.setCreatedAt(OffsetDateTime.now());
+        companyAuditRepository.save(event);
     }
 
     List<OnboardingTask> tasks(HrService.Person actor, String employeeId) {

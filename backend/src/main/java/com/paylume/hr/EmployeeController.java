@@ -92,6 +92,19 @@ class EmployeeController {
         employees.addOrganizationItem(me(principal), kind, input.name(), input.detail(), input.managerId());
     }
 
+    @PutMapping("/organization/{kind}/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void updateOrganizationItem(Principal principal, @PathVariable String kind, @PathVariable String id,
+                                @Valid @RequestBody OrgItemInput input) {
+        employees.updateOrganizationItem(me(principal), kind, id, input.name(), input.detail(), input.managerId());
+    }
+
+    @DeleteMapping("/organization/{kind}/{id}")
+    @ResponseStatus(NO_CONTENT)
+    void deleteOrganizationItem(Principal principal, @PathVariable String kind, @PathVariable String id) {
+        employees.deleteOrganizationItem(me(principal), kind, id);
+    }
+
     @GetMapping("/employee-profile")
     EmployeeService.EmployeeProfile myProfile(Principal principal) {
         HrService.Person user = me(principal);

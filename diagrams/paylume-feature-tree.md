@@ -11,7 +11,9 @@ mindmap
       Duplicate workspace check
       Guided setup progress
       Company profile and logo
-      Departments teams locations
+      Departments teams locations management
+      Reporting structure tree
+      Organization changes in audit history
       Team member and CSV setup
       Manual password setup links
     Roles and access
@@ -60,7 +62,9 @@ PayLume
 ├── Workspace and access
 │   ├── Company registration and Company Owner workspace
 │   ├── Duplicate workspace check and guided setup progress
-│   ├── Company profile, logo, departments, teams, locations and reporting
+│   ├── Company profile and logo
+│   ├── Departments, teams and locations with edit and guarded removal
+│   ├── Reporting structure tree and organization change audit history
 │   ├── Platform Owner, Company Owner, Manager and Employee roles
 │   └── One-time account setup links shared manually
 ├── People operations

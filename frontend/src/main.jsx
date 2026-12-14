@@ -62,6 +62,7 @@ const auditActions = {
   COMPANY_LOGO_REMOVED: 'Company logo removed',
   ACCOUNT_CREATED: 'Account created',
   ACCOUNT_ROLE_CHANGED: 'Account role changed',
+  ORGANIZATION_STRUCTURE_CHANGED: 'Organization structure changed',
   ONBOARDING_TEMPLATE_UPDATED: 'Onboarding template updated',
   EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
   CANDIDATE_ADDED: 'Candidate added',
@@ -1256,23 +1257,102 @@ function OrganizationPage({ data, refresh, showProfile = true }) {
   ]
   return <>
     {showProfile && <CompanyProfileForm profile={data.companyProfile} refresh={refresh} />}
-    {items.map(([kind, label, title]) => <Panel key={kind} title={`Add ${label.toLowerCase()}`}>
-      <ActionForm className="panel-form" button={`Add ${label.toLowerCase()}`} onSuccess={refresh}
-        onSave={(body) => api(`/organization/${kind}`, { method: 'POST', body })}>
-        <div className="form-grid"><Field label={title} name="name" maxLength={120} />
-          {kind === 'departments' && <Field label="Department manager"><select name="managerId" defaultValue=""><option value="">None</option>{data.people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE').map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>}
-          {kind === 'locations' && <Field label="Address" name="detail" maxLength={300} required={false} />}
-          {kind === 'teams' && <Field label="Department"><select name="detail" defaultValue=""><option value="">None</option>{data.organization.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>}
-        </div>
-      </ActionForm>
-      <Table headings={kind === 'locations' ? [label, 'Address'] : kind === 'teams' ? [label, 'Department'] : [label, 'Manager']} empty={`No ${kind} added.`}
-        rows={data.organization[kind].map((item) => ({ id: item.id, cells: kind === 'locations' ? [item.name, item.detail || '—'] : kind === 'teams' ? [item.name, data.organization.departments.find((d) => d.id === item.detail)?.name || '—'] : [item.name, data.people.find((person) => person.id === item.managerId)?.name || '—'] }))} />
-    </Panel>)}
-    <Panel title="Reporting line preview" description="Check who reports to whom before you add or move employees.">
-      <Table headings={['Person','Role','Reports to']} empty="Add Managers or Employees to see reporting lines."
-        rows={data.people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).map((person) => ({ id: person.id, cells: [person.name, roleNames[person.role], person.managerName || '—'] }))} />
-    </Panel>
+    {items.map(([kind, label, title]) => <OrganizationKindPanel key={kind} kind={kind} label={label} title={title} data={data} refresh={refresh} />)}
+    <OrganizationReportingTree people={data.people} />
   </>
+}
+
+function OrganizationKindPanel({ kind, label, title, data, refresh }) {
+  const [editing, setEditing] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
+  const [deletingId, setDeletingId] = useState('')
+  const records = data.organization[kind] || []
+  const managers = data.people.filter((person) => person.role === 'MANAGER' && person.employmentStatus !== 'OFFBOARDED')
+
+  function fields(item = null) {
+    return <div className="form-grid">
+      <Field label={title} name="name" maxLength={120} defaultValue={item?.name || ''} />
+      {kind === 'departments' && <Field label="Department manager"><select name="managerId" defaultValue={item?.managerId || ''}><option value="">None</option>{managers.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>}
+      {kind === 'locations' && <Field label="Address" name="detail" maxLength={300} required={false} defaultValue={item?.detail || ''} />}
+      {kind === 'teams' && <Field label="Department"><select name="detail" defaultValue={item?.detail || ''}><option value="">None</option>{data.organization.departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}</select></Field>}
+    </div>
+  }
+
+  async function deleteItem(item) {
+    if (!window.confirm(`Delete ${label.toLowerCase()} “${item.name}”? You can only delete it when no employees or organization records depend on it.`)) return
+    setDeletingId(item.id)
+    setDeleteError('')
+    try {
+      await api(`/organization/${kind}/${item.id}`, { method: 'DELETE' })
+      if (editing?.id === item.id) setEditing(null)
+      await refresh()
+    } catch (error) {
+      setDeleteError(error.message)
+    } finally {
+      setDeletingId('')
+    }
+  }
+
+  const baseHeadings = kind === 'locations' ? [label, 'Address'] : kind === 'teams' ? [label, 'Department'] : [label, 'Manager']
+  const rows = records.map((item) => ({ id: item.id, cells: [
+    item.name,
+    kind === 'locations' ? item.detail || '—' : kind === 'teams'
+      ? data.organization.departments.find((department) => department.id === item.detail)?.name || '—'
+      : data.people.find((person) => person.id === item.managerId)?.name || '—',
+    <div className="table-actions"><button type="button" className="text-button" onClick={() => { setEditing(item); setDeleteError('') }}>Edit</button>
+      <button type="button" className="text-button danger" disabled={deletingId === item.id} onClick={() => deleteItem(item)}>{deletingId === item.id ? 'Deleting…' : 'Delete'}</button></div>,
+  ] }))
+
+  return <Panel title={`${label}s`} description={kind === 'teams' ? 'Teams can be connected to a department and assigned to employees.' : kind === 'departments' ? 'Assign a Manager to lead each department.' : 'Add the company locations used in employee profiles.'}>
+    <ActionForm className="panel-form" button={`Add ${label.toLowerCase()}`} onSuccess={refresh}
+      onSave={(body) => api(`/organization/${kind}`, { method: 'POST', body })}>
+      {fields()}
+    </ActionForm>
+    {editing && <div className="organization-edit"><h3>Edit {label.toLowerCase()}</h3>
+      <ActionForm key={editing.id} className="panel-form" button={`Save ${label.toLowerCase()}`} successMessage="Organization record updated."
+        onSuccess={async () => { setEditing(null); await refresh() }}
+        onSave={(body) => api(`/organization/${kind}/${editing.id}`, { method: 'PUT', body })}>
+        {fields(editing)}
+      </ActionForm>
+      <button type="button" className="secondary" onClick={() => setEditing(null)}>Cancel edit</button>
+    </div>}
+    {deleteError && <p className="feedback error" role="alert">{deleteError}</p>}
+    <Table headings={[...baseHeadings, 'Actions']} empty={`No ${kind} added.`} rows={rows} />
+  </Panel>
+}
+
+function OrganizationReportingTree({ people }) {
+  const members = people.filter((person) => ['COMPANY_ADMIN', 'MANAGER', 'EMPLOYEE'].includes(person.role)
+    && person.employmentStatus !== 'OFFBOARDED')
+  const peopleById = new Map(members.map((person) => [person.id, person]))
+  const childrenByManager = new Map()
+  for (const person of members) {
+    if (!person.managerId || !peopleById.has(person.managerId)) continue
+    const children = childrenByManager.get(person.managerId) || []
+    children.push(person)
+    childrenByManager.set(person.managerId, children)
+  }
+  for (const children of childrenByManager.values()) children.sort((a, b) => a.name.localeCompare(b.name))
+  const roots = members.filter((person) => !person.managerId || !peopleById.has(person.managerId))
+    .sort((a, b) => (a.role === 'COMPANY_ADMIN' ? -1 : b.role === 'COMPANY_ADMIN' ? 1 : a.name.localeCompare(b.name)))
+  const seen = new Set()
+
+  function renderNode(person) {
+    if (seen.has(person.id)) return null
+    seen.add(person.id)
+    const children = childrenByManager.get(person.id) || []
+    return <li key={person.id}>
+      <div className="organization-tree-node"><span className="organization-tree-avatar">{Array.from(person.name || '?')[0].toUpperCase()}</span>
+        <span className="organization-tree-person"><strong>{person.name}</strong><small>{roleNames[person.role]}{person.jobTitle ? ` · ${person.jobTitle}` : ''}</small></span>
+        <span className="organization-tree-count">{children.length} direct report{children.length === 1 ? '' : 's'}</span>
+      </div>
+      {children.length > 0 && <ul>{children.map(renderNode)}</ul>}
+    </li>
+  }
+
+  return <Panel title="Reporting structure" description="A company tree showing each Manager and Employee under their reporting manager.">
+    {roots.length ? <ul className="organization-tree">{roots.map(renderNode)}</ul> : <p className="empty">Add Managers or Employees to see the reporting structure.</p>}
+  </Panel>
 }
 
 function CompanyProfileForm({ profile, refresh }) {
