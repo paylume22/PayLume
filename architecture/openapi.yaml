@@ -247,13 +247,22 @@ paths:
     get:
       tags: [Session]
       operationId: getCurrentUser
-      summary: Get your user profile and role
+      summary: Get your profile, authenticated role, and available workspace views
       responses:
         '200':
           description: Signed-in user
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Person' }
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Person' }
+                  - type: object
+                    required: [workspaceViews]
+                    properties:
+                      workspaceViews:
+                        type: array
+                        description: Available workspace navigation views. The account role determines API permissions.
+                        items: { type: string, enum: [PLATFORM, COMPANY, MANAGER, EMPLOYEE] }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/password:
     post:
@@ -1094,8 +1103,19 @@ paths:
       parameters:
         - { in: query, name: year, schema: { type: integer } }
         - { in: query, name: month, schema: { type: integer, minimum: 1, maximum: 12 } }
+        - { in: query, name: selfOnly, description: Limit the list to the signed-in account., schema: { type: boolean, default: false } }
       responses:
         '200': { description: 'Own attendance, direct reports, or company attendance for the Company Owner' }
+  /api/attendance/history:
+    get:
+      tags: [Attendance]
+      summary: List monthly attendance edits in your access scope
+      parameters:
+        - { in: query, name: year, required: true, schema: { type: integer } }
+        - { in: query, name: month, required: true, schema: { type: integer, minimum: 1, maximum: 12 } }
+        - { in: query, name: selfOnly, description: Limit history to the signed-in account., schema: { type: boolean, default: false } }
+      responses:
+        '200': { description: Attendance edit history }
   /api/attendance/my:
     put:
       tags: [Attendance]

@@ -116,8 +116,9 @@ class PayrollController {
 
     @GetMapping("/attendance")
     List<PayrollService.AttendanceRecord> attendance(Principal principal,
-            @RequestParam(defaultValue = "2026") int year, @RequestParam(defaultValue = "1") int month) {
-        return payroll.attendance(me(principal), year, month);
+            @RequestParam(defaultValue = "2026") int year, @RequestParam(defaultValue = "1") int month,
+            @RequestParam(defaultValue = "false") boolean selfOnly) {
+        return payroll.attendance(me(principal), year, month, selfOnly);
     }
 
     @GetMapping("/attendance/month")
@@ -126,8 +127,9 @@ class PayrollController {
     }
 
     @GetMapping("/attendance/history")
-    List<PayrollService.AttendanceEdit> attendanceHistory(Principal principal, @RequestParam int year, @RequestParam int month) {
-        return payroll.attendanceHistory(me(principal), year, month);
+    List<PayrollService.AttendanceEdit> attendanceHistory(Principal principal, @RequestParam int year, @RequestParam int month,
+            @RequestParam(defaultValue = "false") boolean selfOnly) {
+        return payroll.attendanceHistory(me(principal), year, month, selfOnly);
     }
 
     @GetMapping("/attendance/readiness")

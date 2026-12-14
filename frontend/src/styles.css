@@ -86,13 +86,18 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .workspace { min-height: 100svh; display: grid; grid-template-columns: 228px minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; height: 100svh; overflow-y: auto; display: flex; flex-direction: column; background: #142d26; color: white; padding: 1.65rem 1rem 1rem; }
 .sidebar .brand { margin: 0 .45rem 2rem; }
-.sidebar nav { display: grid; gap: .25rem; }
+.sidebar nav { display: grid; align-content: start; flex: 1; min-height: 0; overflow-y: auto; gap: .25rem; }
 .sidebar nav button { display: flex; gap: .8rem; align-items: center; text-align: left; color: #e1ede4; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: .73rem .8rem; }
 .sidebar nav button span { color: #d9eca6; width: 1rem; text-align: center; }
 .sidebar nav button:hover { background: #29483b; color: white; }
 .sidebar nav [aria-current="page"] { background: #dff0bc; border-color: #dff0bc; color: #18372b; font-weight: 700; }
 .sidebar nav [aria-current="page"] span, .sidebar nav [aria-current="page"]:hover { color: #18372b; background: #dff0bc; }
-.sidebar-footer { margin-top: auto; padding: .9rem .25rem .2rem; border-top: 1px solid #4d6b53; display: flex; align-items: center; gap: .6rem; overflow-wrap: anywhere; }
+.sidebar-bottom { flex: none; padding-top: .65rem; }
+.workspace-switch { padding: .15rem .25rem .8rem; }
+.workspace-switch label { color: #cfdfd4; font-size: .78rem; }
+.workspace-switch select { width: 100%; color: #fff; background: #253f35; border-color: #698374; color-scheme: dark; }
+.sidebar :focus-visible { outline: 2px solid #dff0bc; outline-offset: -3px; }
+.sidebar-footer { padding: .9rem .25rem .2rem; border-top: 1px solid #4d6b53; display: flex; align-items: center; gap: .6rem; overflow-wrap: anywhere; }
 .sidebar-footer small { display: block; color: #cfdfd4; margin-top: .12rem; }
 .avatar { background: #d9eca6; color: #213c29; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 750; }
 .main { width: min(100%, 88rem); padding: clamp(1rem, 4vw, 3.15rem); margin: 0 auto; }
@@ -261,9 +266,9 @@ td { font-size: .92rem; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: static; height: auto; padding: .85rem 1rem; }
   .sidebar .brand { margin: 0 0 .75rem; }
-  .sidebar nav { display: flex; flex-wrap: wrap; }
+  .sidebar nav { display: flex; flex-wrap: wrap; overflow: visible; }
   .sidebar nav button { padding: .45rem .55rem; gap: .4rem; }
-  .sidebar-footer { margin-top: .6rem; }
+  .workspace-switch { max-width: 18rem; }
   .hero-mark { right: -2rem; opacity: .65; }.dashboard-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 900px) {

@@ -20,6 +20,8 @@ The [security package](../backend/src/main/java/com/paylume/hr/security/) holds 
 
 The React workspace uses role-specific navigation. Every API call still passes through Spring Security and the service’s record checks. Former employee access is checked against current employment status on protected requests so offboarding also affects existing sessions.
 
+Managers and Company Owners can select Employee in the workspace switch at the bottom of the sidebar. `GET /api/me` returns `workspaceViews` for navigation alongside the account's authenticated `role`. For example, a Manager gets `["MANAGER", "EMPLOYEE"]` as view choices. Attendance and its edit history support a self-only scope resolved from the signed-in account. The Company Owner account has no leave approver, so its personal view omits leave requests.
+
 The server validates that a replacement manager belongs to the employee’s company and has the manager role. Reassignment affects new requests. Existing pending and decided requests retain their assigned reviewer.
 
 ## Audit history

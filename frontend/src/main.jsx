@@ -7,6 +7,7 @@ import { ActionForm, Field, Panel, SetupLinkCard, Table, formValues } from './co
 import './styles.css'
 
 const roleNames = { OWNER: 'Platform owner', COMPANY_ADMIN: 'Company Owner', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
+const workspaceNames = { PLATFORM: 'Platform', COMPANY: 'Company Owner', MANAGER: 'Manager', EMPLOYEE: 'Employee' }
 const roleAccess = {
   MANAGER: 'Can add employees to their own team, see their direct reports, review assigned leave requests, and use manager self-service. Company settings and company-wide employee administration stay with the Company Owner.',
   EMPLOYEE: 'Can use personal self-service: update their profile, request leave, view their balances and documents, and access their own growth and employment records.',
@@ -37,9 +38,9 @@ const routes = {
 const sections = {
   OWNER: ['companies'],
   COMPANY_ADMIN: ['holidays', 'reviews', 'recruitment', 'people', 'onboarding', 'audit', 'security', 'attendance', 'payroll', 'payslips'],
-  MANAGER: ['holidays', 'leave', 'reviews', 'people', 'attendance', 'payslips'],
-  EMPLOYEE: ['holidays', 'leave', 'attendance', 'payslips'],
+  MANAGER: ['holidays', 'reviews', 'people', 'attendance'],
 }
+const personalSections = ['profile', 'documents', 'balances', 'growth']
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const auditActions = {
@@ -279,7 +280,7 @@ function MyOnboardingTasks({ tasks = [], refresh }) {
   </Panel>
 }
 
-function Overview({ user, data, navigate, onRequest, refresh }) {
+function Overview({ user, data, navigate, onRequest, refresh, personalView, canRequestLeave }) {
   const today = localToday()
   const now = new Date()
   const hour = now.getHours()
@@ -288,7 +289,7 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
   const pendingLeave = (data.leave || []).filter((item) => item.status === 'PENDING')
   const pendingReviews = (data.reviews || []).filter((item) => item.status === 'PENDING')
 
-  if (user.role === 'COMPANY_ADMIN') {
+  if (user.role === 'COMPANY_ADMIN' && !personalView) {
     const people = data.people || []
     const activeCount = people.filter((person) => person.employmentStatus === 'ACTIVE').length
     const onboardingCount = people.filter((person) => person.employmentStatus === 'ONBOARDING').length
@@ -367,6 +368,30 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
       rows={(data.companies || []).slice(0, 5).map((company) => ({ id: company.id, cells: [company.name, formatDate(company.createdOn), company.peopleCount] }))} /></Panel>
   </div>
 
+  if (user.role === 'MANAGER' && !personalView) return <div className="dashboard">
+    <section className="dashboard-hero company-hero">
+      <div><span className="eyebrow">MANAGER WORKSPACE</span>
+        <h2>{greeting}, {user.name.split(' ')[0]}.</h2>
+        <p>Manage your direct reports, leave approvals, and team attendance.</p>
+        <div className="dashboard-hero-actions">
+          <button className="primary" onClick={() => navigate('reviews')}>Review requests</button>
+          <button className="hero-secondary" onClick={() => navigate('people')}>View my team</button>
+        </div>
+      </div>
+    </section>
+    <section className="dashboard-stats" aria-label="Team overview">
+      <DashboardStat icon="◎" label="Direct reports" value={data.people.length} detail="Team directory" onClick={() => navigate('people')} />
+      <DashboardStat icon="✓" label="Pending approvals" value={pendingReviews.length} detail="Leave requests" onClick={() => navigate('reviews')} />
+      <DashboardStat icon="◷" label="Team attendance" value="→" detail="Review monthly records" onClick={() => navigate('attendance')} />
+    </section>
+    <Panel title="Team requests">
+      <Table headings={['Employee', 'Leave type', 'Dates']} empty="No team requests need your attention."
+        rows={pendingReviews.slice(0, 5).map((item) => ({
+          id: item.id, cells: [item.employeeName, item.typeName, dateRange(item)],
+        }))} />
+    </Panel>
+  </div>
+
   const balances = data.balances || []
   const totalAvailable = balances.reduce((sum, item) => sum + Number(item.available || 0), 0)
   const status = user.employmentStatus === 'ON_LEAVE' ? 'Currently on leave' : user.employmentStatus === 'ONBOARDING' ? 'Onboarding' : 'Active team member'
@@ -374,34 +399,29 @@ function Overview({ user, data, navigate, onRequest, refresh }) {
   return <div className="dashboard">
     <section className="dashboard-hero employee-hero"><div><span className="eyebrow">{user.companyName || 'YOUR WORKSPACE'}</span>
       <h2>{greeting}, {user.name.split(' ')[0]}.</h2><p>{status}. Here’s your personal workspace at a glance.</p>
-      <div className="dashboard-hero-actions"><button className="primary" disabled={user.employmentStatus !== 'ACTIVE'} onClick={() => onRequest(today)}>Request time off</button>
+      <div className="dashboard-hero-actions">{canRequestLeave && <button className="primary" disabled={user.employmentStatus !== 'ACTIVE'} onClick={() => onRequest(today)}>Request time off</button>}
         <button className="hero-secondary" onClick={() => navigate('profile')}>View my profile</button></div>
     </div><div className="hero-mark employee-mark" aria-hidden="true"><span>✦</span><i /><i /><i /></div></section>
 
     <section className="dashboard-stats" aria-label="Your overview">
-      <DashboardStat icon="◷" label="Pending requests" value={pendingLeave.length} detail="Waiting for a decision" onClick={() => navigate('leave')} />
+      {canRequestLeave && <DashboardStat icon="◷" label="Pending requests" value={pendingLeave.length} detail="Waiting for a decision" onClick={() => navigate('leave')} />}
       <DashboardStat icon="◫" label="Available leave" value={Number.isInteger(totalAvailable) ? totalAvailable : totalAvailable.toFixed(1)} detail="Days across your policies" onClick={() => navigate('balances')} />
       <DashboardStat icon="▦" label="Next holiday" value={upcomingHolidays[0] ? formatDate(upcomingHolidays[0].date) : '—'} detail={upcomingHolidays[0]?.name || 'Nothing scheduled'} onClick={() => navigate('holidays')} />
-      {user.role === 'MANAGER' && <DashboardStat icon="✓" label="To review" value={pendingReviews.length} detail="Team requests" onClick={() => navigate('reviews')} />}
     </section>
 
     <div className="dashboard-grid employee-grid">
       <MyOnboardingTasks tasks={data.onboardingTasks} refresh={refresh} />
-      <Panel title="My leave" description="Keep track of the requests you’ve submitted.">
+      {canRequestLeave && <Panel title="My leave" description="Keep track of the requests you’ve submitted.">
         {activeRequests.length ? <div className="dashboard-list">{activeRequests.map((item) => <div className="dashboard-list-item static" key={item.id}>
           <span className={`request-mark ${item.status.toLowerCase()}`}>{item.status === 'APPROVED' ? '✓' : '…'}</span><span><strong>{item.typeName}</strong><small>{dateRange(item)}</small></span><span className={`badge ${item.status.toLowerCase()}`}>{statusLabel(item.status)}</span>
         </div>)}</div> : <p className="dashboard-empty">No active leave requests. Your recent requests will appear here.</p>}
         <button className="inline-link" onClick={() => navigate('leave')}>View all leave <span>→</span></button>
-      </Panel>
+      </Panel>}
       <Panel title="Your leave balance" description="Available days across your leave policies.">
         {balances.length ? <div className="balance-summary">{balances.slice(0, 4).map((balance) => <div key={balance.leaveTypeId}><span>{balance.name}</span><strong>{Number(balance.available).toFixed(Number(balance.available) % 1 ? 1 : 0)} <small>days</small></strong><span className="balance-track"><i style={{ width: `${Math.min(100, Math.max(0, Number(balance.available) / Math.max(1, Number(balance.accrued)) * 100))}%` }} /></span></div>)}</div>
           : <p className="dashboard-empty">Your leave balance will appear once your company sets up leave policies.</p>}
         <button className="inline-link" onClick={() => navigate('balances')}>View balances <span>→</span></button>
       </Panel>
-      {user.role === 'MANAGER' && <Panel title="Team requests" description="Requests waiting for your review.">
-        {pendingReviews.length ? <div className="dashboard-list">{pendingReviews.slice(0, 3).map((item) => <button className="dashboard-list-item" key={item.id} onClick={() => navigate('reviews')}><span className="list-avatar">{Array.from(item.employeeName || '?')[0]}</span><span><strong>{item.employeeName}</strong><small>{item.typeName} · {dateRange(item)}</small></span><span className="list-arrow">›</span></button>)}</div> : <p className="dashboard-empty">No team requests need your attention.</p>}
-        <button className="inline-link" onClick={() => navigate('reviews')}>Open approvals <span>→</span></button>
-      </Panel>}
       <Panel title="Quick access" description="Your everyday employee tools.">
         <div className="dashboard-shortcuts">{[
           ['My profile', 'profile', '◉'], ['My documents', 'documents', '▧'], ['Goals & development', 'growth', '✦'],
@@ -1079,7 +1099,7 @@ function BankDetailsPanel({ employeeId, employees = [], owner = false }) {
   </Panel>
 }
 
-function EmployeeProfilePage({ profile, employeeId, refresh }) {
+function EmployeeProfilePage({ profile, employeeId, refresh, showBankDetails }) {
   return <>
     <Panel title="Work details">
       <dl className="profile-details"><div><dt>Work email</dt><dd>{profile.workEmail}</dd></div>
@@ -1103,7 +1123,7 @@ function EmployeeProfilePage({ profile, employeeId, refresh }) {
         </div>
       </ActionForm>
     </Panel>
-    <BankDetailsPanel employeeId={employeeId} />
+    {showBankDetails && <BankDetailsPanel employeeId={employeeId} />}
   </>
 }
 
@@ -1449,7 +1469,7 @@ function Reviews({ list, refresh }) {
   </>
 }
 
-function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
+function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, personalView = false, canRequestLeave = false }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -1457,18 +1477,19 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
 
   useEffect(() => {
     let active = true
-    const overviewRequests = user.role === 'COMPANY_ADMIN'
+    const overviewRequests = personalView
+      ? [['holidays', '/holidays'], ['balances', '/employee-balances'], ['onboardingTasks', '/onboarding/my-tasks'],
+        ...(canRequestLeave ? [['leave', '/leave']] : [])]
+      : user.role === 'COMPANY_ADMIN'
       ? [['people', '/people'], ['holidays', '/holidays'], ['reviews', '/reviews'], ['audit', '/audit'], ['onboardingTasks', '/onboarding/my-tasks'],
         ['companyProfile', '/company-profile'], ['organization', '/organization'], ['policies', '/leave-policies'], ['invitations', '/invitations']]
       : user.role === 'MANAGER'
-        ? [['holidays', '/holidays'], ['leave', '/leave'], ['reviews', '/reviews'], ['balances', '/employee-balances'], ['onboardingTasks', '/onboarding/my-tasks']]
-        : user.role === 'EMPLOYEE'
-          ? [['holidays', '/holidays'], ['leave', '/leave'], ['balances', '/employee-balances'], ['onboardingTasks', '/onboarding/my-tasks']]
-          : [['companies', '/companies']]
+        ? [['people', '/people'], ['reviews', '/reviews']]
+        : [['companies', '/companies']]
     const requests = page === 'overview' ? overviewRequests
       : page === 'account' ? []
       : page === 'leave' ? [['leave', pagePaths.leave], ['me', pagePaths.me], ['leave-types', pagePaths['leave-types']]]
-      : page === 'holidays' && sections[user.role].includes('leave') ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
+      : page === 'holidays' && canRequestLeave ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
       : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
       : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization'], ['invitations', '/invitations']]
       : page === 'recruitment' ? [['recruitment', pagePaths.recruitment], ['people', pagePaths.people], ['organization', pagePaths.organization]]
@@ -1477,9 +1498,9 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
       : page === 'growth' ? [['goals', pagePaths['employee-goals']], ['reviews', pagePaths['employee-reviews']],
         ['development', pagePaths['employee-development']], ['history', pagePaths['employment-history']]]
-      : page === 'attendance' ? [['attendance', `/attendance?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}`],
-        ...(user.role === 'COMPANY_ADMIN' ? [['weeklyOffSettings', '/attendance/settings']] : []),
-        ...(['COMPANY_ADMIN', 'MANAGER'].includes(user.role) ? [['people', '/people']] : [])]
+      : page === 'attendance' ? [['attendance', `/attendance?year=${new Date().getFullYear()}&month=${new Date().getMonth() + 1}&selfOnly=${personalView}`],
+        ...(!personalView && user.role === 'COMPANY_ADMIN' ? [['weeklyOffSettings', '/attendance/settings']] : []),
+        ...(!personalView ? [['people', '/people']] : [])]
       : page === 'payroll' ? [['settings', '/payroll/settings'], ['runs', '/payroll/runs'], ['people', '/people'],
         ['settlements', '/payroll/settlements'], ['leaveEncashment', '/payroll/leave-encashment'], ['gratuityConfig', '/payroll/gratuity/config'],
         ['advances', '/payroll/advances'], ['bonuses', '/payroll/bonuses'], ['minimumWages', '/payroll/minimum-wages']]
@@ -1493,21 +1514,23 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
         else setError(failure.message)
       })
     return () => { active = false }
-  }, [page, user.role, revision, onSignOut])
+  }, [page, user.role, personalView, canRequestLeave, revision, onSignOut])
 
   if (error) return <div role="alert" className="panel-inset"><p>{error}</p><button className="secondary" onClick={refresh}>Try again</button></div>
   if (!data) return <p role="status" className="muted">Loading…</p>
 
   switch (page) {
-    case 'overview': return <Overview user={user} data={data} navigate={navigate} onRequest={onRequest} refresh={refresh} />
-    case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={user.role === 'COMPANY_ADMIN'}
-      canRequest={user.role !== 'COMPANY_ADMIN' && user.employmentStatus === 'ACTIVE'}
+    case 'overview': return <Overview user={user} data={data} navigate={navigate} onRequest={onRequest} refresh={refresh}
+      personalView={personalView} canRequestLeave={canRequestLeave} />
+    case 'holidays': return <Holidays list={data.holidays} leave={data.leave} editable={!personalView && user.role === 'COMPANY_ADMIN'}
+      canRequest={canRequestLeave && user.employmentStatus === 'ACTIVE'}
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
     case 'recruitment': return <RecruitmentPage candidates={data.recruitment} people={data.people}
       departments={data.organization.departments} refresh={refresh} openPeople={() => navigate('people')} />
-    case 'profile': return <EmployeeProfilePage profile={data.profile} employeeId={user.id} refresh={refresh} />
+    case 'profile': return <EmployeeProfilePage profile={data.profile} employeeId={user.id} refresh={refresh}
+      showBankDetails={user.role !== 'COMPANY_ADMIN'} />
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
     case 'balances': return <BalancesPage list={data.balances} />
     case 'growth': return <GrowthPage goals={data.goals} reviews={data.reviews} development={data.development} history={data.history} refresh={refresh} />
@@ -1523,7 +1546,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
     case 'security': return <SecuritySessions list={data.sessions} currentAccountId={user.id} refresh={refresh} />
     case 'onboarding': return <OnboardingTemplatesPage templates={data.templates} departments={data.organization.departments} refresh={refresh} />
     case 'reviews': return <Reviews list={data.reviews} refresh={refresh} />
-    case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
+    case 'attendance': return <AttendancePage records={data.attendance} people={data.people || []} user={user}
+      personalView={personalView} weeklyOffSettings={data.weeklyOffSettings} refresh={refresh} />
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
       settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig}
       advances={data.advances} bonuses={data.bonuses} minimumWages={data.minimumWages} refresh={refresh} />
@@ -1542,7 +1566,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest }) {
   }
 }
 
-function AttendancePage({ records, people, user, weeklyOffSettings, refresh }) {
+function AttendancePage({ records, people, user, weeklyOffSettings, refresh, personalView }) {
   const [error, setError] = useState('')
   const [weeklyOffDays, setWeeklyOffDays] = useState(weeklyOffSettings?.weeklyOffDays || ['SUNDAY'])
   const [scheduleMessage, setScheduleMessage] = useState('')
@@ -1553,21 +1577,22 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh }) {
   const [monthRecords, setMonthRecords] = useState(records)
   const [history, setHistory] = useState([])
   const [teamReadiness, setTeamReadiness] = useState(null)
-  const canManage = ['COMPANY_ADMIN', 'MANAGER'].includes(user.role)
-  const owner = user.role === 'COMPANY_ADMIN'
+  const canManage = !personalView && ['COMPANY_ADMIN', 'MANAGER'].includes(user.role)
+  const owner = canManage && user.role === 'COMPANY_ADMIN'
   const locked = monthState.status === 'LOCKED'
   const monthQuery = `year=${year}&month=${month}`
   useEffect(() => { if (weeklyOffSettings) setWeeklyOffDays(weeklyOffSettings.weeklyOffDays) }, [weeklyOffSettings])
   useEffect(() => {
     let active = true
     Promise.all([
-      api(`/attendance?${monthQuery}`), api(`/attendance/month?${monthQuery}`), api(`/attendance/history?${monthQuery}`),
+      api(`/attendance?${monthQuery}&selfOnly=${personalView}`), api(`/attendance/month?${monthQuery}`),
+      api(`/attendance/history?${monthQuery}&selfOnly=${personalView}`),
       canManage ? api(`/attendance/readiness?${monthQuery}`) : Promise.resolve(null),
     ]).then(([rows, state, changes, readiness]) => {
       if (active) { setMonthRecords(rows); setMonthState(state); setHistory(changes); setTeamReadiness(readiness); setError('') }
     }).catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
-  }, [monthQuery, records, canManage])
+  }, [monthQuery, records, canManage, personalView])
   async function save(event) {
     event.preventDefault()
     const form = event.currentTarget
@@ -1609,7 +1634,7 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh }) {
   const monthTitle = new Date(year, month - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })
   return <>
     <Panel title={`${monthTitle} attendance`} description="Keep each month open while attendance is being entered and confirmed. A payroll draft locks the month.">
-      <div className="inline-form attendance-period"><Field label="Month"><select value={month} onChange={(event) => setMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => index + 1).filter((value) => year < today.getFullYear() || value <= today.getMonth() + 1).map((value) => <option key={value} value={value}>{new Date(2020, value - 1).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); setYear(nextYear); if (nextYear === today.getFullYear()) setMonth((value) => Math.min(value, today.getMonth() + 1)) }}>{[today.getFullYear() - 2, today.getFullYear() - 1, today.getFullYear()].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field><span className={`status ${monthState.status.toLowerCase()}`}>{statusLabel(monthState.status)}</span>{['MANAGER', 'COMPANY_ADMIN'].includes(user.role) && !locked && <button className="secondary" onClick={confirmTeam}>{user.role === 'MANAGER' ? 'Confirm team attendance' : 'Confirm company attendance'}</button>}</div>
+      <div className="inline-form attendance-period"><Field label="Month"><select value={month} onChange={(event) => setMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => index + 1).filter((value) => year < today.getFullYear() || value <= today.getMonth() + 1).map((value) => <option key={value} value={value}>{new Date(2020, value - 1).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field><Field label="Year"><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); setYear(nextYear); if (nextYear === today.getFullYear()) setMonth((value) => Math.min(value, today.getMonth() + 1)) }}>{[today.getFullYear() - 2, today.getFullYear() - 1, today.getFullYear()].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field><span className={`status ${monthState.status.toLowerCase()}`}>{statusLabel(monthState.status)}</span>{canManage && !locked && <button className="secondary" onClick={confirmTeam}>{user.role === 'MANAGER' ? 'Confirm team attendance' : 'Confirm company attendance'}</button>}</div>
       {locked && <p className="feedback warning" role="status">This month is locked because a payroll draft exists. No attendance edits are allowed.</p>}
       {monthState.status === 'CONFIRMED' && !locked && <p className="feedback success" role="status">Attendance confirmed by {monthState.confirmedBy || 'the approver'}{monthState.confirmedAt ? ` · ${auditTime.format(new Date(monthState.confirmedAt))}` : ''}.</p>}
       {owner && locked && <form className="panel-form reopen-form" onSubmit={reopen}><Field label="Reason to reopen attendance"><input name="reason" maxLength="500" required placeholder="Explain the correction needed" /></Field><button className="secondary" type="submit">Reopen month</button></form>}
@@ -2333,16 +2358,29 @@ function OnboardingTemplatesPage({ templates, departments, refresh }) {
 
 function Workspace({ user, onSignOut }) {
   const [page, setPage] = useState('overview')
+  const [view, setView] = useState(() => user.workspaceViews[0])
   const [requestedDate, setRequestedDate] = useState('')
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
-  const employeePortal = ['EMPLOYEE', 'MANAGER'].includes(user.role) ? ['profile', 'documents', 'balances', 'growth'] : []
+  const canSwitchView = user.workspaceViews.length > 1
+  const personalView = view === 'EMPLOYEE'
+  const canRequestLeave = personalView && ['MANAGER', 'EMPLOYEE'].includes(user.role)
   const adminTools = user.role === 'COMPANY_ADMIN' ? ['leave-types', 'organization', 'leave-policies'] : []
-  const available = ['overview', ...sections[user.role], ...adminTools, ...employeePortal, 'account']
+  const workspaceSections = personalView
+    ? ['holidays', ...(canRequestLeave ? ['leave'] : []), 'attendance', 'payslips', ...personalSections]
+    : [...(sections[user.role] ?? []), ...adminTools]
+  const available = ['overview', ...workspaceSections, 'account']
+
   function navigate(destination) {
     setRequestedDate('')
     setPage(destination)
   }
+
+  function switchWorkspace(event) {
+    setView(event.target.value)
+    navigate('overview')
+  }
+
   function requestOn(date) {
     setRequestedDate(date)
     setPage('leave')
@@ -2376,16 +2414,26 @@ function Workspace({ user, onSignOut }) {
       <nav aria-label="Workspace">{available.map((item) => <button key={item} onClick={() => navigate(item)} aria-current={page === item ? 'page' : undefined}>
         <span aria-hidden="true">{routes[item][0]}</span>{routes[item][1]}
       </button>)}</nav>
-      <div className="sidebar-footer">
-        <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
-        <div><strong>{user.name}</strong><small>{roleNames[user.role]}</small></div>
+      <div className="sidebar-bottom">
+        {canSwitchView && <div className="workspace-switch">
+          <Field label="Workspace view">
+            <select value={view} onChange={switchWorkspace}>
+              {user.workspaceViews.map((name) => <option key={name} value={name}>{workspaceNames[name]}</option>)}
+            </select>
+          </Field>
+        </div>}
+        <div className="sidebar-footer">
+          <span className="avatar" aria-hidden="true">{Array.from(user.name)[0]?.toUpperCase()}</span>
+          <div><strong>{user.name}</strong><small>{roleNames[user.role]}</small></div>
+        </div>
       </div>
     </aside>
     <main className="main" id="main" tabIndex="-1">
       <header className="page-header"><div><p className="eyebrow">{user.companyName || 'PLATFORM ADMINISTRATION'}</p>
         <h1>{routes[page][1]}</h1></div><button className="secondary" disabled={signingOut} onClick={signOut}>Sign out</button></header>
       {error && <p className="feedback error" role="alert">{error}</p>}
-      <Page key={page} page={page} user={user} navigate={navigate} onSignOut={onSignOut} requestedDate={requestedDate} onRequest={requestOn} />
+      <Page key={`${view}:${page}`} page={page} user={user} navigate={navigate} onSignOut={onSignOut}
+        requestedDate={requestedDate} onRequest={requestOn} personalView={personalView} canRequestLeave={canRequestLeave} />
     </main>
   </div>
 }

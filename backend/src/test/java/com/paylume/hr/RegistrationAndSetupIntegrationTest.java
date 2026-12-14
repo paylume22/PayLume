@@ -190,7 +190,8 @@ class RegistrationAndSetupIntegrationTest {
         assertNotNull(registered.getResponse().getContentAsString());
         MockHttpSession ownerSession = login(ownerEmail, ownerPassword);
         mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("COMPANY_ADMIN"));
+                .andExpect(jsonPath("$.role").value("COMPANY_ADMIN"))
+                .andExpect(jsonPath("$.workspaceViews").value(org.hamcrest.Matchers.contains("COMPANY", "EMPLOYEE")));
 
         mvc.perform(patch("/api/company-setup/progress").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"step\":2}"))
@@ -226,6 +227,9 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new PasswordReset(managerSetupToken, "ManagerAccountPassword-123"))))
                 .andExpect(status().isNoContent());
         MockHttpSession managerSession = login("manager@paylume.test", "ManagerAccountPassword-123");
+        mvc.perform(get("/api/me").session(managerSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("MANAGER"))
+                .andExpect(jsonPath("$.workspaceViews").value(org.hamcrest.Matchers.contains("MANAGER", "EMPLOYEE")));
         mvc.perform(get("/api/invitations").session(managerSession)).andExpect(status().isForbidden());
 
         mvc.perform(post("/api/people").session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -264,6 +268,18 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(get("/api/attendance").session(managerSession).param("year", String.valueOf(today.getYear()))
                         .param("month", String.valueOf(today.getMonthValue())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].employeeId").value(employeeId));
+        mvc.perform(put("/api/attendance/my").session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"workDate\":\"" + today
+                                + "\",\"status\":\"PRESENT\",\"note\":\"Manager self entry\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/attendance").session(managerSession).param("year", String.valueOf(today.getYear()))
+                        .param("month", String.valueOf(today.getMonthValue())).param("selfOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].employeeId").value(managerId));
+        mvc.perform(get("/api/attendance/history").session(managerSession).param("year", String.valueOf(today.getYear()))
+                        .param("month", String.valueOf(today.getMonthValue())).param("selfOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].newNote").value("Manager self entry"));
         mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000}"))
@@ -359,7 +375,8 @@ class RegistrationAndSetupIntegrationTest {
 
         mvc.perform(get("/api/attendance").session(ownerSession).param("year", String.valueOf(today.getYear()))
                         .param("month", String.valueOf(today.getMonthValue())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].employeeId").value(org.hamcrest.Matchers.containsInAnyOrder(managerId, employeeId)));
     }
 
     @Test

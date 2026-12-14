@@ -3,6 +3,7 @@ package com.paylume.hr;
 import static org.springframework.http.HttpStatus.CREATED;
 import static org.springframework.http.HttpStatus.NO_CONTENT;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -36,6 +37,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api")
 class HrController {
+    enum WorkspaceView { PLATFORM, COMPANY, MANAGER, EMPLOYEE }
+    record CurrentAccount(@JsonUnwrapped HrService.Person person, List<WorkspaceView> workspaceViews) {}
+
     record Registration(@NotBlank @Size(max = 120) String company, @NotBlank @Size(max = 120) String name,
                         @NotBlank @Email @Size(max = 254) String email,
                         @NotBlank @Size(min = 12, max = 72) String password,
@@ -125,7 +129,20 @@ class HrController {
     }
 
     @GetMapping("/me")
-    HrService.Person me(Principal principal) {
+    CurrentAccount currentAccount(Principal principal) {
+        var person = me(principal);
+        // These choices control navigation. The session retains its original Spring Security authorities.
+        List<WorkspaceView> views = person.employmentStatus() == HrService.EmploymentStatus.OFFBOARDED ? List.of()
+                : switch (person.role()) {
+                    case OWNER -> List.of(WorkspaceView.PLATFORM);
+                    case COMPANY_ADMIN -> List.of(WorkspaceView.COMPANY, WorkspaceView.EMPLOYEE);
+                    case MANAGER -> List.of(WorkspaceView.MANAGER, WorkspaceView.EMPLOYEE);
+                    case EMPLOYEE -> List.of(WorkspaceView.EMPLOYEE);
+                };
+        return new CurrentAccount(person, views);
+    }
+
+    private HrService.Person me(Principal principal) {
         return hr.person(principal.getName());
     }
 

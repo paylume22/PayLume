@@ -193,7 +193,7 @@ class PayrollService {
         this.minimumWages = minimumWages;
     }
 
-    List<AttendanceRecord> attendance(HrService.Person actor, int year, int month) {
+    List<AttendanceRecord> attendance(HrService.Person actor, int year, int month, boolean selfOnly) {
         YearMonth period = period(year, month);
         switch (actor.role()) {
             case COMPANY_ADMIN, MANAGER, EMPLOYEE -> { }
@@ -201,7 +201,12 @@ class PayrollService {
         }
         Map<String, AccountEntity> people = accounts.findAllByCompanyId(actor.companyId()).stream()
                 .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, account -> account));
-        return attendanceRecords.findAllByCompanyIdAndWorkDateBetween(actor.companyId(), period.atDay(1), period.atEndOfMonth()).stream()
+        // The personal workspace narrows records to the authenticated account in the same company.
+        var records = selfOnly
+                ? attendanceRecords.findAllByCompanyIdAndEmployeeIdAndWorkDateBetween(
+                        actor.companyId(), actor.id(), period.atDay(1), period.atEndOfMonth())
+                : attendanceRecords.findAllByCompanyIdAndWorkDateBetween(actor.companyId(), period.atDay(1), period.atEndOfMonth());
+        return records.stream()
                 .filter(record -> visibleAttendance(actor, record, people))
                 .filter(record -> people.containsKey(record.getEmployeeId()))
                 .map(record -> toAttendance(record, people.get(record.getEmployeeId()), people))
@@ -311,12 +316,17 @@ class PayrollService {
         return monthDto(state, period);
     }
 
-    List<AttendanceEdit> attendanceHistory(HrService.Person actor, int year, int month) {
+    List<AttendanceEdit> attendanceHistory(HrService.Person actor, int year, int month, boolean selfOnly) {
         rejectPlatformOwner(actor);
         YearMonth period = period(year, month);
         Map<String, AccountEntity> people = accounts.findAllByCompanyId(actor.companyId()).stream()
                 .collect(java.util.stream.Collectors.toMap(AccountEntity::getId, person -> person));
-        return attendanceHistory.findTop200ByCompanyIdAndWorkDateBetweenOrderByEditedAtDesc(actor.companyId(), period.atDay(1), period.atEndOfMonth())
+        var history = selfOnly
+                ? attendanceHistory.findTop200ByCompanyIdAndEmployeeIdAndWorkDateBetweenOrderByEditedAtDesc(
+                        actor.companyId(), actor.id(), period.atDay(1), period.atEndOfMonth())
+                : attendanceHistory.findTop200ByCompanyIdAndWorkDateBetweenOrderByEditedAtDesc(
+                        actor.companyId(), period.atDay(1), period.atEndOfMonth());
+        return history
                 .stream().filter(change -> {
                     AccountEntity employee = people.get(change.getEmployeeId());
                     return employee != null && (actor.role() == HrService.Role.COMPANY_ADMIN
