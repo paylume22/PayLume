@@ -1601,6 +1601,9 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
   const [monthRecords, setMonthRecords] = useState(records)
   const [history, setHistory] = useState([])
   const [teamReadiness, setTeamReadiness] = useState(null)
+  const [batchDate, setBatchDate] = useState(localToday())
+  const [batchRows, setBatchRows] = useState({})
+  const [batchMessage, setBatchMessage] = useState('')
   const canManage = !personalView && ['COMPANY_ADMIN', 'MANAGER'].includes(user.role)
   const owner = canManage && user.role === 'COMPANY_ADMIN'
   const locked = monthState.status === 'LOCKED'
@@ -1617,6 +1620,16 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
     }).catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
   }, [monthQuery, records, canManage, personalView])
+  const batchPeople = people.filter((person) => ['MANAGER', 'EMPLOYEE'].includes(person.role)
+    && ['ACTIVE', 'ON_LEAVE'].includes(person.employmentStatus))
+  useEffect(() => {
+    const existing = new Map(monthRecords.filter((record) => record.workDate === batchDate)
+      .map((record) => [record.employeeId, record]))
+    setBatchRows(Object.fromEntries(batchPeople.map((person) => {
+      const record = existing.get(person.id)
+      return [person.id, { status: record?.status || '', checkIn: record?.checkIn || '', checkOut: record?.checkOut || '', note: record?.note || '' }]
+    })))
+  }, [batchDate, monthRecords, people])
   async function save(event) {
     event.preventDefault()
     const form = event.currentTarget
@@ -1629,6 +1642,20 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
     try {
       await api(employeeId ? `/people/${employeeId}/attendance` : '/attendance/my', { method: 'PUT', body: values })
       form.reset()
+      refresh()
+    } catch (failure) { setError(failure.message) }
+  }
+  async function saveDailyAttendance(event) {
+    event.preventDefault()
+    setError(''); setBatchMessage('')
+    const entries = batchPeople.filter((person) => batchRows[person.id]?.status)
+      .map((person) => ({ employeeId: person.id, ...batchRows[person.id],
+        checkIn: batchRows[person.id].checkIn || null, checkOut: batchRows[person.id].checkOut || null,
+        note: batchRows[person.id].note || null }))
+    if (!entries.length) { setError('Choose an attendance status for at least one team member.'); return }
+    try {
+      const saved = await api('/attendance/batch', { method: 'POST', body: { workDate: batchDate, records: entries } })
+      setBatchMessage(`Saved attendance for ${saved.length} team member(s).`)
       refresh()
     } catch (failure) { setError(failure.message) }
   }
@@ -1653,8 +1680,11 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
     } catch (failure) { setScheduleMessage(failure.message) }
   }
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`
-  const maxMonth = year === today.getFullYear() && month === today.getMonth() + 1 ? localToday() :
-    year < today.getFullYear() || (year === today.getFullYear() && month < today.getMonth() + 1) ? localToday() : undefined
+  const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`
+  const maxMonth = year === today.getFullYear() && month === today.getMonth() + 1 ? localToday() : monthEnd
+  useEffect(() => {
+    setBatchDate(year === today.getFullYear() && month === today.getMonth() + 1 ? localToday() : monthStart)
+  }, [year, month])
   const monthTitle = new Date(year, month - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })
   return <>
     <Panel title={`${monthTitle} attendance`} description="Keep each month open while attendance is being entered and confirmed. A payroll draft locks the month.">
@@ -1664,6 +1694,23 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
       {owner && locked && <form className="panel-form reopen-form" onSubmit={reopen}><Field label="Reason to reopen attendance"><input name="reason" maxLength="500" required placeholder="Explain the correction needed" /></Field><button className="secondary" type="submit">Reopen month</button></form>}
       {error && <p className="feedback error" role="alert">{error}</p>}
       {canManage && teamReadiness?.unconfirmed?.length > 0 && <div className="panel-inset"><h3>{user.role === 'MANAGER' ? 'Team attendance to review' : 'Company attendance to review'}</h3><Table headings={['Employee','Reporting manager','Issue']} empty="Everyone has attendance recorded and confirmed." rows={teamReadiness.unconfirmed.map((person) => ({ id: person.employeeId, cells: [person.employeeName, person.managerName || '—', person.reason] }))} /></div>}
+      {canManage && <form className="panel-form daily-attendance-form" onSubmit={saveDailyAttendance}>
+        <h3>Record a day for your team</h3>
+        <p className="muted">Choose a status for the people you’re recording. Blank rows are skipped. Managers can update only their direct reports.</p>
+        <Field label="Work date"><input type="date" value={batchDate} min={monthStart} max={maxMonth} required onChange={(event) => setBatchDate(event.target.value)} /></Field>
+        <div className="table-scroll"><table><thead><tr><th>Team member</th><th>Status</th><th>Check-in</th><th>Check-out</th><th>Note</th></tr></thead>
+          <tbody>{batchPeople.map((person) => { const row = batchRows[person.id] || {}; return <tr key={person.id}>
+            <td>{person.name}<small className="muted">{roleNames[person.role]}</small></td>
+            <td><select aria-label={`${person.name} attendance status`} value={row.status || ''} onChange={(event) => setBatchRows((current) => ({ ...current, [person.id]: { ...current[person.id], status: event.target.value } }))}>
+              <option value="">Skip this person</option><option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="HALF_DAY">Half day</option><option value="ON_PAID_LEAVE">On paid leave</option><option value="ON_UNPAID_LEAVE">On unpaid leave</option><option value="HOLIDAY">Holiday</option><option value="WEEKLY_OFF">Weekly off</option>
+            </select></td>
+            <td><input aria-label={`${person.name} check-in`} type="time" value={row.checkIn || ''} disabled={row.status !== 'PRESENT'} onChange={(event) => setBatchRows((current) => ({ ...current, [person.id]: { ...current[person.id], checkIn: event.target.value } }))} /></td>
+            <td><input aria-label={`${person.name} check-out`} type="time" value={row.checkOut || ''} disabled={row.status !== 'PRESENT'} onChange={(event) => setBatchRows((current) => ({ ...current, [person.id]: { ...current[person.id], checkOut: event.target.value } }))} /></td>
+            <td><input aria-label={`${person.name} attendance note`} maxLength="500" value={row.note || ''} onChange={(event) => setBatchRows((current) => ({ ...current, [person.id]: { ...current[person.id], note: event.target.value } }))} /></td>
+          </tr> })}</tbody></table></div>
+        {batchMessage && <p className="feedback success" role="status">{batchMessage}</p>}
+        <button className="primary" type="submit" disabled={locked || batchPeople.length === 0}>Save daily attendance</button>
+      </form>}
       <form className="panel-form" onSubmit={save}><div className="form-grid">
         <Field label="Work date"><input name="workDate" type="date" min={monthStart} max={maxMonth} defaultValue={month === today.getMonth() + 1 && year === today.getFullYear() ? localToday() : monthStart} required /></Field>
         {canManage && <Field label="Team member"><select name="employeeId" defaultValue=""><option value="">My own record</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name} · {roleNames[person.role]}</option>)}</select></Field>}

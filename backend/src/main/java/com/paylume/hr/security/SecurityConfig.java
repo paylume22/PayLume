@@ -124,6 +124,7 @@ class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/attendance/month", "/api/attendance/history").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
             .requestMatchers(HttpMethod.GET, "/api/attendance/readiness").hasAnyRole("COMPANY_ADMIN", "MANAGER")
             .requestMatchers(HttpMethod.POST, "/api/attendance/confirm").hasAnyRole("COMPANY_ADMIN", "MANAGER")
+            .requestMatchers(HttpMethod.POST, "/api/attendance/batch").hasAnyRole("COMPANY_ADMIN", "MANAGER")
             .requestMatchers(HttpMethod.POST, "/api/attendance/reopen").hasRole("COMPANY_ADMIN")
             .requestMatchers(HttpMethod.PUT, "/api/attendance/my").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
             .requestMatchers(HttpMethod.PUT, "/api/people/*/attendance").hasAnyRole("COMPANY_ADMIN", "MANAGER")

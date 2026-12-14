@@ -81,6 +81,7 @@ class PayrollService {
                          String oldConfirmedBy, String newConfirmedBy, OffsetDateTime oldConfirmedAt,
                          OffsetDateTime newConfirmedAt, String editedBy, OffsetDateTime editedAt) {}
     record AttendanceInput(LocalDate workDate, LocalTime checkIn, LocalTime checkOut, String status, String note) {}
+    record AttendanceBatchEntry(String employeeId, String status, LocalTime checkIn, LocalTime checkOut, String note) {}
     record PayComponent(String id, String employeeId, String name, String componentType,
                         BigDecimal monthlyAmount, String statutoryCode, boolean countsAsWages, boolean active) {}
     record PayComponentInput(String name, String componentType, BigDecimal monthlyAmount, String statutoryCode,
@@ -261,6 +262,27 @@ class PayrollService {
         attendanceMonths.save(month);
         AccountEntity employee = accounts.findByIdAndCompanyId(employeeId, actor.companyId()).orElseThrow(() -> notFound("Employee not found."));
         return toAttendance(record, employee, Map.of());
+    }
+
+    @Transactional
+    List<AttendanceRecord> saveAttendanceBatch(HrService.Person actor, LocalDate workDate, List<AttendanceBatchEntry> entries) {
+        if (actor.role() != HrService.Role.COMPANY_ADMIN && actor.role() != HrService.Role.MANAGER)
+            throw forbidden("Only a Manager or Company Owner can record attendance for a team.");
+        if (workDate == null || workDate.isAfter(LocalDate.now(BUSINESS_ZONE)))
+            throw badRequest("Attendance date must be today or earlier.");
+        if (entries == null || entries.isEmpty() || entries.size() > 500)
+            throw badRequest("Select at least one team member and no more than 500 at a time.");
+        java.util.Set<String> employeeIds = new java.util.HashSet<>();
+        for (AttendanceBatchEntry entry : entries) {
+            if (entry == null || entry.employeeId() == null || !employeeIds.add(entry.employeeId()))
+                throw badRequest("Each team member can appear only once in a daily attendance batch.");
+        }
+        List<AttendanceRecord> saved = new java.util.ArrayList<>();
+        for (AttendanceBatchEntry entry : entries) {
+            saved.add(saveAttendance(actor, entry.employeeId(), new AttendanceInput(workDate, entry.checkIn(),
+                    entry.checkOut(), entry.status(), entry.note())));
+        }
+        return List.copyOf(saved);
     }
 
     @Transactional

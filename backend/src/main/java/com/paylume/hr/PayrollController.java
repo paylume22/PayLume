@@ -24,6 +24,11 @@ import org.springframework.web.bind.annotation.*;
 class PayrollController {
     record AttendanceRequest(@NotNull LocalDate workDate, LocalTime checkIn, LocalTime checkOut,
                              String status, @Size(max = 500) String note) {}
+    record AttendanceBatchEntry(@NotNull @Size(max = 36) String employeeId,
+                                @NotNull @Pattern(regexp = "PRESENT|ABSENT|HALF_DAY|ON_PAID_LEAVE|ON_UNPAID_LEAVE|HOLIDAY|WEEKLY_OFF") String status,
+                                LocalTime checkIn, LocalTime checkOut, @Size(max = 500) String note) {}
+    record AttendanceBatchRequest(@NotNull LocalDate workDate,
+                                  @NotNull @Size(min = 1, max = 500) List<@Valid AttendanceBatchEntry> records) {}
     record WeeklyOffSettingsRequest(@NotNull List<@Pattern(regexp = "MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY") String> weeklyOffDays) {}
     record ReopenAttendanceRequest(@Size(max = 500) String reason) {}
     record SettingsRequest(@Size(max = 160) String legalName, String stateCode, String currency,
@@ -158,6 +163,14 @@ class PayrollController {
     PayrollService.AttendanceRecord saveAttendance(Principal principal, @PathVariable String employeeId,
                                                     @Valid @RequestBody AttendanceRequest input) {
         return payroll.saveAttendance(me(principal), employeeId, new PayrollService.AttendanceInput(input.workDate(), input.checkIn(), input.checkOut(), input.status(), input.note()));
+    }
+
+    @PostMapping("/attendance/batch")
+    List<PayrollService.AttendanceRecord> saveAttendanceBatch(Principal principal,
+            @Valid @RequestBody AttendanceBatchRequest input) {
+        return payroll.saveAttendanceBatch(me(principal), input.workDate(), input.records().stream()
+                .map(row -> new PayrollService.AttendanceBatchEntry(row.employeeId(), row.status(), row.checkIn(), row.checkOut(), row.note()))
+                .toList());
     }
 
     @GetMapping("/people/{employeeId}/pay-components")
