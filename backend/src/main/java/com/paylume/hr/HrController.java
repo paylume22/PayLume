@@ -27,8 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.session.SessionRegistry;
+import com.paylume.hr.security.BrowserSessionRevocation;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -92,11 +91,11 @@ class HrController {
     private final EmployeeService employees;
     private final TeamMemberProvisioningService teamMembers;
     private final AccountSetupService accountSetup;
-    private final SessionRegistry sessions;
+    private final BrowserSessionRevocation sessions;
     private final FullFinalSettlementService settlements;
 
     HrController(HrService hr, EmployeeService employees, TeamMemberProvisioningService teamMembers,
-                 AccountSetupService accountSetup, SessionRegistry sessions,
+                 AccountSetupService accountSetup, BrowserSessionRevocation sessions,
                  FullFinalSettlementService settlements) {
         this.hr = hr;
         this.employees = employees;
@@ -151,8 +150,11 @@ class HrController {
     @PostMapping("/password")
     @ResponseStatus(NO_CONTENT)
     void changePassword(Principal principal, @Valid @RequestBody PasswordChange input, HttpServletRequest request) {
-        hr.changePassword(me(principal), input.current(), input.replacement());
-        request.getSession(false).invalidate();
+        HrService.Person person = me(principal);
+        hr.changePassword(person, input.current(), input.replacement());
+        sessions.expireAfterCommit(person.email(), null);
+        var currentSession = request.getSession(false);
+        if (currentSession != null) currentSession.invalidate();
         SecurityContextHolder.clearContext();
     }
 
@@ -203,10 +205,7 @@ class HrController {
         HrService.Person target = hr.personById(me(principal), id);
         if (hr.changeAccountRole(me(principal), id, input.role(), input.replacementManagerId(), input.startDate(),
                 input.jobTitle(), input.department())) {
-            sessions.getAllPrincipals().stream()
-                    .filter(user -> user instanceof UserDetails details && details.getUsername().equalsIgnoreCase(target.email()))
-                    .flatMap(user -> sessions.getAllSessions(user, false).stream())
-                    .forEach(org.springframework.security.core.session.SessionInformation::expireNow);
+            sessions.expireAfterCommit(target.email(), null);
         }
     }
 

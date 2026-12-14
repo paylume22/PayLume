@@ -3,7 +3,7 @@
 ## Sign-in and sessions
 
 - Spring Security authenticates accounts by normalized email. BCrypt hashes are stored in the database. Initial passwords require at least 12 characters and must fit the 72-byte BCrypt input limit. The platform owner is bootstrapped by deployment secrets.
-- Authentication uses a server-side session with a 30-minute idle timeout. The cookie is HttpOnly and SameSite=Lax. HTTPS deployments use `SESSION_COOKIE_SECURE=true`. Signing out or changing a password ends the current session. A service restart ends all in-memory sessions.
+- Authentication uses a server-side session with a 30-minute idle timeout. The cookie is HttpOnly and SameSite=Lax. HTTPS deployments use `SESSION_COOKIE_SECURE=true`. Signing out ends the current session. A password change expires the account’s browser sessions registered on the server. A service restart ends all in-memory sessions.
 - Mutations require the session’s CSRF token. The React app and Swagger obtain it from the same origin just before a write. The security filter denies unmatched routes by default.
 
 ## Roles and company isolation

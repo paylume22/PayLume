@@ -2604,7 +2604,7 @@ function OnboardingTemplatesPage({ templates, departments, refresh }) {
   </>
 }
 
-function Workspace({ user, onSignOut }) {
+function Workspace({ user, onSignOut, onSetupComplete }) {
   const [page, setPage] = useState('overview')
   const [view, setView] = useState(() => user.workspaceViews[0])
   const [requestedDate, setRequestedDate] = useState('')
@@ -2661,7 +2661,7 @@ function Workspace({ user, onSignOut }) {
       <Page page="payslips" user={user} navigate={() => {}} onSignOut={onSignOut} requestedDate="" onRequest={() => {}} />
     </main></div>
   if (user.role === 'COMPANY_ADMIN' && !user.companySetupComplete) {
-    return <CompanySetup user={user} onSignOut={signOut} onComplete={onSignOut} />
+    return <CompanySetup user={user} onSignOut={signOut} onComplete={onSetupComplete} />
   }
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to content</a>
@@ -2739,7 +2739,7 @@ function App() {
     {error ? <><p role="alert">{error}</p><button className="secondary" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Try again</button></>
       : <p role="status">Loading your workspace…</p>}
   </main>
-  return user ? <Workspace user={user} onSignOut={onSignOut} /> : <Auth onLogin={setUser} />
+  return user ? <Workspace user={user} onSignOut={onSignOut} onSetupComplete={setUser} /> : <Auth onLogin={setUser} />
 }
 
 createRoot(document.getElementById('root')).render(<AppErrorBoundary><App /></AppErrorBoundary>)

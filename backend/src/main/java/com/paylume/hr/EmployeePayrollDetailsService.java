@@ -105,6 +105,9 @@ class EmployeePayrollDetailsService {
         var employee = requireSelf(actor, employeeId);
         NormalizedInput values = normalize(input);
         if (values.empty()) throw badRequest("Enter at least one bank, PAN, UAN, or ESI field to request a change.");
+        // Serialize submissions even when the employee has no existing request to lock.
+        accounts.lockByIdAndCompanyId(employeeId, actor.companyId())
+                .orElseThrow(() -> notFound("Employee not found."));
         if (requests.existsByCompanyIdAndEmployeeIdAndStatus(actor.companyId(), employeeId, "PENDING"))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll detail change request is already awaiting Owner review.");
         EmployeePayrollDetailsChangeRequestEntity request = new EmployeePayrollDetailsChangeRequestEntity();
@@ -139,7 +142,7 @@ class EmployeePayrollDetailsService {
     ChangeRequestView review(HrService.Person actor, String requestId, ReviewInput input) {
         requireOwner(actor);
         if (input == null) throw badRequest("Choose whether to approve or reject the request.");
-        EmployeePayrollDetailsChangeRequestEntity request = requests.findByIdAndCompanyId(requestId, actor.companyId())
+        EmployeePayrollDetailsChangeRequestEntity request = requests.lockByIdAndCompanyId(requestId, actor.companyId())
                 .orElseThrow(() -> notFound("Payroll detail change request not found."));
         if (!"PENDING".equals(request.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "This request has already been reviewed.");
         var employee = requireEmployee(actor.companyId(), request.getEmployeeId());

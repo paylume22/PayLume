@@ -1,6 +1,7 @@
 package com.paylume.hr;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +42,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -67,6 +72,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.RequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 @SpringBootTest(properties = {
@@ -99,6 +107,7 @@ class RegistrationAndSetupIntegrationTest {
     @Autowired JwtEncoder jwtEncoder;
     @Autowired JwtDecoder jwtDecoder;
     @Autowired JdbcClient jdbc;
+    @Autowired PlatformTransactionManager transactionManager;
     @Autowired EmployeePayrollDetailsRepository employeeBankDetails;
     @Autowired EmployeePayrollDetailsChangeRequestRepository employeeBankRequests;
     @Autowired PayrollSettingsRepository payrollSettingsRepository;
@@ -449,16 +458,19 @@ class RegistrationAndSetupIntegrationTest {
         JsonNode payrollRows = JSON.readTree(mvc.perform(get("/api/payroll/runs/" + runId + "/items").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         String employeeItemId = findAccount(payrollRows, "employee@paylume.test");
-        mvc.perform(patch("/api/payroll/runs/" + runId + "/items/" + employeeId).session(ownerSession).with(csrf())
+        String payrollPath = "/api/payroll/runs/" + runId;
+        MockHttpSession secondOwnerSession = login(ownerEmail, ownerPassword);
+        var adjustment = patch(payrollPath + "/items/" + employeeId).session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"variableEarnings\":500,\"lopDays\":0.5,\"taxWithheld\":200,\"otherDeductions\":50,\"notes\":\"Reviewed\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.grossPay").value(31500))
-                .andExpect(jsonPath("$.professionalTax").value(today.getMonthValue() == 2 ? 300 : 200))
-                .andExpect(jsonPath("$.lwfEmployee").value(50))
-                .andExpect(jsonPath("$.netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
-
-        mvc.perform(post("/api/payroll/runs/" + runId + "/approve").session(ownerSession).with(csrf()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+                        .content("{\"variableEarnings\":500,\"lopDays\":0.5,\"taxWithheld\":200,\"otherDeductions\":50,\"notes\":\"Reviewed\"}");
+        assertEquals(200, overlapRequests(adjustment,
+                post(payrollPath + "/approve").session(secondOwnerSession).with(csrf()))
+                .getResponse().getStatus());
+        mvc.perform(get(payrollPath + "/items").session(ownerSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.employeeId == '" + employeeId + "')].grossPay",
+                        org.hamcrest.Matchers.contains(31500.0)))
+                .andExpect(jsonPath("$[?(@.employeeId == '" + employeeId + "')].netPay",
+                        org.hamcrest.Matchers.contains(today.getMonthValue() == 2 ? 30275.0 : 30375.0)));
         mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(ownerSession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/payslips/" + employeeItemId + "/pdf").session(ownerSession))
                 .andExpect(status().isNotFound());
@@ -493,9 +505,12 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(post(bankRequest + "/reveal").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.accountNumber").value("0000123456"))
                 .andExpect(jsonPath("$.pan").value("ABCDF2345G"));
-        mvc.perform(patch(bankRequest).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"approved\":true}"))
-                .andExpect(status().isOk());
+        assertEquals(409, overlapRequests(
+                patch(bankRequest).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approved\":true}"),
+                patch(bankRequest).session(secondOwnerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approved\":false}")).getResponse().getStatus());
+        assertEquals("APPROVED", employeeBankRequests.findById(requestId).orElseThrow().getStatus());
         mvc.perform(post(employeeBank + "/reveal").session(managerSession).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post(employeeBank + "/reveal").session(employeeSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.accountNumber").value("0000123456"));
@@ -590,7 +605,11 @@ class RegistrationAndSetupIntegrationTest {
         String settlementPdf = "/api/payroll/settlement-payslips/" + settlementId + "/pdf";
         mvc.perform(get(settlementPdf).session(employeeSession)).andExpect(status().isNotFound());
         String settlementPath = "/api/payroll/settlements/" + settlementId;
-        mvc.perform(post(settlementPath + "/approve").session(ownerSession).with(csrf())).andExpect(status().isOk());
+        assertEquals(409, overlapRequests(
+                post(settlementPath + "/approve").session(ownerSession).with(csrf()),
+                post(settlementPath + "/lines").session(secondOwnerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lineType\":\"EARNING\",\"name\":\"Other pay\",\"amount\":100,\"reason\":\"Final review\"}"))
+                .getResponse().getStatus());
         mvc.perform(post(settlementPath + "/paid").session(ownerSession).with(csrf())).andExpect(status().isOk());
         mvc.perform(get(settlementPdf).session(managerSession)).andExpect(status().isNotFound());
         MvcResult finalPdf = mvc.perform(get(settlementPdf).session(employeeSession))
@@ -735,6 +754,52 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(post("/api/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new Registration(company, "Recruiting Owner", email, password, password, true, true))))
                 .andExpect(status().isCreated());
+    }
+
+    @Test
+    void changingPasswordExpiresOtherBrowserSessions() throws Exception {
+        String email = "owner@password-change.test";
+        String password = "CompanyOwnerPassword-123";
+        String replacement = "UpdatedCompanyPassword-456";
+        registerRecruitingCompany("Password Change Workspace", email, password);
+        MockHttpSession current = login(email, password);
+        MockHttpSession other = login(email, password);
+
+        mvc.perform(post("/api/password").session(current).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("current", password, "replacement", replacement))))
+                .andExpect(status().isNoContent());
+        assertTrue(current.isInvalid());
+        mvc.perform(get("/api/me").session(other)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/me").session(login(email, replacement))).andExpect(status().isOk());
+    }
+
+    private MvcResult overlapRequests(RequestBuilder firstRequest, RequestBuilder competingRequest) throws Exception {
+        var transaction = new TransactionTemplate(transactionManager);
+        var competingBackend = new CompletableFuture<Integer>();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<MvcResult> competing = transaction.execute(ignored -> {
+                int firstBackend = jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single();
+                assertDoesNotThrow(() -> mvc.perform(firstRequest).andExpect(status().isOk()));
+                Future<MvcResult> result = executor.submit(() -> transaction.execute(worker -> {
+                    jdbc.sql("SET LOCAL lock_timeout = '10s'").update();
+                    competingBackend.complete(jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
+                    MvcResult response = assertDoesNotThrow(() -> mvc.perform(competingRequest).andReturn());
+                    if (response.getResponse().getStatus() >= 400) worker.setRollbackOnly();
+                    return response;
+                }));
+                int waitingBackend = assertDoesNotThrow(() -> competingBackend.get(5, TimeUnit.SECONDS));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                // Release the first request only after PostgreSQL confirms that the second is waiting on it.
+                while (!result.isDone() && System.nanoTime() < deadline) {
+                    boolean blocked = jdbc.sql("SELECT :first = ANY(pg_blocking_pids(:waiting))")
+                            .param("first", firstBackend).param("waiting", waitingBackend).query(Boolean.class).single();
+                    if (blocked) return result;
+                    assertDoesNotThrow(() -> Thread.sleep(20));
+                }
+                throw new AssertionError("The competing request did not wait for the first transaction.");
+            });
+            return competing.get(10, TimeUnit.SECONDS);
+        }
     }
 
     private MockHttpSession login(String email, String password) throws Exception {

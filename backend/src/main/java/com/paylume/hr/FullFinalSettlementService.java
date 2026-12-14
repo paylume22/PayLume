@@ -372,7 +372,8 @@ class FullFinalSettlementService {
     private static String actorCompany(com.paylume.hr.entity.AccountEntity employee) { return employee.getCompanyId(); }
 
     private FullFinalSettlementEntity findDraft(String companyId, String id) {
-        FullFinalSettlementEntity settlement = settlements.findByIdAndCompanyId(id, companyId)
+        // Hold the settlement lock until its line edits or approval have committed.
+        FullFinalSettlementEntity settlement = settlements.lockByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> notFound("Final settlement not found."));
         if (!"DRAFT".equals(settlement.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft settlement can be changed.");
         return settlement;

@@ -391,8 +391,9 @@ class PayrollService {
         String cleanReason = clean(reason, 500);
         if (cleanReason == null) throw badRequest("Enter a reason to reopen attendance.");
         YearMonth period = period(year, month);
-        AttendanceMonthEntity state = loadOrCreateMonth(actor.companyId(), period);
         PayrollRunEntity run = payrollRuns.findTopByCompanyIdAndPeriodYearAndPeriodMonthOrderByRevisionDesc(actor.companyId(), year, month).orElse(null);
+        if (run != null) run = lockRun(actor.companyId(), run.getId());
+        AttendanceMonthEntity state = loadOrCreateMonth(actor.companyId(), period);
         if (!"LOCKED".equals(state.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only locked attendance can be reopened.");
         if (run != null && !"DRAFT".equals(run.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll month can be reopened and recalculated.");
         if (run != null) { run.setNeedsRecalculation(true); payrollRuns.save(run); }
@@ -405,7 +406,7 @@ class PayrollService {
     @Transactional
     PayrollRun recalculateRun(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
-        PayrollRunEntity run = storedRun(actor.companyId(), runId);
+        PayrollRunEntity run = lockRun(actor.companyId(), runId);
         if (!"DRAFT".equals(run.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be recalculated.");
         if (!Boolean.TRUE.equals(run.getNeedsRecalculation())) return run(actor.companyId(), runId);
         YearMonth period = YearMonth.of(run.getPeriodYear(), run.getPeriodMonth());
@@ -746,8 +747,7 @@ class PayrollService {
     @Transactional
     PayrollItem adjustItem(HrService.Person actor, String runId, String employeeId, PayrollAdjustment input) {
         requireCompanyOwner(actor);
-        PayrollRun run = run(actor.companyId(), runId);
-        if (!"DRAFT".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be edited.");
+        PayrollRunEntity run = lockDraftForEdit(actor.companyId(), runId);
         if (input == null || input.variableEarnings() == null || input.lopDays() == null || input.taxWithheld() == null || input.otherDeductions() == null)
             throw badRequest("Provide variable earnings, loss-of-pay days, tax withheld, and other deductions.");
         if (input.variableEarnings().signum() < 0 || input.lopDays().signum() < 0 || input.taxWithheld().signum() < 0 || input.otherDeductions().signum() < 0)
@@ -765,9 +765,9 @@ class PayrollService {
         BigDecimal statutoryWages = calculateStatutoryWages(gross,
                 money(wageComponentsBeforeLop.add(input.variableEarnings())), lopDeduction);
         PayrollDeductionRulesService.Totals ruleTotals = deductionRules.recalculateSnapshot(actor.companyId(), runId,
-                stored, YearMonth.of(run.periodYear(), run.periodMonth()), gross, gross.subtract(lopDeduction), statutoryWages);
+                stored, YearMonth.of(run.getPeriodYear(), run.getPeriodMonth()), gross, gross.subtract(lopDeduction), statutoryWages);
         PayrollStatutoryService.Totals statutoryTotals = statutoryRules.recalculateSnapshot(actor.companyId(), stored, statutoryWages);
-        BigDecimal pt = professionalTax(settings, YearMonth.of(run.periodYear(), run.periodMonth()), gross.subtract(lopDeduction));
+        BigDecimal pt = professionalTax(settings, YearMonth.of(run.getPeriodYear(), run.getPeriodMonth()), gross.subtract(lopDeduction));
         BigDecimal lwfEmployee = current.lwfEmployee();
         BigDecimal employeeDeductions = current.recurringDeductions();
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions)
@@ -782,7 +782,7 @@ class PayrollService {
         stored.setWageComponentsBeforeLop(wageComponentsBeforeLop); stored.setStatutoryWages(statutoryWages); stored.setNetPay(net);
         stored.setNotes(clean(input.notes(), 500));
         payrollRunItems.save(stored);
-        touchRun(actor.companyId(), runId);
+        touchRun(run);
         return item(actor.companyId(), runId, employeeId);
     }
 
@@ -790,8 +790,7 @@ class PayrollService {
     PayrollItem adjustRuleLine(HrService.Person actor, String runId, String employeeId, String lineId,
                                PayrollDeductionRulesService.LineInput input) {
         requireCompanyOwner(actor);
-        PayrollRun run = run(actor.companyId(), runId);
-        if (!"DRAFT".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be edited.");
+        PayrollRunEntity run = lockDraftForEdit(actor.companyId(), runId);
         PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
         if (payrollExtras.isManagedAdvanceRuleLine(actor.companyId(), lineId))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This deduction line follows the saved advance or loan installment schedule and cannot be manually changed.");
@@ -802,14 +801,14 @@ class PayrollService {
         BigDecimal net = calculateNetAfterRuleDeductions(stored, totals.employeeDeductions().add(statutoryTotals.employeeDeductions()));
         if (net.signum() < 0) throw badRequest("This adjustment would make net pay negative. Reduce the employee deduction amount.");
         stored.setNetPay(net); payrollRunItems.save(stored);
-        touchRun(actor.companyId(), runId);
+        touchRun(run);
         return item(actor.companyId(), runId, employeeId);
     }
 
     @Transactional
     PayrollItem addAdjustment(HrService.Person actor, String runId, String employeeId, AdjustmentInput input) {
         requireCompanyOwner(actor);
-        PayrollRunEntity targetRun = storedRun(actor.companyId(), runId);
+        PayrollRunEntity targetRun = lockRun(actor.companyId(), runId);
         if (!"DRAFT".equals(targetRun.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Adjustments can be added only to a draft payroll run.");
         if (input == null) throw badRequest("Provide adjustment details.");
         YearMonth targetPeriod = YearMonth.of(targetRun.getPeriodYear(), targetRun.getPeriodMonth());
@@ -847,7 +846,7 @@ class PayrollService {
         adjustment.setOriginalRunId(originalRun == null ? null : originalRun.getId()); adjustment.setLineType(type); adjustment.setName(name);
         adjustment.setAmount(money(input.amount().abs())); adjustment.setImpact(impact); adjustment.setReason(reason);
         adjustment.setCreatedBy(actor.id()); adjustment.setCreatedAt(now); payrollAdjustments.save(adjustment);
-        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(actor.companyId(), runId);
+        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(targetRun);
         audit(actor, HrService.AuditAction.PAYROLL_ADJUSTMENT_ADDED, adjustment.getId(), name,
                 "employee=" + employeeId + "; type=" + type + "; amount=" + money(input.amount().abs())
                         + "; impact=" + impact + "; originalRun=" + (originalRun == null ? "none" : originalRun.getId()) + "; reason=" + reason);
@@ -857,9 +856,9 @@ class PayrollService {
     @Transactional
     PayrollRun approve(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
+        PayrollRunEntity stored = lockRun(actor.companyId(), runId);
         PayrollRun run = run(actor.companyId(), runId);
-        PayrollRunEntity stored = storedRun(actor.companyId(), runId);
-        if (!"DRAFT".equals(run.status()) || run.employeeCount() == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a non-empty draft run can be approved.");
+        if (!"DRAFT".equals(stored.getStatus()) || run.employeeCount() == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a non-empty draft run can be approved.");
         if (Boolean.TRUE.equals(stored.getNeedsRecalculation())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Recalculate this payroll draft after the attendance changes before approval.");
         if (payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), runId).stream()
                 .anyMatch(item -> item.getNetPay() == null || item.getNetPay().signum() < 0))
@@ -872,8 +871,7 @@ class PayrollService {
     @Transactional
     PayrollRun markPaid(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
-        PayrollRunEntity stored = payrollRuns.lockByIdAndCompanyId(runId, actor.companyId())
-                .orElseThrow(() -> notFound("Payroll run not found."));
+        PayrollRunEntity stored = lockRun(actor.companyId(), runId);
         if (!"APPROVED".equals(stored.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
         OffsetDateTime now = OffsetDateTime.now();
         stored.setStatus("PAID"); stored.setPaidAt(now); stored.setUpdatedAt(now);
@@ -1307,9 +1305,11 @@ class PayrollService {
                     .sorted(java.util.Comparator.comparing((PayrollRunEntity run) -> YearMonth.of(run.getPeriodYear(), run.getPeriodMonth())))
                     .toList();
             for (PayrollRunEntity draft : laterDrafts) {
-                PayrollRunItemEntity item = payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), draft.getId(), employeeId).orElse(null);
+                PayrollRunEntity locked = lockRun(actor.companyId(), draft.getId());
+                if (!"DRAFT".equals(locked.getStatus())) continue;
+                PayrollRunItemEntity item = payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), locked.getId(), employeeId).orElse(null);
                 if (item != null) {
-                    attachSalaryArrear(actor, draft, item, arrear, original);
+                    attachSalaryArrear(actor, locked, item, arrear, original);
                     break;
                 }
             }
@@ -1362,7 +1362,7 @@ class PayrollService {
         adjustment.setLineType(impact.signum() > 0 ? "ARREARS" : "RECOVERY"); adjustment.setName(name);
         adjustment.setAmount(money(impact.abs())); adjustment.setImpact(impact); adjustment.setReason(arrear.getReason());
         adjustment.setCreatedBy(actor.id()); adjustment.setCreatedAt(OffsetDateTime.now()); payrollAdjustments.save(adjustment);
-        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(actor.companyId(), targetRun.getId());
+        targetItem.setNetPay(nextNet); payrollRunItems.save(targetItem); touchRun(targetRun);
         arrear.setAppliedRunId(targetRun.getId()); arrear.setAppliedAt(OffsetDateTime.now()); salaryRevisionArrears.save(arrear);
         audit(actor, HrService.AuditAction.PAYROLL_ADJUSTMENT_ADDED, adjustment.getId(), adjustment.getName(),
                 "employee=" + targetItem.getEmployeeId() + "; type=" + adjustment.getLineType() + "; impact=" + impact
@@ -1541,6 +1541,19 @@ class PayrollService {
     private PayrollRunEntity storedRun(String companyId, String runId) {
         return payrollRuns.findByIdAndCompanyId(runId, companyId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payroll run not found."));
+    }
+
+    // Serialize changes to a run and its items with approval and payment.
+    private PayrollRunEntity lockRun(String companyId, String runId) {
+        return payrollRuns.lockByIdAndCompanyId(runId, companyId)
+                .orElseThrow(() -> notFound("Payroll run not found."));
+    }
+
+    private PayrollRunEntity lockDraftForEdit(String companyId, String runId) {
+        PayrollRunEntity run = lockRun(companyId, runId);
+        if (!"DRAFT".equals(run.getStatus()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a draft payroll run can be edited.");
+        return run;
     }
 
     private PayrollRunItemEntity storedItem(String companyId, String runId, String employeeId) {
@@ -1770,8 +1783,7 @@ class PayrollService {
                 }).toList();
     }
 
-    private void touchRun(String companyId, String runId) {
-        PayrollRunEntity run = storedRun(companyId, runId);
+    private void touchRun(PayrollRunEntity run) {
         run.setUpdatedAt(OffsetDateTime.now()); payrollRuns.save(run);
     }
 

@@ -248,7 +248,7 @@ class PayrollStatutoryService {
             PayrollStatutoryLineEntity first = group.getFirst();
             String ip = employeeDetails.findByCompanyIdAndEmployeeId(companyId, first.getEmployeeId())
                     .map(EmployeePayrollDetailsEntity::getEsiIpNumber).orElse("");
-            csv.append(csv(first.getEmployeeName())).append(',').append(csv(ip)).append(',')
+            csv.append(PayrollCsv.text(first.getEmployeeName())).append(',').append(PayrollCsv.identifier(ip, "ESI IP number")).append(',')
                     .append(number(first.getDaysWorked())).append(',').append(number(first.getBaseAmount())).append(',')
                     .append(number(amount(group, "ESI_EMPLOYEE"))).append(',').append(number(amount(group, "ESI_EMPLOYER"))).append("\r\n");
         });
@@ -267,7 +267,7 @@ class PayrollStatutoryService {
             BigDecimal eps = amount(group, "PF_EPS_EMPLOYER");
             BigDecimal edli = amount(group, "PF_EDLI_EMPLOYER");
             BigDecimal admin = amount(group, "PF_ADMIN_EMPLOYER");
-            csv.append(csv(first.getEmployeeName())).append(',').append(csv(uan)).append(',').append(number(first.getBaseAmount())).append(',')
+            csv.append(PayrollCsv.text(first.getEmployeeName())).append(',').append(PayrollCsv.identifier(uan, "UAN")).append(',').append(number(first.getBaseAmount())).append(',')
                     .append(number(employee)).append(',').append(number(epf)).append(',').append(number(eps)).append(',')
                     .append(number(edli)).append(',').append(number(admin)).append(',').append(number(epf.add(eps).add(edli).add(admin))).append("\r\n");
         });
@@ -358,7 +358,6 @@ class PayrollStatutoryService {
     private static BigDecimal value(BigDecimal value, BigDecimal fallback) { return value == null ? fallback : value; }
     private static BigDecimal money(BigDecimal value) { return value == null ? ZERO : value.setScale(2, RoundingMode.HALF_UP); }
     private String number(BigDecimal value) { return money(value).toPlainString(); }
-    private String csv(String value) { return "\"" + (value == null ? "" : value.replace("\"", "\"\"")) + "\""; }
     private void requireOwner(HrService.Person actor) {
         if (actor.role() != HrService.Role.COMPANY_ADMIN || actor.companyId() == null)
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can export statutory payroll reports.");

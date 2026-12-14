@@ -47,10 +47,13 @@ class BankTransferService {
         List<TransferRow> rows = transferRows(actor.companyId(), runId);
         List<MissingEmployee> missing = missing(rows);
         boolean finalized = List.of("APPROVED", "PAID").contains(run.getStatus());
-        boolean canDownload = finalized && !rows.isEmpty() && missing.isEmpty();
+        boolean unsafeIdentifiers = rows.stream().anyMatch(row -> PayrollCsv.hasFormulaPrefix(row.accountNumber())
+                || PayrollCsv.hasFormulaPrefix(row.ifsc()));
+        boolean canDownload = finalized && !rows.isEmpty() && missing.isEmpty() && !unsafeIdentifiers;
         String message = !finalized ? "Approve the payroll run before downloading its bank transfer file."
                 : rows.isEmpty() ? "This payroll run has no employee payment rows."
                 : !missing.isEmpty() ? "Complete the missing bank details listed below before downloading."
+                : unsafeIdentifiers ? "Correct the account number or IFSC in employee payroll details before downloading."
                 : "All employees have the bank details required for this transfer file.";
         return new Readiness(run.getId(), run.getStatus(), run.getPeriodYear(), run.getPeriodMonth(), run.getCurrency(),
                 canDownload, message, missing);
@@ -105,17 +108,13 @@ class BankTransferService {
         String narration = "PayLume payroll " + Month.of(month).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + " " + year;
         StringBuilder result = new StringBuilder("Employee Name,Account Number,IFSC,Net Pay,Narration\r\n");
         for (TransferRow row : rows) {
-            result.append(csvField(row.name())).append(',').append(csvField(row.accountNumber())).append(',')
-                    .append(csvField(row.ifsc())).append(',')
+            result.append(PayrollCsv.text(row.name())).append(',')
+                    .append(PayrollCsv.identifier(row.accountNumber(), "account number")).append(',')
+                    .append(PayrollCsv.identifier(row.ifsc(), "IFSC")).append(',')
                     .append((row.netPay() == null ? BigDecimal.ZERO : row.netPay()).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString())
-                    .append(',').append(csvField(narration)).append("\r\n");
+                    .append(',').append(PayrollCsv.text(narration)).append("\r\n");
         }
         return result.toString();
-    }
-
-    private String csvField(String value) {
-        String text = value == null ? "" : value;
-        return "\"" + text.replace("\"", "\"\"") + "\"";
     }
 
     private void requireOwner(HrService.Person actor) {

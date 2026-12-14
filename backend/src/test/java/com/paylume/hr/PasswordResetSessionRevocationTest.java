@@ -10,6 +10,7 @@ import com.paylume.hr.entity.PasswordResetTokenEntity;
 import com.paylume.hr.repository.AccountInvitationRepository;
 import com.paylume.hr.repository.AccountRepository;
 import com.paylume.hr.repository.PasswordResetTokenRepository;
+import com.paylume.hr.security.BrowserSessionRevocation;
 import java.time.OffsetDateTime;
 import java.util.Date;
 import java.util.List;
@@ -53,7 +54,7 @@ class PasswordResetSessionRevocationTest {
         when(sessions.getAllSessions(principal, false)).thenReturn(List.of(current, other));
 
         AccountSetupService service = new AccountSetupService(accounts, invitations, tokens, passwords,
-                sessions, true, 3, 15);
+                new BrowserSessionRevocation(sessions), true, 3, 15);
         service.setPasswordFromSetupLink("single-use-token", "NewSecurePassword123", "current-session");
 
         assertFalse(current.isExpired());

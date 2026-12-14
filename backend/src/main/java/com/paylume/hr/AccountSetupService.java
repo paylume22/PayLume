@@ -11,13 +11,8 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.session.SessionInformation;
-import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import com.paylume.hr.entity.AccountEntity;
 import com.paylume.hr.entity.AccountInvitationEntity;
@@ -25,6 +20,7 @@ import com.paylume.hr.entity.PasswordResetTokenEntity;
 import com.paylume.hr.repository.AccountInvitationRepository;
 import com.paylume.hr.repository.AccountRepository;
 import com.paylume.hr.repository.PasswordResetTokenRepository;
+import com.paylume.hr.security.BrowserSessionRevocation;
 
 @Service
 class AccountSetupService {
@@ -34,13 +30,13 @@ class AccountSetupService {
     private final AccountInvitationRepository invitations;
     private final PasswordResetTokenRepository resetTokens;
     private final PasswordEncoder passwords;
-    private final SessionRegistry sessions;
+    private final BrowserSessionRevocation sessions;
     private final boolean accountRateLimitEnabled;
     private final int accountRateLimitMaxRequests;
     private final long accountRateLimitWindowMinutes;
 
     AccountSetupService(AccountRepository accounts, AccountInvitationRepository invitations,
-                         PasswordResetTokenRepository resetTokens, PasswordEncoder passwords, SessionRegistry sessions,
+                         PasswordResetTokenRepository resetTokens, PasswordEncoder passwords, BrowserSessionRevocation sessions,
                          @Value("${app.security.password-reset.account-rate-limit.enabled:true}") boolean accountRateLimitEnabled,
                          @Value("${app.security.password-reset.account-rate-limit.max-requests:3}") int accountRateLimitMaxRequests,
                          @Value("${app.security.password-reset.account-rate-limit.window-minutes:15}") long accountRateLimitWindowMinutes) {
@@ -113,24 +109,7 @@ class AccountSetupService {
             invitation.setAcceptedAt(now);
         }
         invitations.saveAll(accountInvitations);
-        expireOtherSessionsAfterCommit(account.getEmail(), currentSessionId);
-    }
-
-    private void expireOtherSessionsAfterCommit(String email, String currentSessionId) {
-        Runnable expire = () -> sessions.getAllPrincipals().stream()
-                .filter(principal -> principal instanceof UserDetails details
-                        && details.getUsername().equalsIgnoreCase(email))
-                .flatMap(principal -> sessions.getAllSessions(principal, false).stream())
-                .filter(session -> !session.isExpired())
-                .filter(session -> currentSessionId == null || !currentSessionId.equals(session.getSessionId()))
-                .forEach(SessionInformation::expireNow);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void afterCommit() { expire.run(); }
-            });
-        } else {
-            expire.run();
-        }
+        sessions.expireAfterCommit(account.getEmail(), currentSessionId);
     }
 
     private String validatePassword(String password) {

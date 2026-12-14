@@ -304,7 +304,7 @@ paths:
     post:
       tags: [Session]
       operationId: changePassword
-      summary: Change your password and end the current session
+      summary: Change your password and end all browser sessions for the account
       parameters: [{ $ref: '#/components/parameters/Csrf' }]
       requestBody:
         required: true
