@@ -13,8 +13,8 @@
 - [x] 11. Full and final settlement and gratuity (Spec Part E) — commits: 110d063, b13b71e, 1edc4d7
 - [x] 12. Bonus, advances, loans and reimbursements — commit: a72893f
 - [x] 13. Karnataka minimum wage warning — commit: 674e7a6
-- [ ] 14. ESI calculation and report — commit: pending
-- [ ] 15. PF calculation and report — commit: pending
+- [x] 14. ESI calculation and report — commit: 0b40280
+- [x] 15. PF calculation and report — commit: 0b40280
 - [ ] 16. Dashboards — commit: pending
 - [ ] 17. Check-in/out, mobile-friendly, and PWA — commit: pending
 - [ ] 18. WFH requests — commit: pending
