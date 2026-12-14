@@ -229,7 +229,9 @@ class PayrollController {
     List<FullFinalSettlementService.Settlement> settlements(Principal principal) { return settlements.list(me(principal)); }
 
     @GetMapping("/payroll/my-settlements")
-    List<FullFinalSettlementService.Settlement> mySettlements(Principal principal) { return settlements.myPaidSettlements(me(principal)); }
+    List<FullFinalSettlementService.Settlement> mySettlements(Principal principal) {
+        return settlements.myPaidSettlements(hr.sessionPerson(principal.getName()));
+    }
 
     @GetMapping("/payroll/gratuity/config")
     FullFinalSettlementService.GratuityConfig gratuityConfig(Principal principal) { return settlements.gratuityConfig(me(principal)); }
@@ -407,11 +409,13 @@ class PayrollController {
     @GetMapping("/payroll/my-payslips")
     List<PayrollService.Payslip> payslips(Principal principal,
             @RequestParam(defaultValue = "false") boolean includeSuperseded) {
-        return payroll.myPayslips(me(principal), includeSuperseded);
+        return payroll.myPayslips(hr.sessionPerson(principal.getName()), includeSuperseded);
     }
 
     @GetMapping("/payroll/payslips/{itemId}")
-    PayrollService.Payslip payslip(Principal principal, @PathVariable String itemId) { return payroll.payslip(me(principal), itemId); }
+    PayrollService.Payslip payslip(Principal principal, @PathVariable String itemId) {
+        return payroll.payslip(hr.sessionPerson(principal.getName()), itemId);
+    }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)
     ResponseEntity<Map<String, String>> concurrentPayrollEdit(OptimisticLockingFailureException error) {

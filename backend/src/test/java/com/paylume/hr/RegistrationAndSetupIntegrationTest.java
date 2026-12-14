@@ -19,6 +19,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -356,8 +359,12 @@ class RegistrationAndSetupIntegrationTest {
         addStartingSalary(ownerSession, employeeId, today.withDayOfMonth(1), "30000.00",
                 "[{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000},"
                         + "{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}]");
+        ObjectNode payrollSettings = (ObjectNode) JSON.readTree(mvc.perform(get("/api/payroll/settings").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        payrollSettings.put("legalName", "Northwind Studio Pvt Ltd").put("lwfEnabled", true)
+                .put("lwfDeductionMonth", today.getMonthValue());
         mvc.perform(put("/api/payroll/settings").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"legalName\":\"Northwind Studio Pvt Ltd\",\"stateCode\":\"KA\",\"currency\":\"INR\",\"lopDayDivisor\":30,\"ptEnabled\":true,\"ptSalaryThreshold\":25000,\"ptMonthlyAmount\":200,\"ptFebruaryAmount\":300,\"lwfEnabled\":true,\"lwfEmployeeAmount\":50,\"lwfEmployerAmount\":100,\"lwfDeductionMonth\":" + today.getMonthValue() + ",\"employeeDeductionWarningPercent\":50}"))
+                        .content(json(payrollSettings)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.lwfEnabled").value(true));
 
         mvc.perform(post("/api/leave-policies").session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -398,6 +405,8 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(post("/api/payroll/runs/" + runId + "/approve").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
         mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(ownerSession)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/payslips/" + employeeItemId + "/pdf").session(ownerSession))
+                .andExpect(status().isNotFound());
         JsonNode invitations = JSON.readTree(mvc.perform(get("/api/invitations").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         String employeeInvitationId = findAccount(invitations, "employee@paylume.test");
@@ -427,6 +436,28 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(delete(documentPath).session(employeeSession).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post("/api/payroll/runs/" + runId + "/paid").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+        mvc.perform(post("/api/payroll/runs/" + runId + "/paid").session(ownerSession).with(csrf()))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/payroll/notifications").session(employeeSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].documentId").value(employeeItemId));
+        String markRead = "/api/payroll/notifications/PAYSLIP/" + employeeItemId + "/read";
+        mvc.perform(put(markRead).session(managerSession).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(put(markRead).session(employeeSession).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/payroll/notifications").session(employeeSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].readAt").isNotEmpty());
+        mvc.perform(get("/api/payroll/my-payslips/summary").param("year", String.valueOf(today.getYear())).session(employeeSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].paidMonths").value(1))
+                .andExpect(jsonPath("$[0].grossPay").value(31500))
+                .andExpect(jsonPath("$[0].netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
+        MvcResult pdf = mvc.perform(get("/api/payroll/payslips/" + employeeItemId + "/pdf").session(employeeSession))
+                .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string("Cache-Control", "private, no-store")).andReturn();
+        try (var document = Loader.loadPDF(pdf.getResponse().getContentAsByteArray())) {
+            String text = new PDFTextStripper().getText(document);
+            assertTrue(text.contains("Monthly payslip"));
+            assertTrue(text.contains("Taylor Employee"));
+            assertTrue(text.contains(today.getMonthValue() == 2 ? "30275.00" : "30375.00"));
+        }
         mvc.perform(get("/api/payroll/my-payslips").session(employeeSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
         mvc.perform(get("/api/payroll/payslips/" + employeeItemId).session(employeeSession))
@@ -451,12 +482,33 @@ class RegistrationAndSetupIntegrationTest {
                 "adjustmentLines", "runStatus", "revision", "revisionDate", "revisionReason"), payslipFields);
         String managerItemId = findAccount(payrollRows, "manager@paylume.test");
         mvc.perform(get("/api/payroll/payslips/" + managerItemId).session(employeeSession)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/payslips/" + managerItemId + "/pdf").session(employeeSession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/runs").session(employeeSession)).andExpect(status().isForbidden());
 
         mvc.perform(get("/api/attendance").session(ownerSession).param("year", String.valueOf(today.getYear()))
                         .param("month", String.valueOf(today.getMonthValue())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].employeeId").value(org.hamcrest.Matchers.containsInAnyOrder(managerId, employeeId)));
+
+        mvc.perform(patch("/api/people/" + employeeId + "/lifecycle").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("status", "OFFBOARDED", "effectiveDate", today,
+                                "reason", "Test employment ended", "exitReason", "RESIGNATION"))))
+                .andExpect(status().isNoContent());
+        var settlements = JSON.readTree(mvc.perform(get("/api/payroll/settlements").session(ownerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String settlementId = settlements.get(0).get("id").asText();
+        String settlementPdf = "/api/payroll/settlement-payslips/" + settlementId + "/pdf";
+        mvc.perform(get(settlementPdf).session(employeeSession)).andExpect(status().isNotFound());
+        String settlementPath = "/api/payroll/settlements/" + settlementId;
+        mvc.perform(post(settlementPath + "/approve").session(ownerSession).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(settlementPath + "/paid").session(ownerSession).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get(settlementPdf).session(managerSession)).andExpect(status().isNotFound());
+        MvcResult finalPdf = mvc.perform(get(settlementPdf).session(employeeSession))
+                .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF)).andReturn();
+        try (var document = Loader.loadPDF(finalPdf.getResponse().getContentAsByteArray())) {
+            assertTrue(new PDFTextStripper().getText(document).contains("Full and final settlement"));
+        }
     }
 
     @Test
@@ -525,6 +577,7 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().json("[]"));
         mvc.perform(get("/api/payroll/runs/" + workspaceBRunId + "/items").session(ownerASession)).andExpect(status().isNotFound());
         mvc.perform(get("/api/payroll/payslips/" + workspaceBItemId).session(ownerASession)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/payroll/payslips/" + workspaceBItemId + "/pdf").session(ownerASession)).andExpect(status().isNotFound());
     }
 
     @Test

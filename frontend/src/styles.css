@@ -110,6 +110,19 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .page-header .eyebrow { margin-bottom: .25rem; color: #536953; }
 .page-header h1 { font-size: clamp(1.8rem, 3.5vw, 3rem); letter-spacing: -.055em; margin: 0; }
 .page-header button { flex-shrink: 0; }
+.workspace-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: .55rem; flex-wrap: wrap; }
+.payroll-inbox { position: relative; }
+.payroll-inbox summary { min-height: 43px; padding: .6rem .75rem; background: white; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-weight: 650; }
+.payroll-inbox-list { position: absolute; z-index: 4; right: 0; top: calc(100% + .35rem); width: min(20rem, 75vw); max-height: 24rem; overflow: auto; padding: .35rem; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 10px 30px #142d2625; }
+.payroll-inbox-list p { margin: .55rem; }
+.payroll-inbox-list button { display: grid; width: 100%; gap: .3rem; padding: .75rem; border: 0; border-radius: 6px; background: white; text-align: left; color: var(--ink); }
+.payroll-inbox-list button:hover { background: #edf3e9; }
+.payroll-inbox-list small { color: var(--muted); }
+.pay-summary { display: flex; flex-wrap: wrap; gap: 1rem 2rem; margin: 1rem 0 0; }
+.pay-summary div { min-width: 6.5rem; }
+.pay-summary dt { font-size: .82rem; color: var(--muted); }
+.pay-summary dd { margin: .25rem 0 0; font-weight: 700; }
+.payslip-pdf-link { color: var(--green); font-weight: 650; text-underline-offset: .2rem; }
 .overview-banner { background: linear-gradient(115deg, #e4efda, #eff4db); border: 1px solid #d7e5ca; border-radius: 18px; padding: clamp(1.3rem, 4vw, 2.25rem); }
 .overview-banner h2 { font-size: clamp(1.65rem, 3.5vw, 2.8rem); letter-spacing: -.05em; margin: .4rem 0; overflow-wrap: anywhere; }
 .overview-banner p { color: #40543d; margin-bottom: 0; }

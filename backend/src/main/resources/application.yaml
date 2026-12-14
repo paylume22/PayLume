@@ -24,7 +24,7 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
   datasource:
-    url: "${DATABASE_JDBC_URL:jdbc:h2:file:./data/paylume}"
+    url: "${DATABASE_JDBC_URL:jdbc:h2:file:./data/paylume;NON_KEYWORDS=VALUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE}"
     username: "${DATABASE_USER:sa}"
     password: "${DATABASE_PASSWORD:}"
     hikari:

@@ -30,6 +30,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -130,7 +131,8 @@ class HrController {
 
     @GetMapping("/me")
     CurrentAccount currentAccount(Principal principal) {
-        var person = me(principal);
+        // The former-employee filter validates the retention window before this endpoint runs.
+        var person = hr.sessionPerson(principal.getName());
         // These choices control navigation. The session retains its original Spring Security authorities.
         List<WorkspaceView> views = person.employmentStatus() == HrService.EmploymentStatus.OFFBOARDED ? List.of()
                 : switch (person.role()) {
@@ -223,6 +225,7 @@ class HrController {
 
     @PatchMapping("/people/{id}/lifecycle")
     @ResponseStatus(NO_CONTENT)
+    @Transactional
     void changeEmployeeLifecycle(Principal principal, @PathVariable String id,
                                  @Valid @RequestBody EmployeeLifecycle input) {
         HrService.Person actor = me(principal);

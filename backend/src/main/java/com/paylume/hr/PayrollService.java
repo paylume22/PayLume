@@ -171,6 +171,7 @@ class PayrollService {
     private final PayrollDeductionRulesService deductionRules;
     private final PayrollStatutoryService statutoryRules;
     private final PayrollExtrasService payrollExtras;
+    private final PayrollNotifications notifications;
     private final EmployeeMinimumWageService minimumWages;
 
     PayrollService(AccountRepository accounts, AttendanceRecordRepository attendanceRecords,
@@ -185,8 +186,9 @@ class PayrollService {
                    EmployeeSalaryRevisionComponentRepository salaryRevisionComponents,
                    EmployeeSalaryRevisionArrearRepository salaryRevisionArrears,
                    PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages,
-                   PayrollStatutoryService statutoryRules) {
+                   PayrollStatutoryService statutoryRules, PayrollNotifications notifications) {
         this.accounts = accounts;
+        this.notifications = notifications;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
         this.attendanceHistory = attendanceHistory;
@@ -870,9 +872,9 @@ class PayrollService {
     @Transactional
     PayrollRun markPaid(HrService.Person actor, String runId) {
         requireCompanyOwner(actor);
-        PayrollRun run = run(actor.companyId(), runId);
-        if (!"APPROVED".equals(run.status())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
-        PayrollRunEntity stored = storedRun(actor.companyId(), runId);
+        PayrollRunEntity stored = payrollRuns.lockByIdAndCompanyId(runId, actor.companyId())
+                .orElseThrow(() -> notFound("Payroll run not found."));
+        if (!"APPROVED".equals(stored.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve the payroll run before marking it paid.");
         OffsetDateTime now = OffsetDateTime.now();
         stored.setStatus("PAID"); stored.setPaidAt(now); stored.setUpdatedAt(now);
         payrollRuns.save(stored);
@@ -885,6 +887,8 @@ class PayrollService {
             }
         }
         payrollExtras.payrollRunPaid(actor.companyId(), runId);
+        notifications.publishPayslips(actor.companyId(), runId, YearMonth.of(stored.getPeriodYear(), stored.getPeriodMonth()),
+                stored.getRevision() == null ? 1 : stored.getRevision(), now);
         return run(actor.companyId(), runId);
     }
 
@@ -1034,12 +1038,25 @@ class PayrollService {
 
     List<Payslip> myPayslips(HrService.Person actor, boolean includeSuperseded) {
         if (actor.companyId() == null) return List.of();
+        var runs = payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(actor.companyId());
+        return ownPayslips(actor, runs.stream()
+                .filter(run -> "PAID".equals(run.getStatus()) || (includeSuperseded && "SUPERSEDED".equals(run.getStatus())))
+                .toList());
+    }
+
+    List<Payslip> paidPayslipsThrough(HrService.Person actor, YearMonth through) {
+        if (actor.companyId() == null) return List.of();
+        var runs = payrollRuns.findAllByCompanyIdAndPeriodYearAndStatusOrderByPeriodMonthDescRevisionDesc(
+                actor.companyId(), through.getYear(), "PAID");
+        return ownPayslips(actor, runs.stream().filter(run -> run.getPeriodMonth() <= through.getMonthValue()).toList());
+    }
+
+    private List<Payslip> ownPayslips(HrService.Person actor, List<PayrollRunEntity> runs) {
         CompanyEntity company = companies.findById(actor.companyId()).orElseThrow(() -> notFound("Company not found."));
         String legalName = payrollSettings.findById(actor.companyId()).map(PayrollSettingsEntity::getLegalName).orElse(null);
-        return payrollRuns.findAllByCompanyIdOrderByPeriodYearDescPeriodMonthDescRevisionDesc(actor.companyId()).stream()
-                .filter(run -> "PAID".equals(run.getStatus()) || (includeSuperseded && "SUPERSEDED".equals(run.getStatus())))
-                .flatMap(run -> payrollRunItems.findAllByCompanyIdAndRunId(actor.companyId(), run.getId()).stream()
-                        .filter(item -> actor.id().equals(item.getEmployeeId())).map(item -> toPayslip(item, run, company, legalName)))
+        return runs.stream()
+                .flatMap(run -> payrollRunItems.findByCompanyIdAndRunIdAndEmployeeId(actor.companyId(), run.getId(), actor.id())
+                        .stream().map(item -> toPayslip(item, run, company, legalName)))
                 .sorted(java.util.Comparator.comparing(Payslip::periodYear).reversed()
                         .thenComparing(Payslip::periodMonth, java.util.Comparator.reverseOrder())
                         .thenComparing(Payslip::revision, java.util.Comparator.reverseOrder()))

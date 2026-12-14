@@ -64,6 +64,7 @@ class FullFinalSettlementService {
     private final HrService hr;
     private final GratuityRules gratuityRules;
     private final PayrollExtrasService payrollExtras;
+    private final PayrollNotifications notifications;
 
     FullFinalSettlementService(FullFinalSettlementRepository settlements,
                                FullFinalSettlementLineRepository lines,
@@ -71,7 +72,7 @@ class FullFinalSettlementService {
                                AccountRepository accounts, PayrollSettingsRepository payrollSettings,
                                CompanyAuditEventRepository auditEvents, PayrollService payroll,
                                EmployeeService employees, HrService hr, GratuityRules gratuityRules,
-                               PayrollExtrasService payrollExtras) {
+                               PayrollExtrasService payrollExtras, PayrollNotifications notifications) {
         this.settlements = settlements;
         this.lines = lines;
         this.encashmentSettings = encashmentSettings;
@@ -83,6 +84,7 @@ class FullFinalSettlementService {
         this.hr = hr;
         this.gratuityRules = gratuityRules;
         this.payrollExtras = payrollExtras;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -96,6 +98,13 @@ class FullFinalSettlementService {
         if (actor.companyId() == null) return List.of();
         return settlements.findAllByCompanyIdAndEmployeeIdAndStatusOrderByLastWorkingDayDesc(
                 actor.companyId(), actor.id(), "PAID").stream().map(this::view).toList();
+    }
+
+    Settlement paidPayslip(HrService.Person actor, String id) {
+        var settlement = actor.role() == HrService.Role.COMPANY_ADMIN
+                ? settlements.findByIdAndCompanyId(id, actor.companyId()).filter(item -> "PAID".equals(item.getStatus()))
+                : settlements.findByIdAndCompanyIdAndEmployeeIdAndStatus(id, actor.companyId(), actor.id(), "PAID");
+        return settlement.map(this::view).orElseThrow(() -> notFound("Final settlement payslip not found."));
     }
 
     @Transactional
@@ -318,12 +327,13 @@ class FullFinalSettlementService {
     @Transactional
     Settlement markPaid(HrService.Person actor, String settlementId) {
         requireOwner(actor);
-        FullFinalSettlementEntity settlement = settlements.findByIdAndCompanyId(settlementId, actor.companyId())
+        FullFinalSettlementEntity settlement = settlements.lockByIdAndCompanyId(settlementId, actor.companyId())
                 .orElseThrow(() -> notFound("Final settlement not found."));
         if (!"APPROVED".equals(settlement.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Approve this settlement before marking it paid.");
         settlement.setStatus("PAID"); settlement.setPaidBy(actor.id()); settlement.setPaidAt(OffsetDateTime.now());
         settlement.setUpdatedAt(OffsetDateTime.now()); settlements.save(settlement);
         payrollExtras.applySettlementRecoveries(actor.companyId(), settlementId);
+        notifications.publishSettlement(actor.companyId(), settlement.getEmployeeId(), settlementId, settlement.getPaidAt());
         audit(actor, HrService.AuditAction.FULL_FINAL_SETTLEMENT_PAID, settlement, "Full and final settlement marked paid.");
         return view(settlement);
     }

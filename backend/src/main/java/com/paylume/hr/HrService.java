@@ -187,17 +187,22 @@ class HrService {
 
     @Transactional
     Person person(String email) {
-        jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE email = :email AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
-                .param("email", email).update();
-        jdbc.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE employee_id = (SELECT id FROM accounts WHERE email = :email) AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
-                .param("email", email).update();
-        Person person = jdbc.sql(PERSON_QUERY + "WHERE a.email = :email")
-                .param("email", email).query(Person.class).optional()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        Person person = sessionPerson(email);
         if (person.employmentStatus() == EmploymentStatus.OFFBOARDED) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
         return person;
+    }
+
+    @Transactional
+    Person sessionPerson(String email) {
+        jdbc.sql("UPDATE accounts SET employment_status = 'ACTIVE', leave_until = NULL WHERE email = :email AND employment_status = 'ON_LEAVE' AND leave_until < CURRENT_DATE")
+                .param("email", email).update();
+        jdbc.sql("UPDATE employee_absences SET actual_end_on = planned_end_on WHERE employee_id = (SELECT id FROM accounts WHERE email = :email) AND actual_end_on IS NULL AND planned_end_on < CURRENT_DATE")
+                .param("email", email).update();
+        return jdbc.sql(PERSON_QUERY + "WHERE a.email = :email")
+                .param("email", email).query(Person.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }
 
     @Transactional

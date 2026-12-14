@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { api } from './api.js'
 import Calendar from './Calendar.jsx'
 import RecruitmentPage from './RecruitmentPage.jsx'
+import { PayrollInbox, PayslipDownload, PayslipSummary } from './PayslipExtras.jsx'
 import { ActionForm, Field, Panel, SetupLinkCard, Table, formValues } from './components.jsx'
 import './styles.css'
 
@@ -1033,16 +1034,17 @@ function BankDetailsPanel({ employeeId, employees = [], owner = false }) {
   }
   async function submit(event) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
-    const body = Object.fromEntries(new FormData(event.currentTarget))
+    const form = event.currentTarget
+    const body = Object.fromEntries(new FormData(form))
     try {
       if (owner) {
         await api(`/people/${selectedId}/payroll-details`, { method: 'PUT', body })
-        setMessage('Payroll details saved. The employee and Company Owner were notified.')
+        setMessage('Payroll details saved.')
       } else {
         await api(`/people/${selectedId}/payroll-details/change-request`, { method: 'POST', body })
         setMessage('Change request sent to the Company Owner for approval.')
       }
-      event.currentTarget.reset(); setRevealed(null)
+      form.reset(); setRevealed(null)
       setDetails(await api(`/people/${selectedId}/payroll-details`))
       if (owner) setRequests(await api('/bank-details/change-requests'))
     } catch (failure) { setError(failure.message) }
@@ -1516,7 +1518,7 @@ function Reviews({ list, refresh }) {
   </>
 }
 
-function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, personalView = false, canRequestLeave = false }) {
+function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, personalView = false, canRequestLeave = false, requestedPayslip }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -1598,7 +1600,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
     case 'payroll': return <PayrollPage settings={data.settings} runs={data.runs} people={data.people} user={user}
       settlements={data.settlements} leaveEncashment={data.leaveEncashment} gratuityConfig={data.gratuityConfig}
       advances={data.advances} bonuses={data.bonuses} minimumWages={data.minimumWages} refresh={refresh} navigate={navigate} />
-    case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} />
+    case 'payslips': return <PayslipsPage slips={data.payslips} settlements={data.settlements || []} requestedPayslip={requestedPayslip} />
     case 'companies': return <Panel title="Registered companies">
       <Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered."
         rows={data.companies.map((company) => ({ id: company.id, cells: [company.name, formatDate(company.createdOn), company.peopleCount] }))} />
@@ -1688,8 +1690,9 @@ function AttendancePage({ records, people, user, weeklyOffSettings, refresh, per
   }
   async function reopen(event) {
     event.preventDefault()
-    const reason = new FormData(event.currentTarget).get('reason')
-    try { await api(`/attendance/reopen?${monthQuery}`, { method: 'POST', body: { reason } }); event.currentTarget.reset(); setError(''); refresh() }
+    const form = event.currentTarget
+    const reason = new FormData(form).get('reason')
+    try { await api(`/attendance/reopen?${monthQuery}`, { method: 'POST', body: { reason } }); form.reset(); setError(''); refresh() }
     catch (failure) { setError(failure.message) }
   }
   async function saveWeeklyOffDays(event) {
@@ -1864,11 +1867,12 @@ function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = 
 
   async function addLine(event, settlement) {
     event.preventDefault(); setError('')
-    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const form = event.currentTarget
+    const values = Object.fromEntries(new FormData(form))
     values.amount = Number(values.amount)
     try {
       await api(`/payroll/settlements/${settlement.id}/lines`, { method: 'POST', body: values })
-      event.currentTarget.reset(); refresh()
+      form.reset(); refresh()
     } catch (failure) { setError(failure.message) }
   }
 
@@ -1984,17 +1988,19 @@ function PayrollEmployeeExtrasPanel({ people, advances = [], bonuses = [], curre
   const money = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(Number(amount || 0))
   async function addAdvance(event) {
     event.preventDefault(); setError(''); setMessage('')
-    const body = Object.fromEntries(new FormData(event.currentTarget)); body.amount = Number(body.amount); body.installments = Number(body.installments)
+    const form = event.currentTarget
+    const body = Object.fromEntries(new FormData(form)); body.amount = Number(body.amount); body.installments = Number(body.installments)
     try {
-      await api('/payroll/advances', { method: 'POST', body }); event.currentTarget.reset()
+      await api('/payroll/advances', { method: 'POST', body }); form.reset()
       setMessage('Advance or loan saved. Its fixed repayment is now a managed payroll deduction rule.'); refresh()
     } catch (failure) { setError(failure.message) }
   }
   async function addBonus(event) {
     event.preventDefault(); setError(''); setMessage('')
-    const body = Object.fromEntries(new FormData(event.currentTarget)); body.amount = Number(body.amount)
+    const form = event.currentTarget
+    const body = Object.fromEntries(new FormData(form)); body.amount = Number(body.amount)
     try {
-      await api('/payroll/bonuses', { method: 'POST', body }); event.currentTarget.reset()
+      await api('/payroll/bonuses', { method: 'POST', body }); form.reset()
       setMessage('Bonus scheduled for the selected payroll month.'); refresh()
     } catch (failure) { setError(failure.message) }
   }
@@ -2146,12 +2152,13 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
   }
   async function addComponent(event) {
     event.preventDefault()
-    const body = Object.fromEntries(new FormData(event.currentTarget)); body.monthlyAmount = Number(body.monthlyAmount)
+    const form = event.currentTarget
+    const body = Object.fromEntries(new FormData(form)); body.monthlyAmount = Number(body.monthlyAmount)
     body.countsAsWages = body.countsAsWages === 'on' ? true : null
     try {
       const component = await api(`/people/${selectedEmployee}/pay-components`, { method: 'POST', body })
       setComponents((current) => [...current, component].sort((left, right) => left.componentType.localeCompare(right.componentType) || left.name.localeCompare(right.name)))
-      event.currentTarget.reset(); setError('')
+      form.reset(); setError('')
     }
     catch (failure) { setError(failure.message) }
   }
@@ -2397,12 +2404,29 @@ function PayrollRulesPanel({ people }) {
   </Panel>
 }
 
-function PayslipsPage({ slips, settlements = [] }) {
+function PayslipsPage({ slips, settlements, requestedPayslip }) {
   const [selected, setSelected] = useState(null)
   const [selectedSettlement, setSelectedSettlement] = useState(null)
   const [showHistory, setShowHistory] = useState(false)
   const [historySlips, setHistorySlips] = useState(null)
   const [historyError, setHistoryError] = useState('')
+  useEffect(() => {
+    if (!requestedPayslip) return
+    setSelected(null)
+    setSelectedSettlement(null)
+    setHistoryError('')
+    const { documentId, documentType } = requestedPayslip
+    if (documentType === 'SETTLEMENT') {
+      const settlement = settlements.find((item) => item.id === documentId)
+      if (settlement) setSelectedSettlement(settlement)
+      else setHistoryError('This settlement payslip is unavailable.')
+      return
+    }
+    let active = true
+    api(`/payroll/payslips/${documentId}`).then((slip) => { if (active) setSelected(slip) })
+      .catch((failure) => { if (active) setHistoryError(failure.message) })
+    return () => { active = false }
+  }, [requestedPayslip, settlements])
   async function toggleHistory() {
     if (showHistory) { setShowHistory(false); return }
     try { const result = await api('/payroll/my-payslips?includeSuperseded=true'); setHistorySlips(result); setShowHistory(true); setHistoryError('') }
@@ -2417,7 +2441,7 @@ function PayslipsPage({ slips, settlements = [] }) {
       <p>Gratuity · statutory wages ({selectedSettlement.gratuityServiceYears} completed years) <strong>{selectedSettlement.currency} {Number(selectedSettlement.gratuityAmount).toFixed(2)}</strong></p>
       {selectedSettlement.lines.map((line) => <p key={line.id}>{line.name} {line.lineType === 'DEDUCTION' ? '−' : '+'}<strong>{selectedSettlement.currency} {Number(line.amount).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}
       <h2>Final amount <strong>{selectedSettlement.currency} {Number(selectedSettlement.netAmount).toFixed(2)}</strong></h2>
-    </div><button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelectedSettlement(null)}>Back to payslips</button>
+    </div><PayslipDownload id={selectedSettlement.id} settlement /> <button className="text-button" onClick={() => setSelectedSettlement(null)}>Back to payslips</button>
   </Panel>
   if (selected) return <Panel title={`${new Date(selected.periodYear, selected.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })} payslip`} description={`${selected.legalName || selected.companyName} · Paid ${selected.paidAt ? auditTime.format(new Date(selected.paidAt)) : ''}`}>
     {selected.revision > 1 && <p className="feedback success">Revised payslip · Revision {selected.revision}{selected.revisionDate ? ` · ${formatDate(selected.revisionDate)}` : ''}{selected.revisionReason ? ` · ${selected.revisionReason}` : ''}</p>}{selected.runStatus === 'SUPERSEDED' && <p className="feedback warning">This older payslip has been superseded. The latest paid revision is shown by default.</p>}
@@ -2426,16 +2450,18 @@ function PayslipsPage({ slips, settlements = [] }) {
     {selected.adjustmentLines?.length > 0 && <><h3>Net pay adjustments</h3>{selected.adjustmentLines.map((line) => <p key={line.id}>{line.name} ({line.lineType.toLowerCase()}{line.originalRunId ? `, original ${new Date(line.originalPeriodYear, line.originalPeriodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' })}` : ''}) <strong>{selected.currency} {Number(line.impact).toFixed(2)}</strong><small className="cell-detail">{line.reason}</small></p>)}</>}
       {selected.employerContributionLines?.length > 0 && <><h3>Employer contributions (not deducted from your pay)</h3>{selected.employerContributionLines.map((line) => <p key={line.id}>{line.name} <strong>{selected.currency} {Number(line.amount).toFixed(2)}</strong></p>)}</>}
       <h2>Net pay <strong>{selected.currency} {Number(selected.netPay).toFixed(2)}</strong></h2></div>
-    <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
+    <PayslipDownload id={selected.id} /> <button className="text-button" onClick={() => setSelected(null)}>Back to payslips</button>
   </Panel>
   const visibleSlips = showHistory ? historySlips || slips : slips
   return <>
-    <Panel title="My payslips" description="Only the latest paid payslip is shown by default. Superseded versions stay available in payslip history."><button className="secondary" onClick={toggleHistory}>{showHistory ? 'Show latest only' : 'Show payslip history'}</button>{historyError && <p className="feedback error" role="alert">{historyError}</p>}<Table headings={['Pay period','Revision','Status','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={visibleSlips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), slip.revision > 1 ? `Revision ${slip.revision}` : 'Original', statusLabel(slip.runStatus), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <button className="text-button" onClick={() => setSelected(slip)}>View / download</button>] }))} /></Panel>
+    {slips.length > 0 && <PayslipSummary slips={slips} />}
+    <Panel title="My payslips" description="Only the latest paid payslip is shown by default. Superseded versions stay available in payslip history."><button className="secondary" onClick={toggleHistory}>{showHistory ? 'Show latest only' : 'Show payslip history'}</button>{historyError && <p className="feedback error" role="alert">{historyError}</p>}<Table headings={['Pay period','Revision','Status','Gross pay','Net pay','Paid on','Payslip']} empty="No paid payslips are available yet." rows={visibleSlips.map((slip) => ({ id: slip.id, cells: [new Date(slip.periodYear, slip.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), slip.revision > 1 ? `Revision ${slip.revision}` : 'Original', statusLabel(slip.runStatus), `${slip.currency} ${Number(slip.grossPay).toFixed(2)}`, `${slip.currency} ${Number(slip.netPay).toFixed(2)}`, slip.paidAt ? auditTime.format(new Date(slip.paidAt)) : '—', <div className="row-actions"><button className="text-button" onClick={() => setSelected(slip)}>View</button><PayslipDownload id={slip.id} /></div>] }))} /></Panel>
     {settlements.length > 0 && <Panel title="Paid full and final settlements" description="Your final settlement payslip remains available during the Company Owner’s configured read-only access period.">
       <Table headings={['Last working day','Status','Final amount','Paid on','Payslip']} empty="No final settlements are available."
         rows={settlements.map((settlement) => ({ id: settlement.id, cells: [formatDate(settlement.lastWorkingDay), settlement.status,
           `${settlement.currency} ${Number(settlement.netAmount).toFixed(2)}`, settlement.paidAt ? auditTime.format(new Date(settlement.paidAt)) : '—',
-          <button className="text-button" onClick={() => setSelectedSettlement(settlement)}>View / download</button>] }))} />
+          <div className="row-actions"><button className="text-button" onClick={() => setSelectedSettlement(settlement)}>View</button>
+            <PayslipDownload id={settlement.id} settlement /></div>] }))} />
     </Panel>}
   </>
 }
@@ -2502,6 +2528,7 @@ function Workspace({ user, onSignOut }) {
   const [page, setPage] = useState('overview')
   const [view, setView] = useState(() => user.workspaceViews[0])
   const [requestedDate, setRequestedDate] = useState('')
+  const [requestedPayslip, setRequestedPayslip] = useState(null)
   const [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const canSwitchView = user.workspaceViews.length > 1
@@ -2515,7 +2542,14 @@ function Workspace({ user, onSignOut }) {
 
   function navigate(destination) {
     setRequestedDate('')
+    setRequestedPayslip(null)
     setPage(destination)
+  }
+
+  function openPayslip(notification) {
+    setView('EMPLOYEE')
+    navigate('payslips')
+    setRequestedPayslip(notification)
   }
 
   function switchWorkspace(event) {
@@ -2572,10 +2606,16 @@ function Workspace({ user, onSignOut }) {
     </aside>
     <main className="main" id="main" tabIndex="-1">
       <header className="page-header"><div><p className="eyebrow">{user.companyName || 'PLATFORM ADMINISTRATION'}</p>
-        <h1>{routes[page][1]}</h1></div><button className="secondary" disabled={signingOut} onClick={signOut}>Sign out</button></header>
+        <h1>{routes[page][1]}</h1></div>
+        <div className="workspace-header-actions">
+          {user.role !== 'OWNER' && <PayrollInbox openPayslips={openPayslip} />}
+          <button className="secondary" disabled={signingOut} onClick={signOut}>Sign out</button>
+        </div>
+      </header>
       {error && <p className="feedback error" role="alert">{error}</p>}
       <Page key={`${view}:${page}`} page={page} user={user} navigate={navigate} onSignOut={onSignOut}
-        requestedDate={requestedDate} onRequest={requestOn} personalView={personalView} canRequestLeave={canRequestLeave} />
+        requestedDate={requestedDate} requestedPayslip={requestedPayslip} onRequest={requestOn}
+        personalView={personalView} canRequestLeave={canRequestLeave} />
     </main>
   </div>
 }

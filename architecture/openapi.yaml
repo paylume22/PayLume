@@ -1309,6 +1309,81 @@ paths:
       summary: List your paid payslips
       responses:
         '200': { description: Payslips belonging to the signed-in employee }
+  /api/payroll/my-payslips/summary:
+    get:
+      tags: [Payslip documents]
+      summary: Get your year-to-date pay totals by currency
+      description: Uses the latest paid monthly revision for each period. Final settlements are listed separately.
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { in: query, name: year, required: true, schema: { type: integer, minimum: 1900 }, description: Calendar year }
+      responses:
+        '200':
+          description: Pay totals
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    currency: { type: string }
+                    paidMonths: { type: integer }
+                    grossPay: { type: number }
+                    deductions: { type: number }
+                    adjustments: { type: number }
+                    netPay: { type: number }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/payroll/payslips/{id}/pdf:
+    get:
+      tags: [Payslip documents]
+      summary: Download a paid monthly payslip revision
+      security: [{ session: [] }, { bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { $ref: '#/components/responses/PayslipPdf' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/payroll/settlement-payslips/{id}/pdf:
+    get:
+      tags: [Payslip documents]
+      summary: Download a paid final settlement payslip
+      security: [{ session: [] }, { bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { $ref: '#/components/responses/PayslipPdf' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/payroll/notifications:
+    get:
+      tags: [Payslip documents]
+      summary: List your 30 most recent payslip notifications
+      security: [{ session: [] }, { bearer: [] }]
+      responses:
+        '200':
+          description: Payroll notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    documentId: { type: string, format: uuid }
+                    documentType: { type: string, enum: [PAYSLIP, SETTLEMENT] }
+                    label: { type: string }
+                    createdAt: { type: string, format: date-time }
+                    readAt: { type: string, format: date-time, nullable: true }
+  /api/payroll/notifications/{type}/{id}/read:
+    put:
+      tags: [Payslip documents]
+      summary: Mark one of your payslip notifications as read
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { $ref: '#/components/parameters/Csrf' }
+        - { in: path, name: type, required: true, schema: { type: string, enum: [PAYSLIP, SETTLEMENT] } }
+      responses:
+        '204': { description: Read status saved }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/payroll/payslips/{itemId}:
     get:
       tags: [Employee self-service]
@@ -1344,6 +1419,11 @@ components:
       schema: { type: string }
     Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
   responses:
+    PayslipPdf:
+      description: Private PDF attachment
+      content:
+        application/pdf:
+          schema: { type: string, format: binary }
     TokenPair:
       description: Access token and replacement refresh secret
       content:

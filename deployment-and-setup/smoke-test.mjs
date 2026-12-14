@@ -7,7 +7,9 @@ const ownerPassword = process.env.PAYLUME_OWNER_PASSWORD
 assert(ownerEmail && ownerPassword, 'Set the owner credentials for the disposable test instance.')
 const testId = randomUUID().slice(0, 8)
 const password = 'PayLume-Smoke-Only-2026'
-const email = (role) => `${role}-${testId}@example.test`
+const email = (role) => `${role}-${testId}@${role.toLowerCase()}-${testId}.test`
+const today = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date())
+const employeeJob = { startDate: today, jobTitle: 'Analyst', department: 'Operations' }
 
 function client() {
   let cookie = ''
@@ -46,10 +48,23 @@ function client() {
 
 const login = (session, account, secret = password) =>
   session('POST', '/login', 204, new URLSearchParams({ email: account, password: secret }))
-const register = (session, name) =>
-  session('POST', '/register', 201, { company: `Smoke ${name} ${testId}`, name, email: email(name), password })
-const add = (session, name, role, managerId) =>
-  session('POST', '/people', 201, { name, email: email(name), role, password, managerId })
+const registerDetails = (name) => ({
+  company: `Smoke ${name} ${testId}`, name, email: email(name), password,
+  passwordConfirmation: password, termsAccepted: true, privacyAccepted: true,
+})
+const register = (session, name) => session('POST', '/register', 201, registerDetails(name))
+async function add(admin, session, name, role, managerId) {
+  const account = await admin('POST', '/people', 201, {
+    name, email: email(name), role, managerId, ...(role === 'EMPLOYEE' ? employeeJob : {}),
+  })
+  const token = new URL(account.setupUrl, base).searchParams.get('reset')
+  assert(token, 'Team member creation must return a password setup token.')
+  await session('POST', '/password/reset', 204, { token, replacement: password })
+  if (role === 'EMPLOYEE') {
+    await admin('PATCH', `/people/${account.id}/lifecycle`, 204, { status: 'ACTIVE', effectiveDate: today })
+  }
+  return account
+}
 const owner = client()
 const admin = client()
 const otherAdmin = client()
@@ -65,23 +80,19 @@ await login(owner, ownerEmail, ownerPassword)
 assert.equal((await owner('GET', '/me', 200)).role, 'OWNER')
 await register(admin, 'Admin')
 await register(otherAdmin, 'OtherAdmin')
-await admin('POST', '/register', 409, { company: `Duplicate ${testId}`, name: 'Duplicate', email: email('Admin'), password })
+await admin('POST', '/register', 409, { ...registerDetails('Duplicate'), email: email('Admin') })
 await login(admin, email('Admin'))
 await login(otherAdmin, email('OtherAdmin'))
 assert.equal((await owner('GET', '/companies', 200)).filter((company) => company.name.endsWith(testId)).length, 2)
 await admin('GET', '/companies', 403)
 await owner('GET', '/people', 403)
 
-await add(admin, 'Manager', 'MANAGER')
-await add(admin, 'NewManager', 'MANAGER')
-await add(otherAdmin, 'OtherManager', 'MANAGER')
-const companyPeople = await admin('GET', '/people', 200)
-const managerId = companyPeople.find((person) => person.email === email('Manager').toLowerCase()).id
-const newManagerId = companyPeople.find((person) => person.email === email('NewManager').toLowerCase()).id
-const otherManagerId = (await otherAdmin('GET', '/people', 200)).find((person) => person.role === 'MANAGER').id
-await admin('POST', '/people', 400, { name: 'Invalid', email: email('Invalid'), password, role: 'EMPLOYEE', managerId: otherManagerId })
-await admin('POST', '/people', 400, { name: 'Invalid', email: email('Invalid'), password, role: 'OWNER' })
-await add(admin, 'Employee', 'EMPLOYEE', managerId)
+const { id: managerId } = await add(admin, manager, 'Manager', 'MANAGER')
+const { id: newManagerId } = await add(admin, newManager, 'NewManager', 'MANAGER')
+const { id: otherManagerId } = await add(otherAdmin, otherManager, 'OtherManager', 'MANAGER')
+await admin('POST', '/people', 400, { name: 'Invalid', email: email('Invalid'), role: 'EMPLOYEE', managerId: otherManagerId, ...employeeJob })
+await admin('POST', '/people', 400, { name: 'Invalid', email: email('Invalid'), role: 'OWNER' })
+await add(admin, employee, 'Employee', 'EMPLOYEE', managerId)
 await login(manager, email('Manager'))
 await login(newManager, email('NewManager'))
 await login(otherManager, email('OtherManager'))
@@ -116,6 +127,9 @@ await admin('PATCH', `/holidays/${holiday.id}`, 204, { name: 'Updated Foundation
 assert.equal((await employee('GET', '/holidays', 200))[0].name, 'Updated Foundation Day')
 
 const leave = { type: 'ANNUAL', start: '2030-04-10', end: '2030-04-12' }
+await admin('POST', '/leave-policies', 204, {
+  leaveTypeId: 'ANNUAL', annualAllowance: 24, monthlyAccrual: 4, carryoverLimit: 0, effectiveOn: today,
+})
 await employee('POST', '/leave', 201, leave)
 await employee('POST', '/leave', 409, leave)
 const [request] = await manager('GET', '/reviews', 200)

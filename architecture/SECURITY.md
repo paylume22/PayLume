@@ -32,6 +32,8 @@ Access tokens default to 15 minutes. A refresh session defaults to seven days fr
 
 A Company Owner can upload an offer-letter PDF to an employee's record. It appears in the employee's **My documents** with a PDF download. Contracts, tax forms, policy acknowledgements, payslips uploaded as documents, and other supported files can also be downloaded. Access is limited to the employee and their Company's Owner. Issued offer letters can be removed only by a Company Owner, subject to retention.
 
+Monthly and final-settlement payslip PDF endpoints reuse the existing employee and company authorization rules and send private, non-cacheable attachments. Drafts and approved but unpaid records are unavailable as payslip PDFs. Former employees can download eligible documents during the configured read-only window. Payroll notifications contain the document type and pay period, with read status scoped to the signed-in employee.
+
 Managers and Company Owners can select Employee in the workspace switch at the bottom of the sidebar. `GET /api/me` returns `workspaceViews` for navigation alongside the account's authenticated `role`. For example, a Manager gets `["MANAGER", "EMPLOYEE"]` as view choices. Attendance and its edit history support a self-only scope resolved from the signed-in account. The Company Owner account has no leave approver, so its personal view omits leave requests.
 
 The server validates that a replacement manager belongs to the employee’s company and has the manager role. Reassignment affects new requests. Existing pending and decided requests retain their assigned reviewer.

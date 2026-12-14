@@ -96,7 +96,7 @@ The JDBC URL verifies Neon’s server identity with Java’s trust store. [pgJDB
 Use a disposable instance. The smoke test registers two test companies and writes leave and holiday records.
 
 ```powershell
-$env:DATABASE_JDBC_URL = 'jdbc:h2:mem:smoke;DB_CLOSE_DELAY=-1'
+$env:DATABASE_JDBC_URL = 'jdbc:h2:mem:smoke;DB_CLOSE_DELAY=-1;NON_KEYWORDS=VALUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE'
 java -jar backend/target/paylume-hr.jar
 ```
 

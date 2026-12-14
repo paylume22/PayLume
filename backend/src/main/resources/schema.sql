@@ -509,6 +509,7 @@ CREATE TABLE IF NOT EXISTS payroll_run_items (
     notes VARCHAR(500),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
     UNIQUE (run_id, employee_id),
+    CONSTRAINT payroll_items_company_item_unique UNIQUE (company_id, id),
     FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
 );
@@ -516,6 +517,20 @@ CREATE INDEX IF NOT EXISTS payroll_items_by_employee ON payroll_run_items(compan
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS statutory_wages DECIMAL(14,2);
 ALTER TABLE payroll_run_items ADD COLUMN IF NOT EXISTS wage_components_before_lop DECIMAL(14,2) NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS payroll_items_company_item_unique ON payroll_run_items(company_id, id);
+
+CREATE TABLE IF NOT EXISTS payroll_notifications (
+    document_id VARCHAR(36) NOT NULL,
+    document_type VARCHAR(20) NOT NULL CHECK (document_type IN ('PAYSLIP', 'SETTLEMENT')),
+    company_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    label VARCHAR(120) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    read_at TIMESTAMP WITH TIME ZONE,
+    PRIMARY KEY (document_type, document_id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS payroll_notifications_by_employee
+    ON payroll_notifications(company_id, employee_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS payroll_adjustments (
     id VARCHAR(36) PRIMARY KEY,
