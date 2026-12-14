@@ -41,6 +41,10 @@ const sections = {
   MANAGER: ['holidays', 'reviews', 'people', 'attendance'],
 }
 const personalSections = ['profile', 'documents', 'balances', 'growth']
+const documentLabels = {
+  OFFER_LETTER: 'Offer letter', CONTRACT: 'Contract', TAX_FORM: 'Tax form',
+  POLICY_ACK: 'Policy acknowledgement', PAYSLIP: 'Payslip', OTHER: 'Other',
+}
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const auditTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const auditActions = {
@@ -571,7 +575,7 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
     </Panel>
     <Panel title="Secure documents"><DocumentUpload employeeId={employee.id} refresh={refresh} />
       <Table headings={['File','Type','Retention','Download']} empty="No employee documents."
-        rows={data.documents.map((doc) => ({ id: doc.id, cells: [doc.fileName, doc.category.replace('_',' '), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <a href={`/api/documents/${doc.id}`}>Download</a>] }))} />
+        rows={data.documents.map((doc) => ({ id: doc.id, cells: [doc.fileName, documentLabels[doc.category], doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <DocumentDownload doc={doc} />] }))} />
     </Panel>
     <Panel title="Leave balance"><ActionForm className="panel-form" button="Add balance adjustment" onSuccess={refresh}
       onSave={(body) => api(`/people/${employee.id}/balance-adjustments`, { method: 'POST', body: { ...body, days: Number(body.days) } })}>
@@ -1130,15 +1134,18 @@ function EmployeeProfilePage({ profile, employeeId, refresh, showBankDetails }) 
 function DocumentUpload({ employeeId, refresh }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [category, setCategory] = useState('CONTRACT')
   async function submit(event) {
     event.preventDefault()
+    const form = event.currentTarget
     setBusy(true)
     setError('')
     try {
-      const body = new FormData(event.currentTarget)
+      const body = new FormData(form)
       if (!body.get('retentionUntil')) body.delete('retentionUntil')
       await api(employeeId ? `/people/${employeeId}/documents` : '/employee-documents', { method: 'POST', body })
-      event.currentTarget.reset()
+      form.reset()
+      setCategory('CONTRACT')
       refresh()
     } catch (failure) {
       setError(failure.message)
@@ -1148,14 +1155,21 @@ function DocumentUpload({ employeeId, refresh }) {
   }
   return <form className="panel-form" onSubmit={submit}>
     <fieldset disabled={busy}><div className="form-grid">
-      <Field label="Document type"><select name="category" defaultValue="CONTRACT">
-        <option value="CONTRACT">Contract</option><option value="TAX_FORM">Tax form</option><option value="POLICY_ACK">Policy acknowledgement</option><option value="PAYSLIP">Payslip</option><option value="OTHER">Other</option>
+      <Field label="Document type"><select name="category" value={category} onChange={(event) => setCategory(event.target.value)}>
+        {Object.entries(documentLabels).filter(([value]) => employeeId || value !== 'OFFER_LETTER')
+          .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></Field>
       <Field label="Keep until (optional)" name="retentionUntil" type="date" required={false} />
-      <Field label="File"><input name="file" type="file" accept=".pdf,.docx,.jpg,.jpeg,.png,.txt" required /></Field>
+      <Field label="File"><input name="file" type="file" accept={category === 'OFFER_LETTER' ? '.pdf' : '.pdf,.docx,.jpg,.jpeg,.png,.txt'} required /></Field>
     </div><div className="form-actions"><button className="primary">{busy ? 'Uploading…' : 'Upload document'}</button></div></fieldset>
     {error && <p className="feedback error" role="alert">{error}</p>}
   </form>
+}
+
+function DocumentDownload({ doc }) {
+  return <a href={`/api/documents/${doc.id}`} aria-label={`Download ${doc.fileName}`}>
+    {doc.contentType === 'application/pdf' ? 'Download PDF' : 'Download'}
+  </a>
 }
 
 function DocumentsPage({ list, refresh }) {
@@ -1163,7 +1177,7 @@ function DocumentsPage({ list, refresh }) {
     <Panel title="Add a document" description="Files are limited to 10 MB. Retention dates prevent early deletion."><DocumentUpload refresh={refresh} /></Panel>
     <Panel title="My documents">
       <Table headings={['File', 'Type', 'Uploaded', 'Keep until', 'Download']} empty="No documents have been added."
-        rows={list.map((doc) => ({ id: doc.id, cells: [doc.fileName, doc.category.replace('_', ' '), auditTime.format(new Date(doc.uploadedAt)), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <a href={`/api/documents/${doc.id}`}>Download</a>] }))} />
+        rows={list.map((doc) => ({ id: doc.id, cells: [doc.fileName, documentLabels[doc.category], auditTime.format(new Date(doc.uploadedAt)), doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <DocumentDownload doc={doc} />] }))} />
     </Panel>
   </>
 }

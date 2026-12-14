@@ -28,7 +28,7 @@ import com.paylume.hr.repository.LeaveRequestRepository;
 @Service
 class EmployeeService {
     enum EmploymentType { FULL_TIME, PART_TIME, CONTRACTOR, INTERN, TEMPORARY }
-    enum DocumentCategory { CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER }
+    enum DocumentCategory { OFFER_LETTER, CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER }
     enum DevelopmentType { TRAINING, CERTIFICATION, SKILL }
 
     record EmployeeProfile(String employeeId, String name, String workEmail, String jobTitle, String managerId,
@@ -364,6 +364,9 @@ class EmployeeService {
     EmployeeDocument uploadDocument(HrService.Person actor, String employeeId, DocumentCategory category,
                                     LocalDate retentionUntil, MultipartFile file) {
         requireSelfOrAdmin(actor, employeeId);
+        if (category == DocumentCategory.OFFER_LETTER && actor.role() != HrService.Role.COMPANY_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can issue offer letters.");
+        }
         ensureEmployeeRecord(actor.companyId(), employeeId);
         if (file == null || file.isEmpty() || file.getSize() > MAX_DOCUMENT_BYTES) {
             throw badRequest("Choose a file smaller than 10 MB.");
@@ -377,6 +380,11 @@ class EmployeeService {
                 .replace('\\', '/').substring(file.getOriginalFilename().replace('\\', '/').lastIndexOf('/') + 1);
         if (fileName.isBlank()) fileName = "document";
         try {
+            byte[] bytes = file.getBytes();
+            if (category == DocumentCategory.OFFER_LETTER
+                    && (!"application/pdf".equals(contentType) || !hasPdfHeader(bytes))) {
+                throw badRequest("Upload the offer letter as a PDF.");
+            }
             String id = id();
             jdbc.sql("""
                     INSERT INTO employee_documents (id, company_id, employee_id, file_name, category,
@@ -384,12 +392,17 @@ class EmployeeService {
                     VALUES (:id, :company, :employee, :name, :category, :type, :content, :retention)
                     """).param("id", id).param("company", actor.companyId()).param("employee", employeeId)
                     .param("name", fileName).param("category", category.name()).param("type", contentType)
-                    .param("content", Base64.getEncoder().encodeToString(file.getBytes()))
+                    .param("content", Base64.getEncoder().encodeToString(bytes))
                     .param("retention", retentionUntil).update();
             return document(actor.companyId(), id).metadata();
         } catch (java.io.IOException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The document could not be read.");
         }
+    }
+
+    private static boolean hasPdfHeader(byte[] bytes) {
+        return bytes.length >= 5 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D'
+                && bytes[3] == 'F' && bytes[4] == '-';
     }
 
     StoredDocument downloadDocument(HrService.Person actor, String documentId) {
@@ -406,6 +419,9 @@ class EmployeeService {
     @Transactional
     void deleteDocument(HrService.Person actor, String documentId) {
         StoredDocument doc = downloadDocument(actor, documentId);
+        if (doc.metadata().category() == DocumentCategory.OFFER_LETTER && actor.role() != HrService.Role.COMPANY_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can remove offer letters.");
+        }
         if (doc.metadata().retentionUntil() != null && doc.metadata().retentionUntil().isAfter(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This document is protected by its retention period.");
         }

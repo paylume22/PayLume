@@ -7,19 +7,25 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
@@ -38,6 +44,13 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
@@ -50,7 +63,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 
 @SpringBootTest(properties = {
         "app.owner.email=",
-        "app.owner.password="
+        "app.owner.password=",
+        "app.security.jwt.enabled=true",
+        "app.security.jwt.secret=QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
 })
 @AutoConfigureMockMvc
 class RegistrationAndSetupIntegrationTest {
@@ -71,6 +86,55 @@ class RegistrationAndSetupIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping routes;
+    @Autowired JwtEncoder jwtEncoder;
+    @Autowired JwtDecoder jwtDecoder;
+
+    @Test
+    void apiTokensRotateRevokeAndUseTheAccountRole() throws Exception {
+        String email = "owner@jwt-test.test";
+        String password = "TestWorkspace-Password-123";
+        registerRecruitingCompany("JWT Test Workspace", email, password);
+        mvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("email", email, "password", "IncorrectPassword-123"))))
+                .andExpect(status().isUnauthorized());
+        String credentials = json(Map.of("email", email, "password", password));
+        MvcResult issued = mvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON).content(credentials)
+                        .header("X-Request-ID", "jwt-test-request"))
+                .andExpect(status().isOk()).andExpect(header().string("X-Request-ID", "jwt-test-request"))
+                .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(jsonPath("$.tokenType").value("Bearer")).andReturn();
+        JsonNode first = JSON.readTree(issued.getResponse().getContentAsString());
+        var valid = jwtDecoder.decode(first.get("accessToken").asText());
+        Instant now = Instant.now();
+        var expired = JwtClaimsSet.builder().claims(claims -> claims.putAll(valid.getClaims()))
+                .issuedAt(now.minusSeconds(60)).expiresAt(now.minusSeconds(1)).build();
+        String expiredToken = jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), expired))
+                .getTokenValue();
+        mvc.perform(get("/api/me").header("Authorization", "Bearer " + expiredToken))
+                .andExpect(status().isUnauthorized());
+        String bearer = "Bearer " + first.get("accessToken").asText();
+        mvc.perform(get("/api/me").header("Authorization", bearer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("COMPANY_ADMIN"));
+        mvc.perform(get("/api/companies").header("Authorization", bearer)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/me").session(login(email, password)).header("Authorization", "Bearer invalid"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/recruitment").header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Test Candidate\",\"email\":\"candidate@jwt-test.test\",\"position\":\"Analyst\"}"))
+                .andExpect(status().isCreated());
+
+        String refreshInput = json(Map.of("refreshToken", first.get("refreshToken").asText()));
+        MvcResult refreshed = mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON).content(refreshInput))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.refreshExpiresAt").value(first.get("refreshExpiresAt").asText()))
+                .andReturn();
+        mvc.perform(post("/api/auth/refresh").contentType(MediaType.APPLICATION_JSON).content(refreshInput))
+                .andExpect(status().isUnauthorized());
+        JsonNode second = JSON.readTree(refreshed.getResponse().getContentAsString());
+        mvc.perform(post("/api/auth/revoke").contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("refreshToken", second.get("refreshToken").asText()))))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/me").header("Authorization", "Bearer " + second.get("accessToken").asText()))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void swaggerIncludesEveryApiRouteAndSecurityFilterEndpoints() throws Exception {
@@ -345,6 +409,22 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new PasswordReset(employeeSetupToken, "EmployeeAccountPassword-123"))))
                 .andExpect(status().isNoContent());
         MockHttpSession employeeSession = login("employee@paylume.test", "EmployeeAccountPassword-123");
+        byte[] offerBytes = "%PDF-1.4\n% Sample offer letter".getBytes(StandardCharsets.US_ASCII);
+        var offerLetter = new MockMultipartFile("file", "offer-letter.pdf", "application/pdf", offerBytes);
+        mvc.perform(multipart("/api/employee-documents").file(offerLetter).param("category", "OFFER_LETTER")
+                        .session(employeeSession).with(csrf())).andExpect(status().isForbidden());
+        var falsePdf = new MockMultipartFile("file", "offer-letter.pdf", "application/pdf", new byte[] {1, 2, 3});
+        mvc.perform(multipart("/api/people/" + employeeId + "/documents").file(falsePdf).param("category", "OFFER_LETTER")
+                        .session(ownerSession).with(csrf())).andExpect(status().isBadRequest());
+        MvcResult offer = mvc.perform(multipart("/api/people/" + employeeId + "/documents").file(offerLetter)
+                        .param("category", "OFFER_LETTER").session(ownerSession).with(csrf()))
+                .andExpect(status().isCreated()).andReturn();
+        String documentPath = "/api/documents/" + JSON.readTree(offer.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(get(documentPath).session(employeeSession)).andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF)).andExpect(content().bytes(offerBytes))
+                .andExpect(header().string("Cache-Control", "private, no-store"));
+        mvc.perform(get(documentPath).session(managerSession)).andExpect(status().isForbidden());
+        mvc.perform(delete(documentPath).session(employeeSession).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post("/api/payroll/runs/" + runId + "/paid").session(ownerSession).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
         mvc.perform(get("/api/payroll/my-payslips").session(employeeSession))

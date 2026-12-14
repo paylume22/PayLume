@@ -48,11 +48,21 @@ springdoc:
   # Preserve the errors documented for each operation.
   override-with-generic-response: false
 
+logging:
+  pattern:
+    level: "%5p [requestId:%X{requestId:-}]"
+
 app:
   owner:
     email: "${PAYLUME_OWNER_EMAIL:}"
     password: "${PAYLUME_OWNER_PASSWORD:}"
   security:
+    jwt:
+      enabled: "${PAYLUME_JWT_ENABLED:false}"
+      # Base64-encoded signing key supplied by the deployment. Never commit a key.
+      secret: "${PAYLUME_JWT_SECRET:}"
+      access-ttl: "${PAYLUME_JWT_ACCESS_TTL:15m}"
+      refresh-ttl: "${PAYLUME_JWT_REFRESH_TTL:7d}"
     password-reset:
       ip-rate-limit:
         enabled: "${PASSWORD_RESET_IP_RATE_LIMIT_ENABLED:true}"

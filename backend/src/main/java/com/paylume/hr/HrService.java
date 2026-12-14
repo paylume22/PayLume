@@ -1,5 +1,7 @@
 package com.paylume.hr;
 
+import com.paylume.hr.security.ApiTokenSessions;
+
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -94,10 +96,11 @@ class HrService {
     private final LeaveRequestRepository leaveRequests;
     private final LeaveAttendanceService leaveAttendance;
     private final HolidayRepository holidayRepository;
+    private final ApiTokenSessions apiSessions;
 
     HrService(JdbcClientExecutor jdbc, PasswordEncoder passwords, CompanyAuditEventRepository companyAuditRepository,
               AccountRepository accountRepository, LeaveRequestRepository leaveRequests,
-              LeaveAttendanceService leaveAttendance, HolidayRepository holidayRepository) {
+              LeaveAttendanceService leaveAttendance, HolidayRepository holidayRepository, ApiTokenSessions apiSessions) {
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.companyAuditRepository = companyAuditRepository;
@@ -105,6 +108,7 @@ class HrService {
         this.leaveRequests = leaveRequests;
         this.leaveAttendance = leaveAttendance;
         this.holidayRepository = holidayRepository;
+        this.apiSessions = apiSessions;
     }
 
     @org.springframework.context.annotation.Bean
@@ -458,6 +462,7 @@ class HrService {
             pendingReviews.forEach(request -> request.setReviewerId(replacementReviewer));
             leaveRequests.saveAll(pendingReviews);
         }
+        apiSessions.revokeAccount(accountId);
         audit(admin.companyId(), admin.id(), AuditAction.ACCOUNT_ROLE_CHANGED, accountId, target.name());
         String newValue = newRole.name();
         if (oldRole == Role.MANAGER && newRole == Role.EMPLOYEE) {
@@ -599,6 +604,7 @@ class HrService {
                 jdbc.sql("UPDATE employee_absences SET actual_end_on = :date WHERE company_id = :company AND employee_id = :employee AND actual_end_on IS NULL")
                         .param("date", effectiveDate).param("company", admin.companyId()).param("employee", accountId).update();
             }
+            apiSessions.revokeAccount(accountId);
             audit(admin.companyId(), admin.id(), AuditAction.EMPLOYEE_OFFBOARDED, accountId, employee.name());
             employmentHistory(admin.companyId(), accountId, "OFFBOARDED", effectiveDate, "ACTIVE", "OFFBOARDED", cleanReason);
             return;

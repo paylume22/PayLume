@@ -243,11 +243,47 @@ paths:
       responses:
         '204': { description: Session ended }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/auth/token:
+    post:
+      tags: [API tokens]
+      summary: Issue a JWT access token and a refresh token when JWT is enabled
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        '200': { $ref: '#/components/responses/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/refresh:
+    post:
+      tags: [API tokens]
+      summary: Replace an unused refresh token without extending its original deadline
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/RefreshToken' }
+      responses:
+        '200': { $ref: '#/components/responses/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/revoke:
+    post:
+      tags: [API tokens]
+      summary: Revoke the refresh session and associated access tokens
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/RefreshToken' }
+      responses:
+        '204': { description: Token session ended or already inactive }
   /api/me:
     get:
       tags: [Session]
       operationId: getCurrentUser
       summary: Get your profile, authenticated role, and available workspace views
+      security: [{ session: [] }, { bearer: [] }]
       responses:
         '200':
           description: Signed-in user
@@ -1010,6 +1046,46 @@ paths:
       responses:
         '201': { description: Organization item created }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/people/{employeeId}/documents:
+    post:
+      tags: [Employee self-service]
+      summary: Upload a document for an employee in your company
+      description: Company Owners can issue an offer letter by uploading a PDF with the OFFER_LETTER category.
+      security: [{ session: [] }, { bearer: [] }]
+      parameters:
+        - { in: path, name: employeeId, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Csrf' }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [category, file]
+              properties:
+                category: { type: string, enum: [OFFER_LETTER, CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER] }
+                retentionUntil: { type: string, format: date }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Document uploaded }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/documents/{id}:
+    get:
+      tags: [Employee self-service]
+      summary: Download a document you are authorized to view
+      security: [{ session: [] }, { bearer: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Document attachment with its stored content type
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/leave-policies:
     get:
       tags: [Leave]
@@ -1244,6 +1320,17 @@ paths:
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: JSESSIONID }
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  requestBodies:
+    RefreshToken:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refreshToken]
+            properties:
+              refreshToken: { type: string, format: password }
   parameters:
     CandidateId:
       name: id
@@ -1257,6 +1344,19 @@ components:
       schema: { type: string }
     Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
   responses:
+    TokenPair:
+      description: Access token and replacement refresh secret
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [accessToken, refreshToken, tokenType, expiresIn, refreshExpiresAt]
+            properties:
+              accessToken: { type: string }
+              refreshToken: { type: string }
+              tokenType: { type: string, enum: [Bearer] }
+              expiresIn: { type: integer, description: Access token lifetime in seconds }
+              refreshExpiresAt: { type: string, format: date-time, description: Absolute refresh deadline }
     CandidateUpdated:
       description: Updated candidate
       content:

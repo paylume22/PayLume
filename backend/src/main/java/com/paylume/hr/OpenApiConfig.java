@@ -25,9 +25,12 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 class OpenApiConfig {
     private static final String SESSION = "session";
+    private static final String BEARER = "bearer";
     private static final String CSRF_HEADER = "X-CSRF-TOKEN";
     private static final Set<String> PUBLIC_PATHS = Set.of("/api/health", "/api/csrf", "/api/login",
-            "/api/register", "/api/registration/check", "/api/password/reset");
+            "/api/register", "/api/registration/check", "/api/password/reset",
+            "/api/auth/token", "/api/auth/refresh", "/api/auth/revoke");
+    private static final Set<String> SESSION_ONLY = Set.of("/api/logout", "/api/password");
     private static final Set<PathItem.HttpMethod> WRITE_METHODS = Set.of(PathItem.HttpMethod.POST,
             PathItem.HttpMethod.PUT, PathItem.HttpMethod.PATCH, PathItem.HttpMethod.DELETE);
 
@@ -36,10 +39,13 @@ class OpenApiConfig {
         return new OpenAPI()
                 .info(new Info().title("PayLume HR API").version("1.0.0")
                         .description("Sign in using POST /api/login. Swagger UI uses the browser's session cookie "
-                                + "and fetches a CSRF token before each write. The API enforces role and company access."))
+                                + "and fetches CSRF tokens for session writes. When JWT is enabled, API clients can use "
+                                + "POST /api/auth/token and send the access token using Bearer authorization."))
                 .servers(List.of(new Server().url("/")))
                 .components(new Components().addSecuritySchemes(SESSION, new SecurityScheme()
-                        .type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.COOKIE).name("JSESSIONID")));
+                        .type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.COOKIE).name("JSESSIONID"))
+                        .addSecuritySchemes(BEARER, new SecurityScheme().type(SecurityScheme.Type.HTTP)
+                                .scheme("bearer").bearerFormat("JWT")));
     }
 
     @Bean
@@ -53,15 +59,18 @@ class OpenApiConfig {
 
             api.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, operation) -> {
                 boolean requiresSession = !PUBLIC_PATHS.contains(path);
-                boolean requiresCsrf = WRITE_METHODS.contains(method);
+                boolean requiresCsrf = WRITE_METHODS.contains(method) && !path.startsWith("/api/auth/");
                 if (requiresSession) {
                     operation.addSecurityItem(new SecurityRequirement().addList(SESSION));
+                    if (api.getPaths().containsKey("/api/auth/token") && !SESSION_ONLY.contains(path)) {
+                        operation.addSecurityItem(new SecurityRequirement().addList(BEARER));
+                    }
                     operation.getResponses().putIfAbsent("401", new ApiResponse().description("Sign in required"));
                 }
                 if (requiresCsrf) {
                     // Leave the Swagger input optional so Try it out reaches the interceptor that supplies the token.
                     operation.addParametersItem(new HeaderParameter().name(CSRF_HEADER)
-                            .description("Required by the server. Get a token from GET /api/csrf in the same session. Swagger UI supplies it automatically.")
+                            .description("Required when using a browser session. Swagger UI supplies it automatically.")
                             .schema(new StringSchema()));
                 }
                 if (requiresSession || requiresCsrf) {

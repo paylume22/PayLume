@@ -214,6 +214,7 @@ class EmployeeController {
         headers.setContentDisposition(ContentDisposition.attachment()
                 .filename(document.metadata().fileName(), StandardCharsets.UTF_8).build());
         headers.setContentLength(content.length);
+        headers.setCacheControl("private, no-store");
         headers.set("X-Content-Type-Options", "nosniff");
         return ResponseEntity.ok().headers(headers).body(content);
     }

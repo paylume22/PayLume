@@ -54,6 +54,19 @@ docker build -f deployment-and-setup/Dockerfile -t paylume-hr .
 docker run --rm -p 8080:8080 -e PAYLUME_OWNER_EMAIL -e PAYLUME_OWNER_PASSWORD -v paylume-data:/app/data paylume-hr
 ```
 
+## Enable JWT for API clients
+
+Set these environment variables before starting Spring Boot. Their defaults are centralized in `backend/src/main/resources/application.yaml`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PAYLUME_JWT_ENABLED` | `false` | Enables the JWT endpoints and bearer authentication |
+| `PAYLUME_JWT_SECRET` | Empty | Base64-encoded signing key with at least 32 random bytes. Share the same key across app instances in one deployment. |
+| `PAYLUME_JWT_ACCESS_TTL` | `15m` | Access JWT lifetime |
+| `PAYLUME_JWT_REFRESH_TTL` | `7d` | Absolute refresh session lifetime from sign-in |
+
+After setting `PAYLUME_JWT_ENABLED=true` and a signing key, send your email and password as JSON to `POST /api/auth/token`. Use the response's `accessToken` in the `Authorization: Bearer` header. Send `{"refreshToken":"…"}` to `POST /api/auth/refresh` to replace both tokens, or to `POST /api/auth/revoke` to end the token session. The browser continues to use its existing cookie sign-in. Open [Swagger UI](http://localhost:8080/swagger.html) to try the enabled API endpoints.
+
 ## Deploy a free pilot with Render and Neon
 
 1. Create a free Neon PostgreSQL project. In **Connect**, collect the direct hostname, database name, database role, and password.

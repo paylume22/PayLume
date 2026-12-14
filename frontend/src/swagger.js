@@ -15,7 +15,9 @@ SwaggerUIBundle({
   docExpansion: 'none',
   requestInterceptor: async (request) => {
     const destination = new URL(request.url, window.location.origin)
+    const hasAuthorization = Object.keys(request.headers || {}).some((name) => name.toLowerCase() === 'authorization')
     if (destination.origin === window.location.origin && destination.pathname.startsWith('/api/') &&
+        !destination.pathname.startsWith('/api/auth/') && !hasAuthorization &&
         !['GET', 'HEAD', 'OPTIONS'].includes(request.method?.toUpperCase())) {
       const response = await fetch('/api/csrf', { cache: 'no-store' })
       if (!response.ok) throw new Error('Unable to retrieve the session CSRF token.')

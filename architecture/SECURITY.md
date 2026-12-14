@@ -20,6 +20,18 @@ The [security package](../backend/src/main/java/com/paylume/hr/security/) holds 
 
 The React workspace uses role-specific navigation. Every API call still passes through Spring Security and the service’s record checks. Former employee access is checked against current employment status on protected requests so offboarding also affects existing sessions.
 
+## API access tokens
+
+JWT support is opt-in for API clients. The JWT contains an account and token-session identifier. The server checks the signature, issuer, audience, expiry, token session, and current account before applying the same route and data permissions as browser sessions. The JWT does not grant additional roles or workspace views.
+
+Access tokens default to 15 minutes. A refresh session defaults to seven days from sign-in. Each successful refresh replaces the previous refresh secret without extending that deadline. Store refresh secrets in the API client's secure storage. PayLume stores a hash of the refresh secret and can revoke the token session immediately. Account role changes, offboarding, password changes or resets, and Company Owner session revocation invalidate affected API sessions. Browser sign-in continues to use the session cookie and CSRF.
+
+`X-Request-ID` links responses to server logs through MDC. The filter accepts a short identifier containing letters, digits, hyphens, or underscores and generates a UUID when it needs a replacement.
+
+## Employee documents
+
+A Company Owner can upload an offer-letter PDF to an employee's record. It appears in the employee's **My documents** with a PDF download. Contracts, tax forms, policy acknowledgements, payslips uploaded as documents, and other supported files can also be downloaded. Access is limited to the employee and their Company's Owner. Issued offer letters can be removed only by a Company Owner, subject to retention.
+
 Managers and Company Owners can select Employee in the workspace switch at the bottom of the sidebar. `GET /api/me` returns `workspaceViews` for navigation alongside the account's authenticated `role`. For example, a Manager gets `["MANAGER", "EMPLOYEE"]` as view choices. Attendance and its edit history support a self-only scope resolved from the signed-in account. The Company Owner account has no leave approver, so its personal view omits leave requests.
 
 The server validates that a replacement manager belongs to the employee’s company and has the manager role. Reassignment affects new requests. Existing pending and decided requests retain their assigned reviewer.

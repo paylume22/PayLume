@@ -30,10 +30,12 @@ class SecuritySessionController {
 
     private final AccountRepository accounts;
     private final SessionRegistry sessions;
+    private final ApiTokenSessions apiSessions;
 
-    SecuritySessionController(AccountRepository accounts, SessionRegistry sessions) {
+    SecuritySessionController(AccountRepository accounts, SessionRegistry sessions, ApiTokenSessions apiSessions) {
         this.accounts = accounts;
         this.sessions = sessions;
+        this.apiSessions = apiSessions;
     }
 
     @GetMapping
@@ -58,6 +60,7 @@ class SecuritySessionController {
         }
         Member member = accounts.findByIdAndCompanyId(accountId, actor.getCompanyId()).map(this::member)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company account not found."));
+        apiSessions.revokeAccount(member.id());
         sessionsFor(member.email()).forEach(SessionInformation::expireNow);
     }
 

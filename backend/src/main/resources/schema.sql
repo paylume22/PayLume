@@ -46,6 +46,17 @@ CREATE TABLE IF NOT EXISTS accounts (
     )
 );
 
+CREATE TABLE IF NOT EXISTS api_token_sessions (
+    id VARCHAR(36) PRIMARY KEY,
+    account_id VARCHAR(36) NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    refresh_hash VARCHAR(64) NOT NULL,
+    credential_hash VARCHAR(64) NOT NULL,
+    account_role VARCHAR(20) NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS api_token_sessions_by_account ON api_token_sessions(account_id, expires_at);
+
 CREATE TABLE IF NOT EXISTS recruitment_candidates (
     id VARCHAR(36) PRIMARY KEY,
     company_id VARCHAR(36) NOT NULL REFERENCES companies(id),
