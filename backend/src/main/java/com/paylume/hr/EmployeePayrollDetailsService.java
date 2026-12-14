@@ -21,7 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 class EmployeePayrollDetailsService {
     record DetailsView(String employeeId, String accountHolderName, String bankName, String maskedAccountNumber,
                        String maskedIfsc, String maskedPan, String maskedUan, String maskedEsiIpNumber,
-                       OffsetDateTime updatedAt) {}
+                       OffsetDateTime updatedAt, boolean pfOnActualWages, boolean esiExcluded,
+                       String esiExclusionReason, boolean esiDisabledPerson) {}
     record RevealedDetails(String employeeId, String accountHolderName, String bankName, String accountNumber,
                            String ifsc, String pan, String uan, String esiIpNumber) {}
     record DetailsInput(String accountHolderName, String bankName, String accountNumber, String ifsc,
@@ -29,6 +30,7 @@ class EmployeePayrollDetailsService {
     record ChangeRequestView(String id, String employeeId, String employeeName, List<String> changedFields,
                              String maskedAccountNumber, String maskedIfsc, String maskedPan, OffsetDateTime requestedAt) {}
     record ReviewInput(boolean approved, String note) {}
+    record StatutorySettingsInput(boolean pfOnActualWages, boolean esiExcluded, boolean esiDisabledPerson, String esiExclusionReason) {}
 
     private final EmployeePayrollDetailsRepository details;
     private final EmployeePayrollDetailsChangeRequestRepository requests;
@@ -71,6 +73,30 @@ class EmployeePayrollDetailsService {
         stored.setUpdatedAt(OffsetDateTime.now());
         details.save(stored);
         audit(actor, "BANK_DETAILS_UPDATED", employeeId, employee.getName(), "Owner updated employee payroll details; sensitive values omitted.");
+        return masked(employeeId, stored);
+    }
+
+    @Transactional
+    DetailsView updateStatutorySettings(HrService.Person actor, String employeeId, StatutorySettingsInput input) {
+        requireOwner(actor);
+        var employee = requireEmployee(actor.companyId(), employeeId);
+        if (input == null) throw badRequest("Provide employee statutory settings.");
+        String reason = clean(input.esiExclusionReason(), 500);
+        if (input.esiExcluded() && reason == null) throw badRequest("Enter a reason before excluding an employee from ESI.");
+        EmployeePayrollDetailsEntity stored = details.findByCompanyIdAndEmployeeId(actor.companyId(), employeeId)
+                .orElseGet(() -> newDetails(actor.companyId(), employeeId));
+        String previous = "PF actual wages=" + Boolean.TRUE.equals(stored.getPfOnActualWages())
+                + "; ESI excluded=" + Boolean.TRUE.equals(stored.getEsiExcluded());
+        stored.setPfOnActualWages(input.pfOnActualWages());
+        stored.setEsiExcluded(input.esiExcluded());
+        stored.setEsiDisabledPerson(input.esiDisabledPerson());
+        stored.setEsiExclusionReason(input.esiExcluded() ? reason : null);
+        stored.setUpdatedAt(OffsetDateTime.now());
+        details.save(stored);
+        audit(actor, "EMPLOYEE_STATUTORY_SETTINGS_UPDATED", employeeId, employee.getName(), previous
+                + "; PF actual wages=" + input.pfOnActualWages() + "; ESI excluded=" + input.esiExcluded()
+                + "; ESI disability ceiling applies=" + input.esiDisabledPerson()
+                + (input.esiExcluded() ? "; reason=" + reason : ""));
         return masked(employeeId, stored);
     }
 
@@ -167,9 +193,11 @@ class EmployeePayrollDetailsService {
     }
 
     private DetailsView masked(String employeeId, EmployeePayrollDetailsEntity stored) {
-        if (stored == null) return new DetailsView(employeeId, null, null, null, null, null, null, null, null);
+        if (stored == null) return new DetailsView(employeeId, null, null, null, null, null, null, null, null, false, false, null, false);
         return new DetailsView(employeeId, stored.getAccountHolderName(), stored.getBankName(), mask(stored.getAccountNumber()),
-                mask(stored.getIfsc()), mask(stored.getPan()), mask(stored.getUan()), mask(stored.getEsiIpNumber()), stored.getUpdatedAt());
+                mask(stored.getIfsc()), mask(stored.getPan()), mask(stored.getUan()), mask(stored.getEsiIpNumber()), stored.getUpdatedAt(),
+                Boolean.TRUE.equals(stored.getPfOnActualWages()), Boolean.TRUE.equals(stored.getEsiExcluded()),
+                stored.getEsiExclusionReason(), Boolean.TRUE.equals(stored.getEsiDisabledPerson()));
     }
 
     private RevealedDetails full(String employeeId, EmployeePayrollDetailsEntity stored) {

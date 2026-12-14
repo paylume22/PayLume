@@ -289,13 +289,14 @@ CREATE TABLE IF NOT EXISTS payroll_settings (
     lwf_employer_amount DECIMAL(10,2) NOT NULL DEFAULT 100,
     lwf_deduction_month INTEGER NOT NULL DEFAULT 12 CHECK (lwf_deduction_month BETWEEN 1 AND 12),
     employee_deduction_warning_percent DECIMAL(5,2) NOT NULL DEFAULT 50 CHECK (employee_deduction_warning_percent BETWEEN 0 AND 100),
-    statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS' CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE')),
+    statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'CEILING_RUPEE' CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE')),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS employee_deduction_warning_percent DECIMAL(5,2) NOT NULL DEFAULT 50
     CHECK (employee_deduction_warning_percent BETWEEN 0 AND 100);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS statutory_rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS'
     CHECK (statutory_rounding_mode IN ('HALF_UP_2_DECIMALS', 'CEILING_RUPEE'));
+ALTER TABLE payroll_settings ALTER COLUMN statutory_rounding_mode SET DEFAULT 'CEILING_RUPEE';
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_pan VARCHAR(10);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS company_tan VARCHAR(10);
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS registered_address VARCHAR(500);
@@ -307,6 +308,19 @@ ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS leave_encashment_basis VAR
     CHECK (leave_encashment_basis IN ('BASIC', 'GROSS'));
 ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS former_employee_read_only_days INTEGER NOT NULL DEFAULT 90
     CHECK (former_employee_read_only_days BETWEEN 0 AND 365);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_enabled BOOLEAN;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_employee_rate DECIMAL(6,4) NOT NULL DEFAULT 0.75;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_employer_rate DECIMAL(6,4) NOT NULL DEFAULT 3.25;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_wage_ceiling DECIMAL(14,2) NOT NULL DEFAULT 21000;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_disabled_person_ceiling DECIMAL(14,2) NOT NULL DEFAULT 25000;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS esi_daily_wage_exemption DECIMAL(14,2) NOT NULL DEFAULT 176;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_enabled BOOLEAN;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_employee_rate DECIMAL(6,4) NOT NULL DEFAULT 12;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_employer_rate DECIMAL(6,4) NOT NULL DEFAULT 12;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_eps_rate DECIMAL(6,4) NOT NULL DEFAULT 8.33;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_wage_ceiling DECIMAL(14,2);
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_edli_rate DECIMAL(6,4) NOT NULL DEFAULT 0.5;
+ALTER TABLE payroll_settings ADD COLUMN IF NOT EXISTS pf_admin_rate DECIMAL(6,4) NOT NULL DEFAULT 0.5;
 
 CREATE TABLE IF NOT EXISTS leave_encashment_settings (
     id VARCHAR(36) PRIMARY KEY,
@@ -388,10 +402,18 @@ CREATE TABLE IF NOT EXISTS employee_payroll_details (
     pan VARCHAR(10),
     uan VARCHAR(32),
     esi_ip_number VARCHAR(32),
+    pf_on_actual_wages BOOLEAN NOT NULL DEFAULT FALSE,
+    esi_excluded BOOLEAN NOT NULL DEFAULT FALSE,
+    esi_exclusion_reason VARCHAR(500),
+    esi_disabled_person BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (company_id, employee_id),
     FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
 );
+ALTER TABLE employee_payroll_details ADD COLUMN IF NOT EXISTS pf_on_actual_wages BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE employee_payroll_details ADD COLUMN IF NOT EXISTS esi_excluded BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE employee_payroll_details ADD COLUMN IF NOT EXISTS esi_exclusion_reason VARCHAR(500);
+ALTER TABLE employee_payroll_details ADD COLUMN IF NOT EXISTS esi_disabled_person BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS employee_payroll_details_by_company ON employee_payroll_details(company_id, employee_id);
 
 CREATE TABLE IF NOT EXISTS employee_payroll_detail_change_requests (
@@ -592,6 +614,37 @@ CREATE TABLE IF NOT EXISTS payroll_rule_lines (
     FOREIGN KEY (company_id, rule_id) REFERENCES payroll_deduction_rules(company_id, id)
 );
 CREATE INDEX IF NOT EXISTS payroll_rule_lines_by_item ON payroll_rule_lines(company_id, run_item_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payroll_statutory_lines (
+    id VARCHAR(36) PRIMARY KEY,
+    company_id VARCHAR(36) NOT NULL,
+    run_id VARCHAR(36) NOT NULL,
+    run_item_id VARCHAR(36) NOT NULL,
+    employee_id VARCHAR(36) NOT NULL,
+    employee_name VARCHAR(120) NOT NULL,
+    statutory_code VARCHAR(32) NOT NULL,
+    rule_name VARCHAR(120) NOT NULL,
+    category VARCHAR(32) NOT NULL CHECK (category IN ('employee_deduction', 'employer_contribution')),
+    rate DECIMAL(8,4) NOT NULL,
+    based_on VARCHAR(24) NOT NULL DEFAULT 'statutory_wages',
+    base_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    eligibility_ceiling DECIMAL(14,2),
+    contribution_on_actual BOOLEAN NOT NULL DEFAULT FALSE,
+    days_worked DECIMAL(8,2) NOT NULL DEFAULT 0,
+    esi_daily_wage_exemption DECIMAL(14,2),
+    period_length_days INTEGER,
+    rounding_mode VARCHAR(32) NOT NULL DEFAULT 'HALF_UP_2_DECIMALS',
+    calculated_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    adjustment_reason VARCHAR(500),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (company_id, run_item_id, statutory_code),
+    FOREIGN KEY (company_id, run_id) REFERENCES payroll_runs(company_id, id),
+    FOREIGN KEY (company_id, run_item_id) REFERENCES payroll_run_items(company_id, id),
+    FOREIGN KEY (company_id, employee_id) REFERENCES accounts(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS payroll_statutory_lines_by_run ON payroll_statutory_lines(company_id, run_id, statutory_code, employee_name);
+CREATE INDEX IF NOT EXISTS payroll_statutory_lines_by_employee ON payroll_statutory_lines(company_id, employee_id, statutory_code, created_at);
 
 CREATE TABLE IF NOT EXISTS employee_advances (
     id VARCHAR(36) PRIMARY KEY,

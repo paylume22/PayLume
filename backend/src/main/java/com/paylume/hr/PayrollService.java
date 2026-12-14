@@ -57,7 +57,11 @@ class PayrollService {
                     String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
                     String pfEstablishmentCode, String esiCode, boolean ownerSalaryEnabled,
                     LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
-                    int formerEmployeeReadOnlyDays) {}
+                    int formerEmployeeReadOnlyDays, boolean esiEnabled, BigDecimal esiEmployeeRate,
+                    BigDecimal esiEmployerRate, BigDecimal esiWageCeiling, BigDecimal esiDisabledPersonCeiling,
+                    BigDecimal esiDailyWageExemption,
+                    boolean pfEnabled, BigDecimal pfEmployeeRate, BigDecimal pfEmployerRate, BigDecimal pfEpsRate,
+                    BigDecimal pfWageCeiling, BigDecimal pfEdliRate, BigDecimal pfAdminRate) {}
     record SettingsInput(String legalName, String stateCode, String currency, BigDecimal lopDayDivisor,
                          Boolean ptEnabled, BigDecimal ptSalaryThreshold, BigDecimal ptMonthlyAmount,
                          BigDecimal ptFebruaryAmount, Boolean lwfEnabled, BigDecimal lwfEmployeeAmount,
@@ -65,7 +69,12 @@ class PayrollService {
                          String statutoryRoundingMode, String companyPan, String companyTan, String registeredAddress,
                          String pfEstablishmentCode, String esiCode, Boolean ownerSalaryEnabled,
                          LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
-                         Integer formerEmployeeReadOnlyDays) {}
+                         Integer formerEmployeeReadOnlyDays, Boolean esiEnabled, BigDecimal esiEmployeeRate,
+                         BigDecimal esiEmployerRate, BigDecimal esiWageCeiling, BigDecimal esiDisabledPersonCeiling,
+                         BigDecimal esiDailyWageExemption,
+                         Boolean pfEnabled, BigDecimal pfEmployeeRate, BigDecimal pfEmployerRate, BigDecimal pfEpsRate,
+                         BigDecimal pfWageCeiling, BigDecimal pfEdliRate, BigDecimal pfAdminRate,
+                         String statutoryChangeReason) {}
     record AttendanceRecord(String id, String employeeId, String employeeName, LocalDate workDate,
                             LocalTime checkIn, LocalTime checkOut, String status, String note,
                             OffsetDateTime updatedAt, String source, String confirmedBy, OffsetDateTime confirmedAt) {}
@@ -100,7 +109,7 @@ class PayrollService {
                        BigDecimal statutoryWages, BigDecimal employeeRuleDeductions, BigDecimal employerRuleContributions,
                        List<PayrollDeductionRulesService.LineView> deductionLines,
                        List<PayrollDeductionRulesService.LineView> employerContributionLines,
-                       List<AdjustmentLine> adjustmentLines, boolean deductionsOverLimit, BigDecimal netPay, String notes,
+                   List<AdjustmentLine> adjustmentLines, boolean deductionsOverLimit, BigDecimal netPay, String notes,
                        BigDecimal minimumMonthlyWage, BigDecimal earningsAgainstMinimum, boolean minimumWageWarning) {}
     record AdjustmentLine(String id, String employeeId, String originalRunId, int originalPeriodYear,
                           int originalPeriodMonth, String lineType, String name, BigDecimal amount,
@@ -160,6 +169,7 @@ class PayrollService {
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
+    private final PayrollStatutoryService statutoryRules;
     private final PayrollExtrasService payrollExtras;
     private final EmployeeMinimumWageService minimumWages;
 
@@ -174,7 +184,8 @@ class PayrollService {
                    EmployeeSalaryRevisionRepository salaryRevisions,
                    EmployeeSalaryRevisionComponentRepository salaryRevisionComponents,
                    EmployeeSalaryRevisionArrearRepository salaryRevisionArrears,
-                   PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages) {
+                   PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages,
+                   PayrollStatutoryService statutoryRules) {
         this.accounts = accounts;
         this.attendanceRecords = attendanceRecords;
         this.attendanceMonths = attendanceMonths;
@@ -193,6 +204,7 @@ class PayrollService {
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
+        this.statutoryRules = statutoryRules;
         this.payrollExtras = payrollExtras;
         this.minimumWages = minimumWages;
     }
@@ -422,9 +434,11 @@ class PayrollService {
             BigDecimal pt = professionalTax(config, period, gross.subtract(lopDeduction));
             PayrollDeductionRulesService.Totals ruleTotals = deductionRules.recalculateSnapshot(actor.companyId(), runId,
                     item, period, gross, gross.subtract(lopDeduction), zeroIfNull(statutoryWages));
+            PayrollStatutoryService.Totals statutoryTotals = statutoryRules.recalculateSnapshot(actor.companyId(), item, zeroIfNull(statutoryWages));
             BigDecimal net = money(gross.subtract(lopDeduction).subtract(pt).subtract(item.getLwfEmployee())
                     .subtract(item.getRecurringDeductions()).subtract(item.getTaxWithheld()).subtract(item.getOtherDeductions())
-                    .subtract(ruleTotals.employeeDeductions()).add(adjustmentImpact(actor.companyId(), item.getId())));
+                    .subtract(ruleTotals.employeeDeductions()).subtract(statutoryTotals.employeeDeductions())
+                    .add(adjustmentImpact(actor.companyId(), item.getId())));
             if (net.signum() < 0) throw badRequest("Recalculation creates a negative net pay for " + item.getEmployeeName() + ". Review the payroll row.");
             item.setLopDays(lop); item.setLopDeduction(lopDeduction); item.setProfessionalTax(pt); item.setGrossPay(gross); item.setNetPay(net);
         }
@@ -517,7 +531,7 @@ class PayrollService {
         if (input.employeeDeductionWarningPercent() == null || input.employeeDeductionWarningPercent().signum() < 0
                 || input.employeeDeductionWarningPercent().compareTo(new BigDecimal("100")) > 0)
             throw badRequest("Set the deduction warning percentage between 0 and 100.");
-        String roundingMode = input.statutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS
+        String roundingMode = input.statutoryRoundingMode() == null ? StatutoryPayrollRules.DEFAULT_ROUNDING_MODE
                 : input.statutoryRoundingMode().strip().toUpperCase(Locale.ROOT);
         if (!List.of(StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS, StatutoryPayrollRules.ROUND_CEILING_RUPEE).contains(roundingMode))
             throw badRequest("Choose a supported statutory rounding mode.");
@@ -531,8 +545,26 @@ class PayrollService {
         int formerEmployeeReadOnlyDays = input.formerEmployeeReadOnlyDays() == null ? 90 : input.formerEmployeeReadOnlyDays();
         if (formerEmployeeReadOnlyDays < 0 || formerEmployeeReadOnlyDays > 365)
             throw badRequest("Set former employee payslip access between 0 and 365 days.");
+        boolean esiEnabled = Boolean.TRUE.equals(input.esiEnabled());
+        boolean pfEnabled = Boolean.TRUE.equals(input.pfEnabled());
+        BigDecimal esiEmployeeRate = percentage(input.esiEmployeeRate(), "ESI employee rate");
+        BigDecimal esiEmployerRate = percentage(input.esiEmployerRate(), "ESI employer rate");
+        BigDecimal esiWageCeiling = positive(input.esiWageCeiling(), "ESI wage ceiling");
+        BigDecimal esiDisabledPersonCeiling = positive(input.esiDisabledPersonCeiling(), "ESI disability wage ceiling");
+        BigDecimal esiDailyWageExemption = nonNegative(input.esiDailyWageExemption(), "ESI daily wage exemption");
+        BigDecimal pfEmployeeRate = percentage(input.pfEmployeeRate(), "PF employee rate");
+        BigDecimal pfEmployerRate = percentage(input.pfEmployerRate(), "PF employer rate");
+        BigDecimal pfEpsRate = percentage(input.pfEpsRate(), "PF EPS rate");
+        BigDecimal pfWageCeiling = input.pfWageCeiling();
+        if (pfWageCeiling != null && pfWageCeiling.signum() <= 0) throw badRequest("PF wage ceiling must be greater than zero.");
+        if (pfEnabled && pfWageCeiling == null)
+            throw badRequest("Enter the PF wage ceiling confirmed with your CA before enabling PF.");
+        if (pfEpsRate.compareTo(pfEmployerRate) > 0) throw badRequest("The EPS rate cannot exceed the employer PF rate.");
+        BigDecimal pfEdliRate = percentage(input.pfEdliRate(), "PF EDLI rate");
+        BigDecimal pfAdminRate = percentage(input.pfAdminRate(), "PF administration rate");
         ensureSettings(actor.companyId());
         PayrollSettingsEntity settings = payrollSettings.findById(actor.companyId()).orElseThrow(() -> notFound("Payroll settings not found."));
+        Settings previousConfig = loadSettings(actor.companyId());
         boolean ownerSalarySettingChanged = !java.util.Objects.equals(Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), ownerSalaryEnabled)
                 || (input.ownerSalaryStartDate() != null && !java.util.Objects.equals(settings.getOwnerSalaryStartDate(), input.ownerSalaryStartDate()));
         boolean formerAccessChanged = !java.util.Objects.equals(settings.getFormerEmployeeReadOnlyDays() == null ? 90 : settings.getFormerEmployeeReadOnlyDays(), formerEmployeeReadOnlyDays);
@@ -543,6 +575,25 @@ class PayrollService {
                 || !java.util.Objects.equals(settings.getStateCode(), state)
                 || !java.util.Objects.equals(settings.getPfEstablishmentCode(), pfEstablishmentCode)
                 || !java.util.Objects.equals(settings.getEsiCode(), esiCode);
+        boolean statutorySettingsChanged = !java.util.Objects.equals(settings.getEsiEnabled(), esiEnabled)
+                || !java.util.Objects.equals(settings.getPfEnabled(), pfEnabled)
+                || !java.util.Objects.equals(settings.getEsiEmployeeRate(), esiEmployeeRate)
+                || !java.util.Objects.equals(settings.getEsiEmployerRate(), esiEmployerRate)
+                || !java.util.Objects.equals(settings.getEsiWageCeiling(), esiWageCeiling)
+                || !java.util.Objects.equals(settings.getEsiDisabledPersonCeiling(), esiDisabledPersonCeiling)
+                || !java.util.Objects.equals(settings.getEsiDailyWageExemption(), esiDailyWageExemption)
+                || !java.util.Objects.equals(settings.getPfEmployeeRate(), pfEmployeeRate)
+                || !java.util.Objects.equals(settings.getPfEmployerRate(), pfEmployerRate)
+                || !java.util.Objects.equals(settings.getPfEpsRate(), pfEpsRate)
+                || !java.util.Objects.equals(settings.getPfWageCeiling(), pfWageCeiling)
+                || !java.util.Objects.equals(settings.getPfEdliRate(), pfEdliRate)
+                || !java.util.Objects.equals(settings.getPfAdminRate(), pfAdminRate)
+                || !java.util.Objects.equals(settings.getStatutoryRoundingMode(), roundingMode);
+        boolean statutoryApplicabilityChanged = previousConfig.esiEnabled() != esiEnabled
+                || previousConfig.pfEnabled() != pfEnabled;
+        String statutoryChangeReason = clean(input.statutoryChangeReason(), 500);
+        if (statutoryApplicabilityChanged && statutoryChangeReason == null)
+            throw badRequest("Enter a reason when changing whether ESI or PF applies to this company.");
         settings.setLegalName(clean(input.legalName(), 160)); settings.setStateCode(state); settings.setCurrency(currency);
         settings.setOwnerSalaryEnabled(ownerSalaryEnabled);
         if (input.ownerSalaryStartDate() != null) settings.setOwnerSalaryStartDate(input.ownerSalaryStartDate());
@@ -560,6 +611,13 @@ class PayrollService {
         settings.setLwfDeductionMonth(lwfMonth);
         settings.setEmployeeDeductionWarningPercent(nonNegative(input.employeeDeductionWarningPercent(), "Employee deduction warning percentage"));
         settings.setStatutoryRoundingMode(roundingMode);
+        settings.setEsiEnabled(esiEnabled); settings.setEsiEmployeeRate(esiEmployeeRate);
+        settings.setEsiEmployerRate(esiEmployerRate); settings.setEsiWageCeiling(esiWageCeiling);
+        settings.setEsiDisabledPersonCeiling(esiDisabledPersonCeiling);
+        settings.setEsiDailyWageExemption(esiDailyWageExemption); settings.setPfEnabled(pfEnabled);
+        settings.setPfEmployeeRate(pfEmployeeRate); settings.setPfEmployerRate(pfEmployerRate);
+        settings.setPfEpsRate(pfEpsRate); settings.setPfWageCeiling(pfWageCeiling);
+        settings.setPfEdliRate(pfEdliRate); settings.setPfAdminRate(pfAdminRate);
         settings.setUpdatedAt(OffsetDateTime.now());
         payrollSettings.save(settings);
         if (companyDetailsChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
@@ -568,6 +626,11 @@ class PayrollService {
                 actor.id(), "Owner salary participation", "enabled=" + ownerSalaryEnabled + "; start date=" + settings.getOwnerSalaryStartDate());
         if (formerAccessChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
                 actor.companyId(), "Former employee payslip access", "Read-only access window set to " + formerEmployeeReadOnlyDays + " days.");
+        if (statutorySettingsChanged) audit(actor, HrService.AuditAction.PAYROLL_COMPANY_DETAILS_UPDATED,
+                actor.companyId(), "Statutory payroll settings", "ESI applies: " + previousConfig.esiEnabled() + " -> " + esiEnabled
+                        + "; PF applies: " + previousConfig.pfEnabled() + " -> " + pfEnabled
+                        + "; rates and thresholds updated; reason=" + (statutoryChangeReason == null ? "rates or thresholds updated" : statutoryChangeReason)
+                        + "; confirm settings with your CA.");
         return loadSettings(actor.companyId());
     }
 
@@ -590,6 +653,7 @@ class PayrollService {
         if (payrollRuns.existsByCompanyIdAndPeriodYearAndPeriodMonth(actor.companyId(), year, month))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A payroll run already exists for this month.");
         Settings config = loadSettings(actor.companyId());
+        PayrollSettingsEntity statutoryConfig = statutorySettings(actor.companyId(), config);
         Map<String, EmployeeProfileEntity> profiles = employeeProfiles.findAllByCompanyId(actor.companyId()).stream()
                 .collect(java.util.stream.Collectors.toMap(EmployeeProfileEntity::getEmployeeId, profile -> profile));
         List<PayEmployee> employees = accounts.findAllByCompanyId(actor.companyId()).stream()
@@ -659,7 +723,9 @@ class PayrollService {
             PayrollDeductionRulesService.Totals ruleTotals = deductionRules.createRunLines(actor.companyId(), runId, item,
                     period, gross, gross.subtract(lopDeduction), statutoryWages, employee.startDate(), employee.endDate(),
                     config.statutoryRoundingMode());
-            net = money(net.subtract(ruleTotals.employeeDeductions()));
+            PayrollStatutoryService.Totals statutoryTotals = statutoryRules.createRunLines(actor.companyId(), runId, item,
+                    period, statutoryConfig, statutoryWages);
+            net = money(net.subtract(ruleTotals.employeeDeductions()).subtract(statutoryTotals.employeeDeductions()));
             if (net.signum() < 0) throw badRequest("Payroll deductions create negative net pay for " + employee.name() + ". Review the rule lines.");
             net = money(net.add(payrollExtras.applyBonusesToDraft(actor, payrollRun, item, period)));
             item.setNetPay(net); payrollRunItems.save(item);
@@ -698,11 +764,13 @@ class PayrollService {
                 money(wageComponentsBeforeLop.add(input.variableEarnings())), lopDeduction);
         PayrollDeductionRulesService.Totals ruleTotals = deductionRules.recalculateSnapshot(actor.companyId(), runId,
                 stored, YearMonth.of(run.periodYear(), run.periodMonth()), gross, gross.subtract(lopDeduction), statutoryWages);
+        PayrollStatutoryService.Totals statutoryTotals = statutoryRules.recalculateSnapshot(actor.companyId(), stored, statutoryWages);
         BigDecimal pt = professionalTax(settings, YearMonth.of(run.periodYear(), run.periodMonth()), gross.subtract(lopDeduction));
         BigDecimal lwfEmployee = current.lwfEmployee();
         BigDecimal employeeDeductions = current.recurringDeductions();
         BigDecimal totalDeductions = lopDeduction.add(pt).add(lwfEmployee).add(employeeDeductions)
                 .add(input.taxWithheld()).add(input.otherDeductions()).add(ruleTotals.employeeDeductions())
+                .add(statutoryTotals.employeeDeductions())
                 .subtract(adjustmentImpact(actor.companyId(), stored.getId()));
         BigDecimal net = money(gross.subtract(totalDeductions));
         if (net.signum() < 0) throw badRequest("Total deductions cannot exceed pay after loss-of-pay adjustment.");
@@ -725,9 +793,11 @@ class PayrollService {
         PayrollRunItemEntity stored = storedItem(actor.companyId(), runId, employeeId);
         if (payrollExtras.isManagedAdvanceRuleLine(actor.companyId(), lineId))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This deduction line follows the saved advance or loan installment schedule and cannot be manually changed.");
-        deductionRules.adjustLine(actor, runId, employeeId, lineId, input);
+        if (statutoryRules.ownsLine(actor.companyId(), runId, employeeId, lineId)) statutoryRules.adjustLine(actor, runId, employeeId, lineId, input);
+        else deductionRules.adjustLine(actor, runId, employeeId, lineId, input);
         PayrollDeductionRulesService.Totals totals = deductionRules.totals(actor.companyId(), stored.getId());
-        BigDecimal net = calculateNetAfterRuleDeductions(stored, totals.employeeDeductions());
+        PayrollStatutoryService.Totals statutoryTotals = statutoryRules.totals(actor.companyId(), stored.getId());
+        BigDecimal net = calculateNetAfterRuleDeductions(stored, totals.employeeDeductions().add(statutoryTotals.employeeDeductions()));
         if (net.signum() < 0) throw badRequest("This adjustment would make net pay negative. Reduce the employee deduction amount.");
         stored.setNetPay(net); payrollRunItems.save(stored);
         touchRun(actor.companyId(), runId);
@@ -842,6 +912,7 @@ class PayrollService {
             PayrollRunItemEntity copy = copyItem(oldItem, revised.getId(), now);
             payrollRunItems.save(copy);
             deductionRules.copyRunLines(actor.companyId(), oldItem.getId(), revised.getId(), copy.getId());
+            statutoryRules.copyRunLines(actor.companyId(), oldItem.getId(), revised.getId(), copy.getId());
             for (PayrollAdjustmentEntity oldAdjustment : payrollAdjustments.findAllByCompanyIdAndRunItemIdOrderByCreatedAtAsc(actor.companyId(), oldItem.getId())) {
                 PayrollAdjustmentEntity adjustment = new PayrollAdjustmentEntity();
                 adjustment.setId(UUID.randomUUID().toString()); adjustment.setCompanyId(actor.companyId());
@@ -1283,17 +1354,41 @@ class PayrollService {
 
     private Settings loadSettings(String companyId) {
         PayrollSettingsEntity settings = payrollSettings.findById(companyId).orElseThrow(() -> notFound("Payroll settings not found."));
+        long activeHeadcount = accounts.findAllByCompanyId(companyId).stream()
+                .filter(person -> List.of("MANAGER", "EMPLOYEE").contains(person.getRole()))
+                .filter(person -> List.of("ACTIVE", "ON_LEAVE").contains(person.getEmploymentStatus())).count();
         return new Settings(settings.getLegalName(), settings.getStateCode(), settings.getCurrency(), settings.getLopDayDivisor(),
                 Boolean.TRUE.equals(settings.getPtEnabled()), settings.getPtSalaryThreshold(), settings.getPtMonthlyAmount(),
                 settings.getPtFebruaryAmount(), Boolean.TRUE.equals(settings.getLwfEnabled()), settings.getLwfEmployeeAmount(),
                 settings.getLwfEmployerAmount(), settings.getLwfDeductionMonth() == null ? 12 : settings.getLwfDeductionMonth(),
                 settings.getEmployeeDeductionWarningPercent() == null ? new BigDecimal("50") : settings.getEmployeeDeductionWarningPercent(),
-                settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS : settings.getStatutoryRoundingMode(),
+                settings.getStatutoryRoundingMode() == null ? StatutoryPayrollRules.DEFAULT_ROUNDING_MODE : settings.getStatutoryRoundingMode(),
                 settings.getCompanyPan(), settings.getCompanyTan(), settings.getRegisteredAddress(),
                 settings.getPfEstablishmentCode(), settings.getEsiCode(),
                 Boolean.TRUE.equals(settings.getOwnerSalaryEnabled()), settings.getOwnerSalaryStartDate(),
                 settings.getLeaveEncashmentBasis() == null ? "BASIC" : settings.getLeaveEncashmentBasis(),
-                settings.getFormerEmployeeReadOnlyDays() == null ? 90 : settings.getFormerEmployeeReadOnlyDays());
+                settings.getFormerEmployeeReadOnlyDays() == null ? 90 : settings.getFormerEmployeeReadOnlyDays(),
+                settings.getEsiEnabled() == null ? activeHeadcount >= 10 : settings.getEsiEnabled(),
+                settings.getEsiEmployeeRate() == null ? StatutoryPayrollRules.ESI_EMPLOYEE_RATE : settings.getEsiEmployeeRate(),
+                settings.getEsiEmployerRate() == null ? StatutoryPayrollRules.ESI_EMPLOYER_RATE : settings.getEsiEmployerRate(),
+                settings.getEsiWageCeiling() == null ? StatutoryPayrollRules.ESI_MONTHLY_WAGE_CEILING : settings.getEsiWageCeiling(),
+                settings.getEsiDisabledPersonCeiling() == null ? StatutoryPayrollRules.ESI_DISABLED_PERSON_WAGE_CEILING : settings.getEsiDisabledPersonCeiling(),
+                settings.getEsiDailyWageExemption() == null ? StatutoryPayrollRules.ESI_DAILY_WAGE_EXEMPTION : settings.getEsiDailyWageExemption(),
+                settings.getPfEnabled() == null ? activeHeadcount >= 20 : settings.getPfEnabled(),
+                settings.getPfEmployeeRate() == null ? StatutoryPayrollRules.PF_EMPLOYEE_RATE : settings.getPfEmployeeRate(),
+                settings.getPfEmployerRate() == null ? StatutoryPayrollRules.PF_EMPLOYER_RATE : settings.getPfEmployerRate(),
+                settings.getPfEpsRate() == null ? StatutoryPayrollRules.PF_EPS_RATE : settings.getPfEpsRate(),
+                settings.getPfWageCeiling(),
+                settings.getPfEdliRate() == null ? StatutoryPayrollRules.PF_EDLI_RATE : settings.getPfEdliRate(),
+                settings.getPfAdminRate() == null ? StatutoryPayrollRules.PF_ADMIN_RATE : settings.getPfAdminRate());
+    }
+
+    private PayrollSettingsEntity statutorySettings(String companyId, Settings config) {
+        PayrollSettingsEntity settings = payrollSettings.findById(companyId)
+                .orElseThrow(() -> notFound("Payroll settings not found."));
+        settings.setEsiEnabled(config.esiEnabled());
+        settings.setPfEnabled(config.pfEnabled());
+        return settings;
     }
 
     private void ensureSettings(String companyId) {
@@ -1312,10 +1407,20 @@ class PayrollService {
             settings.setLwfEmployerAmount(new BigDecimal("100"));
             settings.setLwfDeductionMonth(12);
             settings.setEmployeeDeductionWarningPercent(new BigDecimal("50"));
-            settings.setStatutoryRoundingMode(StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS);
+            settings.setStatutoryRoundingMode(StatutoryPayrollRules.DEFAULT_ROUNDING_MODE);
             settings.setOwnerSalaryEnabled(false);
             settings.setLeaveEncashmentBasis("BASIC");
             settings.setFormerEmployeeReadOnlyDays(90);
+            settings.setEsiEmployeeRate(StatutoryPayrollRules.ESI_EMPLOYEE_RATE);
+            settings.setEsiEmployerRate(StatutoryPayrollRules.ESI_EMPLOYER_RATE);
+            settings.setEsiWageCeiling(StatutoryPayrollRules.ESI_MONTHLY_WAGE_CEILING);
+            settings.setEsiDisabledPersonCeiling(StatutoryPayrollRules.ESI_DISABLED_PERSON_WAGE_CEILING);
+            settings.setEsiDailyWageExemption(StatutoryPayrollRules.ESI_DAILY_WAGE_EXEMPTION);
+            settings.setPfEmployeeRate(StatutoryPayrollRules.PF_EMPLOYEE_RATE);
+            settings.setPfEmployerRate(StatutoryPayrollRules.PF_EMPLOYER_RATE);
+            settings.setPfEpsRate(StatutoryPayrollRules.PF_EPS_RATE);
+            settings.setPfEdliRate(StatutoryPayrollRules.PF_EDLI_RATE);
+            settings.setPfAdminRate(StatutoryPayrollRules.PF_ADMIN_RATE);
             settings.setUpdatedAt(OffsetDateTime.now());
             payrollSettings.save(settings);
         }
@@ -1449,12 +1554,13 @@ class PayrollService {
 
     private PayrollItem toItem(PayrollRunItemEntity item) {
         PayrollDeductionRulesService.Totals totals = deductionRules.totals(item.getCompanyId(), item.getId());
+        PayrollStatutoryService.Totals statutoryTotals = statutoryRules.totals(item.getCompanyId(), item.getId());
         BigDecimal threshold = payrollSettings.findById(item.getCompanyId())
                 .map(PayrollSettingsEntity::getEmployeeDeductionWarningPercent).orElse(new BigDecimal("50"));
         BigDecimal grossEarned = zeroIfNull(item.getGrossPay()).subtract(zeroIfNull(item.getLopDeduction())).max(BigDecimal.ZERO);
         BigDecimal otherEmployeeDeductions = zeroIfNull(item.getProfessionalTax()).add(zeroIfNull(item.getLwfEmployee()))
                 .add(zeroIfNull(item.getRecurringDeductions())).add(zeroIfNull(item.getTaxWithheld()))
-                .add(zeroIfNull(item.getOtherDeductions())).add(totals.employeeDeductions())
+                .add(zeroIfNull(item.getOtherDeductions())).add(totals.employeeDeductions()).add(statutoryTotals.employeeDeductions())
                 .add(adjustmentImpact(item.getCompanyId(), item.getId()).negate().max(BigDecimal.ZERO));
         boolean overLimit = grossEarned.signum() > 0 && otherEmployeeDeductions.multiply(new BigDecimal("100"))
                 .compareTo(grossEarned.multiply(zeroIfNull(threshold))) > 0;
@@ -1465,9 +1571,23 @@ class PayrollService {
                 item.getRecurringEarnings(), item.getVariableEarnings(), item.getLopDays(), item.getLopDeduction(),
                 item.getProfessionalTax(), item.getLwfEmployee(), item.getRecurringDeductions(), item.getTaxWithheld(),
                 item.getOtherDeductions(), item.getEmployerContributions(), item.getGrossPay(), item.getStatutoryWages(),
-                totals.employeeDeductions(), totals.employerContributions(), deductionRules.deductions(item.getCompanyId(), item.getId()),
-                deductionRules.employerContributions(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
+                totals.employeeDeductions().add(statutoryTotals.employeeDeductions()),
+                totals.employerContributions().add(statutoryTotals.employerContributions()),
+                employeeDeductionLines(item.getCompanyId(), item.getId()), employerContributionLines(item.getCompanyId(), item.getId()),
+                adjustmentLines(item.getCompanyId(), item),
                 overLimit, item.getNetPay(), item.getNotes(), minimumWage, wageEarnings, minimumWageWarning);
+    }
+
+    private List<PayrollDeductionRulesService.LineView> employeeDeductionLines(String companyId, String itemId) {
+        java.util.ArrayList<PayrollDeductionRulesService.LineView> result = new java.util.ArrayList<>(deductionRules.deductions(companyId, itemId));
+        result.addAll(statutoryRules.deductions(companyId, itemId));
+        return List.copyOf(result);
+    }
+
+    private List<PayrollDeductionRulesService.LineView> employerContributionLines(String companyId, String itemId) {
+        java.util.ArrayList<PayrollDeductionRulesService.LineView> result = new java.util.ArrayList<>(deductionRules.employerContributions(companyId, itemId));
+        result.addAll(statutoryRules.employerContributions(companyId, itemId));
+        return List.copyOf(result);
     }
 
     private BigDecimal calculateNetAfterRuleDeductions(PayrollRunItemEntity item, BigDecimal ruleDeductions) {
@@ -1609,8 +1729,8 @@ class PayrollService {
                 item.getStatutoryWages(),
                 item.getLopDays(), item.getLopDeduction(), item.getProfessionalTax(), item.getLwfEmployee(),
                 item.getRecurringDeductions(), item.getTaxWithheld(), item.getOtherDeductions(), item.getNetPay(),
-                item.getEmployerContributions(), deductionRules.deductions(item.getCompanyId(), item.getId()),
-                deductionRules.employerContributions(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
+                item.getEmployerContributions(), employeeDeductionLines(item.getCompanyId(), item.getId()),
+                employerContributionLines(item.getCompanyId(), item.getId()), adjustmentLines(item.getCompanyId(), item),
                 run.getPaidAt(), run.getStatus(), run.getRevision() == null ? 1 : run.getRevision(),
                 run.getRevisionDate(), run.getRevisionReason());
     }
@@ -1654,6 +1774,17 @@ class PayrollService {
     private static BigDecimal nonNegative(BigDecimal amount, String label) {
         if (amount == null || amount.signum() < 0 || amount.scale() > 2) throw badRequest("Enter a valid " + label + ".");
         return money(amount);
+    }
+
+    private static BigDecimal positive(BigDecimal amount, String label) {
+        if (amount == null || amount.signum() <= 0 || amount.scale() > 2) throw badRequest("Enter a valid " + label + ".");
+        return amount.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal percentage(BigDecimal amount, String label) {
+        if (amount == null || amount.signum() < 0 || amount.compareTo(new BigDecimal("100")) > 0 || amount.scale() > 4)
+            throw badRequest("Enter a " + label + " between 0 and 100 with up to four decimals.");
+        return amount;
     }
 
     private static String clean(String value, int max) {

@@ -107,6 +107,7 @@ class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/people/*/payroll-details").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
             .requestMatchers(HttpMethod.POST, "/api/people/*/payroll-details/reveal").hasAnyRole("COMPANY_ADMIN", "MANAGER", "EMPLOYEE")
             .requestMatchers(HttpMethod.PUT, "/api/people/*/payroll-details").hasRole("COMPANY_ADMIN")
+            .requestMatchers(HttpMethod.PATCH, "/api/people/*/payroll-details/statutory-settings").hasRole("COMPANY_ADMIN")
             .requestMatchers(HttpMethod.POST, "/api/people/*/payroll-details/change-request").hasAnyRole("MANAGER", "EMPLOYEE")
             .requestMatchers(HttpMethod.GET, "/api/bank-details/change-requests").hasRole("COMPANY_ADMIN")
             .requestMatchers(HttpMethod.POST, "/api/bank-details/change-requests/*/reveal").hasRole("COMPANY_ADMIN")

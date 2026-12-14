@@ -71,6 +71,7 @@ class PayrollDeductionRulesService {
         requireOwner(actor);
         return rules.findAllByCompanyIdOrderByCreatedAtDesc(actor.companyId()).stream()
                 .filter(rule -> !"PAYLUME_ADVANCE".equals(rule.getStatutoryCode()))
+                .filter(rule -> !isEsi(rule))
                 .map(rule -> view(actor.companyId(), rule)).toList();
     }
 
@@ -191,8 +192,9 @@ class PayrollDeductionRulesService {
                 .stream().filter(row -> item.getEmployeeId().equals(row.getEmployeeId()))
                 .forEach(row -> employeeAssignments.put(row.getRuleId(), row));
         for (PayrollDeductionRuleEntity rule : active) {
+            // ESI is now calculated from company statutory settings and the contribution-period snapshot.
+            if (isEsi(rule)) continue;
             if (!inWindow(rule, period) || !applies(rule, employeeAssignments.get(rule.getId()))) continue;
-            if (isEsi(rule) && statutoryWages.compareTo(StatutoryPayrollRules.ESI_MONTHLY_WAGE_CEILING) > 0) continue;
             BigDecimal base = base(rule.getBasedOn(), item.getBaseSalary(), grossBeforeLop, grossEarned, statutoryWages);
             String roundingMode = isEsi(rule) ? statutoryRoundingMode : StatutoryPayrollRules.ROUND_HALF_UP_2_DECIMALS;
             BigDecimal amount = calculate(rule.getValueType(), rule.getValue(), base, rule.getMaxCap(),
@@ -372,13 +374,8 @@ class PayrollDeductionRulesService {
         Boolean prorate = input.prorateFixed() != null && input.prorateFixed();
         if ("percentage".equals(valueType)) prorate = false;
         if (StatutoryPayrollRules.rate(code) != null) {
-            String expectedCategory = StatutoryPayrollRules.ESI_EMPLOYEE.equals(code) ? "employee_deduction" : "employer_contribution";
-            if (!"statutory_preset".equals(kind) || !expectedCategory.equals(category) || !"percentage".equals(valueType)
-                    || !"statutory_wages".equals(basedOn)) throw badRequest("ESI presets require their locked category and statutory-wage base.");
-            if (!"all_employees".equals(appliesTo)) throw badRequest("ESI presets must apply to all employees. Record any employee-specific exclusion with a reason.");
-            if (!allowRateOverride && input.value().compareTo(StatutoryPayrollRules.rate(code)) != 0)
-                throw badRequest("Create the ESI preset at its configured rate; an Owner can override it later with a reason.");
-        } else if ("statutory_preset".equals(kind)) throw badRequest("Choose a supported statutory preset. PF and TDS are manual rules for now.");
+            throw badRequest("ESI is calculated from Payroll settings now. Change ESI applicability or rates in Payroll settings; employee exclusions need a reason in the employee’s payroll details.");
+        } else if ("statutory_preset".equals(kind)) throw badRequest("Automatic ESI and PF contributions come from Payroll settings; use custom rules for other deductions.");
         return new NormalizedRule(name, category, kind, valueType, input.value(), basedOn, appliesTo, employeeIds,
                 start, end, cap, prorate, code);
     }

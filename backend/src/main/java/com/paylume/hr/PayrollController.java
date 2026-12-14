@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.List;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -43,13 +45,29 @@ class PayrollController {
                            @Size(max = 500) String registeredAddress, @Size(max = 40) String pfEstablishmentCode,
                            @Size(max = 40) String esiCode, Boolean ownerSalaryEnabled,
                            LocalDate ownerSalaryStartDate, String leaveEncashmentBasis,
-                           @Min(0) @Max(365) Integer formerEmployeeReadOnlyDays) {
+                           @Min(0) @Max(365) Integer formerEmployeeReadOnlyDays, Boolean esiEnabled,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal esiEmployeeRate,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal esiEmployerRate,
+                           @NotNull @DecimalMin("1.0") BigDecimal esiWageCeiling,
+                           @NotNull @DecimalMin("1.0") BigDecimal esiDisabledPersonCeiling,
+                           @NotNull @DecimalMin("0.0") BigDecimal esiDailyWageExemption,
+                           Boolean pfEnabled,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal pfEmployeeRate,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal pfEmployerRate,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal pfEpsRate,
+                           @DecimalMin("1.0") BigDecimal pfWageCeiling,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal pfEdliRate,
+                           @NotNull @DecimalMin("0.0") @DecimalMax("100.0") BigDecimal pfAdminRate,
+                           @Size(max = 500) String statutoryChangeReason) {
         PayrollService.SettingsInput toInput() {
             return new PayrollService.SettingsInput(legalName, stateCode, currency, lopDayDivisor, ptEnabled,
                     ptSalaryThreshold, ptMonthlyAmount, ptFebruaryAmount, lwfEnabled, lwfEmployeeAmount,
                     lwfEmployerAmount, lwfDeductionMonth, employeeDeductionWarningPercent, statutoryRoundingMode,
                     companyPan, companyTan, registeredAddress, pfEstablishmentCode, esiCode,
-                    ownerSalaryEnabled, ownerSalaryStartDate, leaveEncashmentBasis, formerEmployeeReadOnlyDays);
+                    ownerSalaryEnabled, ownerSalaryStartDate, leaveEncashmentBasis, formerEmployeeReadOnlyDays,
+                    esiEnabled, esiEmployeeRate, esiEmployerRate, esiWageCeiling, esiDisabledPersonCeiling, esiDailyWageExemption,
+                    pfEnabled, pfEmployeeRate, pfEmployerRate, pfEpsRate, pfWageCeiling, pfEdliRate, pfAdminRate,
+                    statutoryChangeReason);
         }
     }
     record ComponentRequest(@Size(max = 100) String name, String componentType,
@@ -87,6 +105,7 @@ class PayrollController {
     record MinimumWageRequest(@NotNull @DecimalMin(value = "0.01") BigDecimal minimumMonthlyWage) {}
 
     private final PayrollService payroll;
+    private final PayrollStatutoryService statutory;
     private final HrService hr;
     private final CompanyWorkScheduleService workSchedules;
     private final PayrollDeductionRulesService deductionRules;
@@ -94,10 +113,11 @@ class PayrollController {
     private final PayrollExtrasService payrollExtras;
     private final EmployeeMinimumWageService minimumWages;
 
-    PayrollController(PayrollService payroll, HrService hr, CompanyWorkScheduleService workSchedules,
+    PayrollController(PayrollService payroll, PayrollStatutoryService statutory, HrService hr, CompanyWorkScheduleService workSchedules,
                       PayrollDeductionRulesService deductionRules, FullFinalSettlementService settlements,
                       PayrollExtrasService payrollExtras, EmployeeMinimumWageService minimumWages) {
         this.payroll = payroll;
+        this.statutory = statutory;
         this.hr = hr;
         this.workSchedules = workSchedules;
         this.deductionRules = deductionRules;
@@ -337,6 +357,14 @@ class PayrollController {
     @GetMapping("/payroll/runs/{runId}/items")
     List<PayrollService.PayrollItem> items(Principal principal, @PathVariable String runId) {
         return payroll.runItems(me(principal), runId);
+    }
+
+    @GetMapping("/payroll/runs/{runId}/statutory-report.csv")
+    ResponseEntity<byte[]> statutoryReport(Principal principal, @PathVariable String runId, @RequestParam String type) {
+        PayrollStatutoryService.ExportFile file = statutory.report(me(principal), runId, type);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.filename() + "\"")
+                .body(file.content());
     }
 
     @PatchMapping("/payroll/runs/{runId}/items/{employeeId}")

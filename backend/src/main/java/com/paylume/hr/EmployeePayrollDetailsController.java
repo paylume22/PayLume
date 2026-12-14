@@ -28,6 +28,9 @@ class EmployeePayrollDetailsController {
         }
     }
     record ReviewRequest(@NotNull Boolean approved, @Size(max = 500) String note) {}
+    record StatutorySettingsRequest(@NotNull Boolean pfOnActualWages, @NotNull Boolean esiExcluded,
+                                   @NotNull Boolean esiDisabledPerson,
+                                   @Size(max = 500) String esiExclusionReason) {}
 
     private final HrService hr;
     private final EmployeePayrollDetailsService payrollDetails;
@@ -53,6 +56,14 @@ class EmployeePayrollDetailsController {
     EmployeePayrollDetailsService.DetailsView update(Principal principal, @PathVariable String employeeId,
             @Valid @RequestBody DetailsRequest input) {
         return payrollDetails.updateDirectly(me(principal), employeeId, input.toInput());
+    }
+
+    @PatchMapping("/people/{employeeId}/payroll-details/statutory-settings")
+    EmployeePayrollDetailsService.DetailsView updateStatutorySettings(Principal principal, @PathVariable String employeeId,
+            @Valid @RequestBody StatutorySettingsRequest input) {
+        return payrollDetails.updateStatutorySettings(me(principal), employeeId,
+                new EmployeePayrollDetailsService.StatutorySettingsInput(input.pfOnActualWages(), input.esiExcluded(),
+                        input.esiDisabledPerson(), input.esiExclusionReason()));
     }
 
     @PostMapping("/people/{employeeId}/payroll-details/change-request")

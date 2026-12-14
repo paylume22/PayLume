@@ -28,6 +28,10 @@ public class EmployeePayrollDetailsEntity {
     private String uan;
     @JdbcColumn("esi_ip_number")
     private String esiIpNumber;
+    @JdbcColumn("pf_on_actual_wages") private Boolean pfOnActualWages;
+    @JdbcColumn("esi_excluded") private Boolean esiExcluded;
+    @JdbcColumn("esi_exclusion_reason") private String esiExclusionReason;
+    @JdbcColumn("esi_disabled_person") private Boolean esiDisabledPerson;
     @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
@@ -51,6 +55,14 @@ public class EmployeePayrollDetailsEntity {
     public void setUan(String uan) { this.uan = uan; }
     public String getEsiIpNumber() { return esiIpNumber; }
     public void setEsiIpNumber(String esiIpNumber) { this.esiIpNumber = esiIpNumber; }
+    public Boolean getPfOnActualWages() { return pfOnActualWages; }
+    public void setPfOnActualWages(Boolean pfOnActualWages) { this.pfOnActualWages = pfOnActualWages; }
+    public Boolean getEsiExcluded() { return esiExcluded; }
+    public void setEsiExcluded(Boolean esiExcluded) { this.esiExcluded = esiExcluded; }
+    public String getEsiExclusionReason() { return esiExclusionReason; }
+    public void setEsiExclusionReason(String esiExclusionReason) { this.esiExclusionReason = esiExclusionReason; }
+    public Boolean getEsiDisabledPerson() { return esiDisabledPerson; }
+    public void setEsiDisabledPerson(Boolean esiDisabledPerson) { this.esiDisabledPerson = esiDisabledPerson; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
 }

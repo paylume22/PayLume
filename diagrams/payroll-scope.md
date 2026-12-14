@@ -5,6 +5,8 @@ flowchart TD
     SETTINGS["Company payroll settings<br/>Legal details, currency, LOP divisor,<br/>PT and optional LWF configuration"] --> RUN["Create monthly payroll draft"]
     SALARY["Effective-dated salary and pay components"] --> RUN
     LEAVE["Approved leave linked to attendance"] --> ATT["Record and confirm attendance"]
+    BATCH["Manager or Owner enters a team's daily attendance together"] --> ATT
+    SELF["Employee records own attendance"] --> ATT
     ATT --> READY["Owner checks unconfirmed attendance"]
     READY -->|All confirmed| RUN
     READY -->|Acknowledge warning| RUN
@@ -24,6 +26,7 @@ flowchart TD
 ## Attendance rules
 
 - Attendance statuses are present, absent, half day, paid leave, unpaid leave, holiday, and weekly off.
+- A Manager or Owner can enter attendance for the team together for one selected date; employees can still record their own attendance. Managers can only batch their direct reports.
 - The Company Owner configures weekly-off days (Sunday by default); the setting is used when leave and loss-of-pay determine working days.
 - Employees can edit their own attendance only for today or earlier while the month is open. Managers can edit and confirm direct reports. The Company Owner can manage company attendance.
 - A monthly attendance period is open, confirmed, or locked. Before draft creation, the Owner sees unconfirmed people and can acknowledge the warning to continue. Creating the draft locks that attendance month.
@@ -32,10 +35,10 @@ flowchart TD
 
 ## Payroll capabilities and boundaries
 
-Monthly drafts combine effective-dated salary, recurring and variable pay components, loss-of-pay, configured professional tax and optional Labour Welfare Fund, rule-based deductions or contributions, bonus, and advance or loan recovery lines. The app can show a Karnataka minimum-wage warning when configured minimum wages exceed recorded wage earnings.
+Monthly drafts combine effective-dated salary, recurring and variable pay components, loss-of-pay, configured professional tax and optional Labour Welfare Fund, rule-based deductions or contributions, bonus, and advance or loan recovery lines. When enabled, the draft adds named ESI employee and employer contributions and PF employee, employer EPF/EPS, EDLI, and administration lines from the saved company and employee settings. It snapshots the applied rates, wage base, caps, rounding, and amounts with the draft. The Owner can adjust a line with a reason and download ESI or PF CSV summaries after approval. The PF ceiling must be entered before PF can be enabled. Confirm statutory settings with a CA. The app can show a Karnataka minimum-wage warning when configured minimum wages exceed recorded wage earnings.
 
 After a paid run, the Company Owner can create a correction draft. A correction does not rewrite the original paid payslip; the corrected run follows approval and paid steps. Offboarding creates a full and final settlement draft. The app includes a standalone gratuity calculator; eligibility and cap settings require qualified review.
 
 Employees and Managers can view their own paid payslips. Company logo branding is included when available; payslips can be printed or saved as PDF from the browser. The Company Owner can export a bank transfer CSV for an approved or paid run after required bank details are provided; the file does not execute a payment.
 
-PayLume prepares payroll data but does not submit statutory filings or remit payroll taxes. PF, ESI, income-tax calculations, statutory filing, and remittance are outside the current workflow. Attendance is recorded manually, not through biometric or geofenced clocks. Review Karnataka settings and legal calculations with a qualified payroll professional before use.
+PayLume prepares payroll data but does not submit statutory filings or remit contributions or taxes. Income-tax calculation and filing, ESI/PF filing and remittance, and actual bank disbursement are outside the current workflow. The bank CSV is a payment-preparation file; the Owner pays through the company's bank and records the run as paid. Attendance is entered manually, not through biometric or geofenced clocks. Review Karnataka settings and legal calculations with a qualified payroll professional before use.

@@ -59,6 +59,19 @@ public class PayrollSettingsEntity {
     private BigDecimal employeeDeductionWarningPercent;
     @JdbcColumn("statutory_rounding_mode")
     private String statutoryRoundingMode;
+    @JdbcColumn("esi_enabled") private Boolean esiEnabled;
+    @JdbcColumn("esi_employee_rate") private BigDecimal esiEmployeeRate;
+    @JdbcColumn("esi_employer_rate") private BigDecimal esiEmployerRate;
+    @JdbcColumn("esi_wage_ceiling") private BigDecimal esiWageCeiling;
+    @JdbcColumn("esi_disabled_person_ceiling") private BigDecimal esiDisabledPersonCeiling;
+    @JdbcColumn("esi_daily_wage_exemption") private BigDecimal esiDailyWageExemption;
+    @JdbcColumn("pf_enabled") private Boolean pfEnabled;
+    @JdbcColumn("pf_employee_rate") private BigDecimal pfEmployeeRate;
+    @JdbcColumn("pf_employer_rate") private BigDecimal pfEmployerRate;
+    @JdbcColumn("pf_eps_rate") private BigDecimal pfEpsRate;
+    @JdbcColumn("pf_wage_ceiling") private BigDecimal pfWageCeiling;
+    @JdbcColumn("pf_edli_rate") private BigDecimal pfEdliRate;
+    @JdbcColumn("pf_admin_rate") private BigDecimal pfAdminRate;
     @JdbcColumn("updated_at")
     private OffsetDateTime updatedAt;
 
@@ -112,6 +125,32 @@ public class PayrollSettingsEntity {
     public void setEmployeeDeductionWarningPercent(BigDecimal employeeDeductionWarningPercent) { this.employeeDeductionWarningPercent = employeeDeductionWarningPercent; }
     public String getStatutoryRoundingMode() { return statutoryRoundingMode; }
     public void setStatutoryRoundingMode(String statutoryRoundingMode) { this.statutoryRoundingMode = statutoryRoundingMode; }
+    public Boolean getEsiEnabled() { return esiEnabled; }
+    public void setEsiEnabled(Boolean esiEnabled) { this.esiEnabled = esiEnabled; }
+    public BigDecimal getEsiEmployeeRate() { return esiEmployeeRate; }
+    public void setEsiEmployeeRate(BigDecimal esiEmployeeRate) { this.esiEmployeeRate = esiEmployeeRate; }
+    public BigDecimal getEsiEmployerRate() { return esiEmployerRate; }
+    public void setEsiEmployerRate(BigDecimal esiEmployerRate) { this.esiEmployerRate = esiEmployerRate; }
+    public BigDecimal getEsiWageCeiling() { return esiWageCeiling; }
+    public void setEsiWageCeiling(BigDecimal esiWageCeiling) { this.esiWageCeiling = esiWageCeiling; }
+    public BigDecimal getEsiDisabledPersonCeiling() { return esiDisabledPersonCeiling; }
+    public void setEsiDisabledPersonCeiling(BigDecimal esiDisabledPersonCeiling) { this.esiDisabledPersonCeiling = esiDisabledPersonCeiling; }
+    public BigDecimal getEsiDailyWageExemption() { return esiDailyWageExemption; }
+    public void setEsiDailyWageExemption(BigDecimal esiDailyWageExemption) { this.esiDailyWageExemption = esiDailyWageExemption; }
+    public Boolean getPfEnabled() { return pfEnabled; }
+    public void setPfEnabled(Boolean pfEnabled) { this.pfEnabled = pfEnabled; }
+    public BigDecimal getPfEmployeeRate() { return pfEmployeeRate; }
+    public void setPfEmployeeRate(BigDecimal pfEmployeeRate) { this.pfEmployeeRate = pfEmployeeRate; }
+    public BigDecimal getPfEmployerRate() { return pfEmployerRate; }
+    public void setPfEmployerRate(BigDecimal pfEmployerRate) { this.pfEmployerRate = pfEmployerRate; }
+    public BigDecimal getPfEpsRate() { return pfEpsRate; }
+    public void setPfEpsRate(BigDecimal pfEpsRate) { this.pfEpsRate = pfEpsRate; }
+    public BigDecimal getPfWageCeiling() { return pfWageCeiling; }
+    public void setPfWageCeiling(BigDecimal pfWageCeiling) { this.pfWageCeiling = pfWageCeiling; }
+    public BigDecimal getPfEdliRate() { return pfEdliRate; }
+    public void setPfEdliRate(BigDecimal pfEdliRate) { this.pfEdliRate = pfEdliRate; }
+    public BigDecimal getPfAdminRate() { return pfAdminRate; }
+    public void setPfAdminRate(BigDecimal pfAdminRate) { this.pfAdminRate = pfAdminRate; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
 }

@@ -1048,6 +1048,20 @@ function BankDetailsPanel({ employeeId, employees = [], owner = false }) {
     } catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
+  async function saveStatutorySettings(event) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('')
+    const form = new FormData(event.currentTarget)
+    try {
+      const updated = await api(`/people/${selectedId}/payroll-details/statutory-settings`, { method: 'PATCH', body: {
+        pfOnActualWages: form.get('pfOnActualWages') === 'on',
+        esiExcluded: form.get('esiExcluded') === 'on',
+        esiDisabledPerson: form.get('esiDisabledPerson') === 'on',
+        esiExclusionReason: form.get('esiExclusionReason') || null,
+      } })
+      setDetails(updated); setMessage('Employee statutory settings saved.')
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
   async function revealRequest(requestId) {
     setError('')
     try { setRevealedRequestId(requestId); setRevealed(await api(`/bank-details/change-requests/${requestId}/reveal`, { method: 'POST', body: {} })) }
@@ -1095,6 +1109,15 @@ function BankDetailsPanel({ employeeId, employees = [], owner = false }) {
         </div>
         <button className="primary" disabled={busy}>{busy ? 'Saving…' : owner ? 'Save details' : 'Request changes'}</button>
       </form>
+      {owner && <form key={selectedId} className="panel-form" onSubmit={saveStatutorySettings}>
+        <h3>Statutory contribution settings</h3>
+        <label className="checkbox-line"><input type="checkbox" name="pfOnActualWages" defaultChecked={details.pfOnActualWages} /> Contribute PF on actual statutory wages instead of the configured ceiling</label>
+        <label className="checkbox-line"><input type="checkbox" name="esiExcluded" defaultChecked={details.esiExcluded} /> Exclude this employee from ESI</label>
+        <label className="checkbox-line"><input type="checkbox" name="esiDisabledPerson" defaultChecked={details.esiDisabledPerson} /> Employee qualifies for the configured ESI disability ceiling</label>
+        <Field label="Reason for ESI exclusion"><input name="esiExclusionReason" maxLength={500} defaultValue={details.esiExclusionReason || ''} placeholder="Required when ESI is excluded" /></Field>
+        {details.esiExcluded && <p className="feedback warning">ESI exclusion can lead to penalties. Confirm this employee’s coverage with your CA.</p>}
+        <button className="secondary" disabled={busy}>{busy ? 'Saving…' : 'Save statutory settings'}</button>
+      </form>}
     </>}
     {owner && <div className="panel-inset"><h3>Pending employee change requests</h3>
       {!requests.length && <p className="empty">No payroll detail changes are waiting for review.</p>}
@@ -1782,6 +1805,36 @@ function BankTransferPanel({ run }) {
   </Panel>
 }
 
+function StatutoryReportsPanel({ run, esiEnabled, pfEnabled }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  async function download(type) {
+    setBusy(type); setError('')
+    try {
+      const response = await fetch(`/api/payroll/runs/${run.id}/statutory-report.csv?type=${type}`, { cache: 'no-store' })
+      if (!response.ok) {
+        const details = await response.json().catch(() => ({}))
+        throw new Error(details.message || `Could not download the ${type} report.`)
+      }
+      const file = await response.blob()
+      const href = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = href; link.download = `paylume-${type.toLowerCase()}-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(href)
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy('') }
+  }
+  return <Panel title="Statutory contribution reports" description="Review calculated monthly amounts and download a CSV for your payroll filing workflow. PayLume does not submit statutory returns or remittances.">
+    {error && <p className="feedback error" role="alert">{error}</p>}
+    <div className="button-row">
+      <button className="secondary" disabled={!esiEnabled || Boolean(busy)} onClick={() => download('ESI')}>{busy === 'ESI' ? 'Preparing ESI…' : 'Download ESI report'}</button>
+      <button className="secondary" disabled={!pfEnabled || Boolean(busy)} onClick={() => download('PF')}>{busy === 'PF' ? 'Preparing PF…' : 'Download PF report'}</button>
+    </div>
+    {!esiEnabled && !pfEnabled && <p className="muted">Enable ESI or PF in Payroll settings to create statutory contribution lines and reports.</p>}
+    <p className="muted">The wage ceilings, rates, and exemptions are configurable assumptions. Confirm applicable coverage and values with your CA before relying on a report.</p>
+  </Panel>
+}
+
 function FullFinalSettlementPanel({ people, settlements = [], leaveEncashment = [], gratuityConfig, currency = 'INR', refresh }) {
   const [error, setError] = useState('')
   const [calculatorResult, setCalculatorResult] = useState(null)
@@ -2071,10 +2124,15 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
   async function saveSettings(event) {
     event.preventDefault()
     const body = Object.fromEntries(new FormData(event.currentTarget))
-    for (const key of ['ptEnabled','lwfEnabled','ownerSalaryEnabled']) body[key] = body[key] === 'true'
+    for (const key of ['ptEnabled','lwfEnabled','ownerSalaryEnabled','esiEnabled','pfEnabled']) body[key] = body[key] === 'true'
     body.ownerSalaryStartDate = body.ownerSalaryStartDate || null
-    for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth','employeeDeductionWarningPercent','formerEmployeeReadOnlyDays']) body[key] = Number(body[key])
-    try { await api('/payroll/settings', { method: 'PUT', body }); setError(''); refresh() }
+    for (const key of ['lopDayDivisor','ptSalaryThreshold','ptMonthlyAmount','ptFebruaryAmount','lwfEmployeeAmount','lwfEmployerAmount','lwfDeductionMonth','employeeDeductionWarningPercent','formerEmployeeReadOnlyDays','esiEmployeeRate','esiEmployerRate','esiWageCeiling','esiDisabledPersonCeiling','esiDailyWageExemption','pfEmployeeRate','pfEmployerRate','pfEpsRate','pfEdliRate','pfAdminRate']) body[key] = Number(body[key])
+    body.pfWageCeiling = body.pfWageCeiling ? Number(body.pfWageCeiling) : null
+    try {
+      await api('/payroll/settings', { method: 'PUT', body })
+      event.currentTarget.elements.namedItem('statutoryChangeReason').value = ''
+      setError(''); refresh()
+    }
     catch (failure) { setError(failure.message) }
   }
   async function createRun(event) {
@@ -2132,7 +2190,21 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
         <Field label="LWF deduction month"><select name="lwfDeductionMonth" defaultValue={String(config.lwfDeductionMonth)}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2020, index).toLocaleString(undefined, { month: 'long' })}</option>)}</select></Field>
         <Field label="Deduction warning threshold (% of earned pay)"><input name="employeeDeductionWarningPercent" type="number" min="0" max="100" step="0.01" defaultValue={config.employeeDeductionWarningPercent ?? 50} required /></Field>
         <Field label="Statutory rule rounding (confirm with CA)"><select name="statutoryRoundingMode" defaultValue={config.statutoryRoundingMode || 'HALF_UP_2_DECIMALS'}><option value="HALF_UP_2_DECIMALS">2 decimals, half up</option><option value="CEILING_RUPEE">Round up to whole rupee</option></select></Field>
-      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">Leave encashment uses the loss-of-pay divisor as its per-day rate divisor. Former employees can view only paid payslips and paid full and final settlements for the configured period, then sign-in is disabled.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+        <Field label="ESI applies to this company"><select name="esiEnabled" defaultValue={String(Boolean(config.esiEnabled))}><option value="true">Enabled</option><option value="false">Disabled</option></select></Field>
+        <Field label="PF applies to this company"><select name="pfEnabled" defaultValue={String(Boolean(config.pfEnabled))}><option value="true">Enabled</option><option value="false">Disabled</option></select></Field>
+        <Field label="Reason for changing ESI/PF applicability"><input name="statutoryChangeReason" maxLength="500" placeholder="Required only when enabling or disabling ESI/PF" /></Field>
+        <Field label="ESI employee rate (%)"><input name="esiEmployeeRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.esiEmployeeRate ?? 0.75} required /></Field>
+        <Field label="ESI employer rate (%)"><input name="esiEmployerRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.esiEmployerRate ?? 3.25} required /></Field>
+        <Field label="ESI monthly wage ceiling (₹)"><input name="esiWageCeiling" type="number" min="1" step="0.01" defaultValue={config.esiWageCeiling ?? 21000} required /></Field>
+        <Field label="ESI ceiling for eligible employees with disabilities (₹)"><input name="esiDisabledPersonCeiling" type="number" min="1" step="0.01" defaultValue={config.esiDisabledPersonCeiling ?? 25000} required /></Field>
+        <Field label="ESI employee-share daily exemption (₹)"><input name="esiDailyWageExemption" type="number" min="0" step="0.01" defaultValue={config.esiDailyWageExemption ?? 176} required /></Field>
+        <Field label="PF wage ceiling (₹ · confirm with CA)"><input name="pfWageCeiling" type="number" min="1" step="0.01" defaultValue={config.pfWageCeiling || ''} placeholder="Required before enabling PF" /></Field>
+        <Field label="PF employee rate (%)"><input name="pfEmployeeRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEmployeeRate ?? 12} required /></Field>
+        <Field label="PF employer rate (%)"><input name="pfEmployerRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEmployerRate ?? 12} required /></Field>
+        <Field label="Employer EPS rate (%)"><input name="pfEpsRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEpsRate ?? 8.33} required /></Field>
+        <Field label="Employer EDLI rate (%)"><input name="pfEdliRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEdliRate ?? 0.5} required /></Field>
+        <Field label="PF administration rate (%)"><input name="pfAdminRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfAdminRate ?? 0.5} required /></Field>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">ESI defaults on at 10 employees and PF at 20 employees; the Company Owner can change either setting. A reason is required when changing applicability. Excluding an eligible employee from ESI also requires a reason on that employee’s payroll details. Statutory rates, coverage, wage ceilings, exemptions, and rounding need CA confirmation.</p><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">Leave encashment uses the loss-of-pay divisor as its per-day rate divisor. Former employees can view only paid payslips and paid full and final settlements for the configured period, then sign-in is disabled.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
     {config.ownerSalaryEnabled && user && <SalaryRevisionPanel employee={{ id: user.id, name: user.name }}
       profile={{ salaryAmount: ownerRevisions[0]?.monthlyAmount ?? null, salaryCurrency: config.currency || 'INR', payFrequency: 'MONTHLY' }}
@@ -2170,7 +2242,10 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
         <button className="primary" type="submit" disabled={!readiness || readiness.missingSalary?.length > 0 || (readiness.unconfirmed.length > 0 && !acknowledgeUnconfirmed)}>Prepare draft</button></form>
     </Panel>
     <Panel title="Payroll history"><Table headings={['Period','Revision','Employees','Gross','Net','Status','Attendance','Deduction warning','Actions']} empty="No payroll runs yet." rows={runs.map((run) => ({ id: run.id, cells: [new Date(run.periodYear, run.periodMonth - 1).toLocaleString(undefined, { month: 'long', year: 'numeric' }), `${run.revision || 1}${run.revision > 1 && run.revisionDate ? ` · ${formatDate(run.revisionDate)}` : ''}`, run.employeeCount, `${run.currency} ${Number(run.grossTotal).toFixed(2)}`, `${run.currency} ${Number(run.netTotal).toFixed(2)}`, <span className={`status ${run.status.toLowerCase()}`}>{statusLabel(run.status)}</span>, run.needsRecalculation ? 'Needs recalculation' : '—', run.deductionWarningCount > 0 ? <span className="feedback warning">{run.deductionWarningCount} employee(s) over threshold</span> : '—', <><button className="text-button" onClick={() => setSelectedRun(run.id)}>{selectedRun === run.id ? 'Selected' : 'Review'}</button>{run.status === 'DRAFT' && run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'recalculate')}>Recalculate</button>}{run.status === 'DRAFT' && !run.needsRecalculation && <button className="text-button" onClick={() => transition(run, 'approve')}>Approve</button>}{run.status === 'APPROVED' && <button className="text-button" onClick={() => transition(run, 'paid')}>Mark paid</button>}</>] }))} /></Panel>
-    {selectedRunPeriod && ['APPROVED', 'PAID'].includes(selectedRunStatus) && <BankTransferPanel run={selectedRunPeriod} />}
+    {selectedRunPeriod && ['APPROVED', 'PAID'].includes(selectedRunStatus) && <>
+      <BankTransferPanel run={selectedRunPeriod} />
+      <StatutoryReportsPanel run={selectedRunPeriod} esiEnabled={config.esiEnabled} pfEnabled={config.pfEnabled} />
+    </>}
     {selectedRun && <Panel title="Review payroll details" description={selectedRunStatus === 'PAID' ? 'This run is paid. You can open a reasoned correction revision; the original payslips remain in history.' : 'Adjust variable pay, loss-of-pay days, tax withholding, and other deductions before approval.'}>
       {selectedRunStatus === 'PAID' && <ActionForm className="panel-form" button="Open correction revision" onSave={(body) => api(`/payroll/runs/${selectedRun}/reopen`, { method: 'POST', body: { reason: body.reason } })} onSuccess={(revised) => { setSelectedRun(revised.id); refresh() }} successMessage="A new draft revision was created from the paid payroll snapshot.">
         <p className="muted">A new draft copies the original payroll calculation so you can make the correction. The previous payslip stays available and is marked superseded after the revision is paid.</p><Field label="Reason for correction"><input name="reason" maxLength="500" required placeholder="Explain what must be corrected" /></Field>
@@ -2204,7 +2279,6 @@ function blankPayrollRule() {
 
 function PayrollRulesPanel({ people }) {
   const [rules, setRules] = useState([])
-  const [presets, setPresets] = useState(null)
   const [form, setForm] = useState(blankPayrollRule)
   const [editingId, setEditingId] = useState('')
   const [selectedRuleId, setSelectedRuleId] = useState('')
@@ -2220,16 +2294,13 @@ function PayrollRulesPanel({ people }) {
   useEffect(() => { loadRules() }, [])
   async function loadRules() {
     try {
-      const [ruleRows, presetValues] = await Promise.all([api('/payroll/rules'), api('/payroll/rule-presets')])
-      setRules(ruleRows); setPresets(presetValues); setError('')
+      const ruleRows = await api('/payroll/rules')
+      setRules(ruleRows); setError('')
     }
     catch (failure) { setError(failure.message) }
   }
   function prefill(template) {
     const formValue = blankPayrollRule()
-    if (template === 'esiEmployee') Object.assign(formValue, { name: 'ESI employee contribution', category: 'employee_deduction', kind: 'statutory_preset', valueType: 'percentage', value: String(presets.esiEmployeeRate), basedOn: 'statutory_wages', statutoryCode: 'ESI_EMPLOYEE' })
-    if (template === 'esiEmployer') Object.assign(formValue, { name: 'ESI employer contribution', category: 'employer_contribution', kind: 'statutory_preset', valueType: 'percentage', value: String(presets.esiEmployerRate), basedOn: 'statutory_wages', statutoryCode: 'ESI_EMPLOYER' })
-    if (template === 'pf') Object.assign(formValue, { name: 'Voluntary PF', category: 'employee_deduction', valueType: 'percentage', basedOn: 'basic', value: '' })
     if (template === 'tds') Object.assign(formValue, { name: 'TDS (manual)', category: 'employee_deduction', valueType: 'fixed', value: '', appliesTo: 'selected_employees' })
     setEditingId(''); setForm(formValue); setMessage(''); setError('')
   }
@@ -2285,11 +2356,8 @@ function PayrollRulesPanel({ people }) {
   const updateForm = (key, value) => setForm((current) => ({ ...current, [key]: value }))
   return <Panel title="Payroll deduction rules" description="Set up recurring employee deductions and employer contributions. Rule changes are saved to the Company Owner audit history.">
     {error && <p className="feedback error" role="alert">{error}</p>}{message && <p className="feedback success" role="status">{message}</p>}
-    <div className="button-row"><button className="secondary" disabled={!presets} onClick={() => prefill('esiEmployee')}>ESI employee preset{presets ? ` · ${presets.esiEmployeeRate}%` : ''}</button>
-      <button className="secondary" disabled={!presets} onClick={() => prefill('esiEmployer')}>ESI employer preset{presets ? ` · ${presets.esiEmployerRate}%` : ''}</button>
-      <button className="secondary" onClick={() => prefill('pf')}>Set up manual PF</button>
-      <button className="secondary" onClick={() => prefill('tds')}>Set up manual TDS</button></div>
-    <p className="muted">ESI applies here only when statutory wages are at or below {presets ? `₹${Number(presets.esiWageCeiling).toLocaleString('en-IN')}` : 'the configured wage ceiling'} per month. Rates, ceiling, and rounding are starter settings; confirm with a CA. PF and TDS are manual rules. Create a separate selected-employee TDS rule when employees have different monthly amounts. PayLume does not calculate tax or file statutory returns.</p>
+    <div className="button-row"><button className="secondary" onClick={() => prefill('tds')}>Set up manual TDS</button></div>
+    <p className="muted">ESI and PF are calculated from Payroll settings and appear as named lines in each new payroll draft. Confirm rates, coverage, ceilings, and exemptions with your CA. TDS remains a manual rule; create a selected-employee rule when amounts differ. PayLume does not calculate income tax or file statutory returns.</p>
     <form className="panel-form" onSubmit={saveRule}><h3>{editingId ? 'Edit payroll rule' : 'Create a payroll rule'}</h3><div className="form-grid">
       <Field label="Rule name"><input value={form.name} maxLength="120" onChange={(event) => updateForm('name', event.target.value)} required /></Field>
       <Field label="Category"><select value={form.category} onChange={(event) => updateForm('category', event.target.value)}><option value="employee_deduction">Employee deduction</option><option value="employer_contribution">Employer contribution</option></select></Field>
@@ -2297,13 +2365,12 @@ function PayrollRulesPanel({ people }) {
       <Field label="Amount type"><select value={form.valueType} onChange={(event) => setForm((current) => ({ ...current, valueType: event.target.value, basedOn: event.target.value === 'fixed' ? '' : current.basedOn, prorateFixed: event.target.value === 'fixed' && current.prorateFixed }))}><option value="fixed">Fixed amount</option><option value="percentage">Percentage</option></select></Field>
       <Field label={form.valueType === 'percentage' ? 'Rate (%)' : 'Monthly amount (₹)'}><input type="number" min="0.01" max={form.valueType === 'percentage' ? '100' : undefined} step={form.valueType === 'percentage' ? '0.0001' : '0.01'} value={form.value} onChange={(event) => updateForm('value', event.target.value)} required /></Field>
       {form.valueType === 'percentage' && <Field label="Calculate from"><select value={form.basedOn} onChange={(event) => updateForm('basedOn', event.target.value)} required><option value="">Choose a pay base</option><option value="basic">Basic pay</option><option value="gross_earned">Gross earned after LOP</option><option value="statutory_wages">Statutory wages</option></select></Field>}
-      <Field label="Applies to"><select value={form.appliesTo} onChange={(event) => setForm((current) => ({ ...current, appliesTo: event.target.value, employeeIds: event.target.value === 'all_employees' ? [] : current.employeeIds }))}><option value="all_employees">All employees</option>{!form.statutoryCode?.startsWith('ESI') && <option value="selected_employees">Selected employees</option>}</select></Field>
+      <Field label="Applies to"><select value={form.appliesTo} onChange={(event) => setForm((current) => ({ ...current, appliesTo: event.target.value, employeeIds: event.target.value === 'all_employees' ? [] : current.employeeIds }))}><option value="all_employees">All employees</option><option value="selected_employees">Selected employees</option></select></Field>
       <Field label="Start month"><input type="month" value={form.startMonth} onChange={(event) => updateForm('startMonth', event.target.value)} required /></Field>
       <Field label="End month (optional)"><input type="month" value={form.endMonth} onChange={(event) => updateForm('endMonth', event.target.value)} /></Field>
       <Field label="Maximum amount per month (optional, ₹)"><input type="number" min="0.01" step="0.01" value={form.maxCap} onChange={(event) => updateForm('maxCap', event.target.value)} /></Field>
       {form.valueType === 'fixed' && <label className="checkbox-line"><input type="checkbox" checked={form.prorateFixed} onChange={(event) => updateForm('prorateFixed', event.target.checked)} /> Prorate fixed amount for partial employment months</label>}
       {form.appliesTo === 'selected_employees' && <fieldset className="panel-inset"><legend>Selected employees</legend>{companyPeople.map((person) => <label className="checkbox-line" key={person.id}><input type="checkbox" checked={form.employeeIds.includes(person.id)} onChange={(event) => updateForm('employeeIds', event.target.checked ? [...form.employeeIds, person.id] : form.employeeIds.filter((id) => id !== person.id))} /> {person.name} · {person.role.toLowerCase()}</label>)}</fieldset>}
-      {form.statutoryCode?.startsWith('ESI') && <p className="feedback warning">ESI presets cover all employees under the wage ceiling. To exclude a person, use Manage employees and enter a reason; ESI exceptions can lead to penalties.</p>}
       <Field label={form.statutoryCode ? 'Reason for rule change / statutory rate override' : 'Reason for rule change'}><input value={form.reason} maxLength="500" onChange={(event) => updateForm('reason', event.target.value)} required /></Field>
     </div><button className="primary" type="submit">{editingId ? 'Save rule changes' : 'Create rule'}</button><button className="text-button" type="button" onClick={() => { setEditingId(''); setForm(blankPayrollRule()) }}>Clear form</button></form>
     <div className="panel-inset"><h3>Company rules</h3>

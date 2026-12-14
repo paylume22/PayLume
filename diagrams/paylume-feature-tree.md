@@ -34,6 +34,7 @@ mindmap
       Balances accrual and adjustments
       Holidays and weekly offs
       Leave approval creates attendance
+      Team daily attendance entry
       Attendance confirmation
       Attendance lock and reopen
       Attendance edit history
@@ -41,6 +42,8 @@ mindmap
       Monthly drafts approval paid runs
       Earnings and deductions
       Professional tax and optional LWF
+      Configurable ESI and PF calculations
+      ESI and PF monthly CSV summaries
       Loss of pay and minimum wage warnings
       Bonus advances and loan recovery
       Paid run corrections
@@ -72,12 +75,15 @@ PayLume
 │   ├── Company holiday calendar and configurable weekly-off days
 │   ├── Approved leave creates linked paid or unpaid attendance
 │   ├── Employee, Manager and Company Owner attendance workflows
+│   ├── Manager and Owner daily team attendance entry
 │   ├── Monthly confirmation, draft-triggered lock and reasoned reopen
 │   └── Attendance change history
 └── Payroll
     ├── Effective-dated salary and recurring pay components
     ├── Monthly draft, review, approval and paid status
     ├── Loss-of-pay, professional tax and optional LWF configuration
+    ├── Configurable ESI/PF named lines and payroll-run snapshots
+    ├── ESI and PF CSV summaries after approval
     ├── Deduction rules, variable pay, bonus, advance and loan recovery
     ├── Minimum-wage warnings and paid-run corrections
     ├── Full and final settlement and gratuity calculator
@@ -88,7 +94,7 @@ PayLume
 ## Outside the current workflow
 
 - Outbound email for verification, invitations, password setup, or reminders. Team setup links are generated for the creator to copy and share.
-- Actual bank disbursement, statutory returns or remittance, and full statutory calculations for PF, ESI, and income tax.
+- Actual bank disbursement, statutory returns or remittance, and income-tax calculations. PayLume prepares configurable ESI/PF calculations and reports but does not file or remit them; confirm settings with a CA.
 - Biometric or geofenced attendance capture and automated performance-review cycles.
 - Security hardening deferred in the development roadmap; do not read a deferred item as an active feature.
 
