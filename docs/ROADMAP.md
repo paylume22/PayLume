@@ -1,4 +1,4 @@
-# PayLume Master Roadmap — checklist
+# WorkHarbor Master Roadmap — checklist
 
 - [x] 1. Small fixes — commit: 4670c8f
 - [x] 2. Attendance confirmation and locking (Spec Part B) — commits: 7426193, 28c5cda
@@ -34,10 +34,10 @@
 ---
 
 # Original roadmap prompt
-# PayLume Master Roadmap (prompt for Codex)
+# WorkHarbor Master Roadmap (prompt for Codex)
 
 ## Setup (do this first, before any feature)
-1. Save the attached spec as `docs/PayLume-Spec.md`. It describes Parts A to I in detail. Parts A to H are referred to below as "spec Part X".
+1. Save the attached spec as `docs/WorkHarbor-Spec.md`. It describes Parts A to I in detail. Parts A to H are referred to below as "spec Part X".
 2. Save this whole document as `docs/ROADMAP.md`. Keep a checkbox list of the 30 items below at the top of it and tick each item when it is finished, with the commit id. This file is the single place that records what is done and what is left.
 3. Check the existing code before each item. Reuse what exists. Do not duplicate screens, tables or services.
 
@@ -181,7 +181,7 @@ The Owner posts an announcement (title, text, optional expiry, audience all or o
 
 ### 25. Headcount question at registration
 - Ask for the number of employees at registration and store it.
-- Show a clear message based on what is currently built, driven by feature flags (ESI_SUPPORTED, PF_SUPPORTED): for example, if PF is not yet supported and the headcount is 20 or more, say "PayLume does not yet support PF for companies of this size."
+- Show a clear message based on what is currently built, driven by feature flags (ESI_SUPPORTED, PF_SUPPORTED): for example, if PF is not yet supported and the headcount is 20 or more, say "WorkHarbor does not yet support PF for companies of this size."
 
 ### 26. Terms and Privacy pages
 - Build the pages with versioned content. Record which version each account accepted, and when, at registration.

@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: PayLume HR API
+  title: WorkHarbor HR API
   version: 1.0.0
   description: |
     Sign in using POST /api/login. The browser keeps the JSESSIONID cookie.

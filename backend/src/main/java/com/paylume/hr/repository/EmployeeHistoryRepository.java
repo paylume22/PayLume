@@ -1,8 +1,0 @@
-package com.paylume.hr.repository;
-import com.paylume.hr.persistence.JdbcRepository;
-
-import com.paylume.hr.entity.EmployeeHistoryEntity;
-
-public interface EmployeeHistoryRepository extends JdbcRepository<EmployeeHistoryEntity> {
-
-}

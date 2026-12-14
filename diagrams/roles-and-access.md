@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart TD
-    APP["PayLume"] --> PLATFORM["Platform Owner"]
+    APP["WorkHarbor"] --> PLATFORM["Platform Owner"]
     APP --> COMPANY["Company workspace"]
     COMPANY --> OWNER["Company Owner"]
     COMPANY --> MANAGER["Manager"]

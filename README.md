@@ -1,6 +1,8 @@
-# PayLume HR
+# WorkHarbor
 
-PayLume HR is a multi-company people platform. The Company Owner registers a workspace, completes guided setup, and manages recruitment, employees, holidays, and payroll. Employees submit leave to their assigned manager. The separate Platform Owner can see registered companies and account counts.
+<img src="frontend/public/workharbor-mark.png" width="72" height="72" alt="WorkHarbor logo" />
+
+WorkHarbor is a multi-company HR, onboarding, and payroll platform. The Company Owner registers a workspace, completes guided setup, and manages recruitment, employees, holidays, and payroll. Employees submit leave to their assigned manager. The separate Platform Owner can see registered companies and account counts.
 
 | Folder | Contents |
 | --- | --- |

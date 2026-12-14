@@ -27,14 +27,16 @@ Provider documentation checked December 7, 2026. These options are for demos and
 | `DATABASE_JDBC_URL` | `jdbc:postgresql://<host>/<database>?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` |
 | `DATABASE_USER` | Database role from the provider |
 | `DATABASE_PASSWORD` | Database password, stored as a secret |
-| `PAYLUME_OWNER_EMAIL` | Your email for the first startup |
-| `PAYLUME_OWNER_PASSWORD` | Unique first owner password, stored as a secret |
+| `WORKHARBOR_OWNER_EMAIL` | Your email for the first startup |
+| `WORKHARBOR_OWNER_PASSWORD` | Unique first owner password, stored as a secret |
 | `SESSION_COOKIE_SECURE` | `true` for deployments reached over HTTPS |
 | `PORT` | Let the host supply it when supported. Otherwise use `8080`. |
 
 Neon can be replaced with a free Supabase project. In Supabase **Connect**, choose **Session pooler** on port 5432 when your application host needs IPv4. Use the pooler's full username and hostname, enforce `sslmode=verify-full`, and use the provider's root certificate via `sslrootcert` if it is needed to establish trust. Supabase may pause inactive free projects. [Neon pricing](https://neon.com/pricing) · [Supabase database connections](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing) · [pgJDBC TLS](https://jdbc.postgresql.org/documentation/use/)
 
 ## Render + Neon
+
+The repository Blueprint uses the existing service name and legacy owner variable names for upgrades. Enter the owner credentials under the names shown in Render.
 
 1. Create a Neon project and prepare the settings above.
 2. In Render, choose **New → Blueprint**, connect the Git repository, select `main`, and use the root `render.yaml`. It declares a free web service, the Dockerfile and its context, and the health check.
@@ -70,7 +72,7 @@ Neon can be replaced with a free Supabase project. In Supabase **Connect**, choo
 5. Monitor Cloud Run, registry, build, secrets, logging, and egress usage. A one-instance ceiling limits horizontal scale, while these resources still have separate billing.
 
 ```bash
-IMAGE='<region>-docker.pkg.dev/<project>/<repository>/paylume-hr:v1'
+IMAGE='<region>-docker.pkg.dev/<project>/<repository>/workharbor-hr:v1'
 docker buildx build --platform linux/amd64 -f deployment-and-setup/Dockerfile -t "$IMAGE" --push .
 ```
 
@@ -79,7 +81,7 @@ docker buildx build --platform linux/amd64 -f deployment-and-setup/Dockerfile -t
 ## Azure Container Apps + Neon
 
 1. Create a resource group and a **Consumption** Container Apps environment near Neon. Set up a budget and review charges for separate services, including any registry and Log Analytics workspace.
-2. Build the PayLume image for `linux/amd64` from the repository root using `deployment-and-setup/Dockerfile` and push to an approved registry. A new Azure Container Registry can add cost. Use a private image and set registry access in Container Apps.
+2. Build the WorkHarbor image for `linux/amd64` from the repository root using `deployment-and-setup/Dockerfile` and push to an approved registry. A new Azure Container Registry can add cost. Use a private image and set registry access in Container Apps.
 3. Create the Container App from the image. Enable external HTTPS ingress targeting port `8080`, set `PORT=8080`, and use zero minimum and one maximum replica. Set a startup probe to `/api/health` with enough time for Spring Boot to initialize.
 4. Store sensitive values as Container Apps secrets and reference them in the environment. Deploy, open the service URL, and run the [pilot checks](#verify-each-deployment). Review compute, request, registry, and log usage independently.
 
@@ -98,12 +100,12 @@ docker buildx build --platform linux/amd64 -f deployment-and-setup/Dockerfile -t
 ## Existing server or private lab
 
 1. On an existing Linux server, install Docker and clone the repository. Prepare a PostgreSQL database using the settings above. For a private lab that uses disposable test records, see the [H2 Docker example](README.md#build-and-run-as-one-application).
-2. Create a file outside the Git checkout readable only by the deploy operator, such as `$HOME/.paylume.env` with permissions `600`. Add the database, owner, and secure-cookie settings as plain `KEY=value` lines. Build and run from the repo root.
+2. Create a file outside the Git checkout readable only by the deploy operator, such as `$HOME/.workharbor.env` with permissions `600`. Add the database, owner, and secure-cookie settings as plain `KEY=value` lines. Build and run from the repo root.
 
 ```bash
-docker build -f deployment-and-setup/Dockerfile -t paylume-hr:v1 .
-docker run -d --name paylume-hr --restart unless-stopped \
-  --env-file "$HOME/.paylume.env" -p 127.0.0.1:8080:8080 paylume-hr:v1
+docker build -f deployment-and-setup/Dockerfile -t workharbor-hr:v1 .
+docker run -d --name workharbor-hr --restart unless-stopped \
+  --env-file "$HOME/.workharbor.env" -p 127.0.0.1:8080:8080 workharbor-hr:v1
 ```
 
 3. For a public HTTPS pilot, install Caddy on the host. Point the DNS record at the server, route ports 80 and 443 to Caddy, and add a site entry like the following. Reload Caddy after verifying the configuration.

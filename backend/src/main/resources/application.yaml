@@ -16,7 +16,7 @@ server:
 
 spring:
   application:
-    name: paylume-hr
+    name: workharbor-hr
   profiles:
     default: dev
   servlet:
@@ -24,6 +24,7 @@ spring:
       max-file-size: 10MB
       max-request-size: 11MB
   datasource:
+    # Keep the original default H2 file so upgrades reopen the existing database.
     url: "${DATABASE_JDBC_URL:jdbc:h2:file:./data/paylume;NON_KEYWORDS=VALUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE}"
     username: "${DATABASE_USER:sa}"
     password: "${DATABASE_PASSWORD:}"
@@ -54,18 +55,18 @@ logging:
 
 app:
   owner:
-    email: "${PAYLUME_OWNER_EMAIL:}"
-    password: "${PAYLUME_OWNER_PASSWORD:}"
+    email: "${WORKHARBOR_OWNER_EMAIL:${PAYLUME_OWNER_EMAIL:}}"
+    password: "${WORKHARBOR_OWNER_PASSWORD:${PAYLUME_OWNER_PASSWORD:}}"
   security:
     payroll-encryption:
-      enabled: "${PAYLUME_PAYROLL_ENCRYPTION_ENABLED:false}"
-      key: "${PAYLUME_PAYROLL_ENCRYPTION_KEY:}"
+      enabled: "${WORKHARBOR_PAYROLL_ENCRYPTION_ENABLED:${PAYLUME_PAYROLL_ENCRYPTION_ENABLED:false}}"
+      key: "${WORKHARBOR_PAYROLL_ENCRYPTION_KEY:${PAYLUME_PAYROLL_ENCRYPTION_KEY:}}"
     jwt:
-      enabled: "${PAYLUME_JWT_ENABLED:false}"
+      enabled: "${WORKHARBOR_JWT_ENABLED:${PAYLUME_JWT_ENABLED:false}}"
       # Base64-encoded signing key supplied by the deployment. Never commit a key.
-      secret: "${PAYLUME_JWT_SECRET:}"
-      access-ttl: "${PAYLUME_JWT_ACCESS_TTL:15m}"
-      refresh-ttl: "${PAYLUME_JWT_REFRESH_TTL:7d}"
+      secret: "${WORKHARBOR_JWT_SECRET:${PAYLUME_JWT_SECRET:}}"
+      access-ttl: "${WORKHARBOR_JWT_ACCESS_TTL:${PAYLUME_JWT_ACCESS_TTL:15m}}"
+      refresh-ttl: "${WORKHARBOR_JWT_REFRESH_TTL:${PAYLUME_JWT_REFRESH_TTL:7d}}"
     password-reset:
       ip-rate-limit:
         enabled: "${PASSWORD_RESET_IP_RATE_LIMIT_ENABLED:true}"
@@ -76,11 +77,11 @@ app:
         max-requests: "${PASSWORD_RESET_ACCOUNT_RATE_LIMIT_MAX_REQUESTS:3}"
         window-minutes: "${PASSWORD_RESET_ACCOUNT_RATE_LIMIT_WINDOW_MINUTES:15}"
 
-paylume:
+workharbor:
   gratuity:
     # Confirm these statutory assumptions with a CA before production use.
-    minimum-company-employees: "${PAYLUME_GRATUITY_MINIMUM_COMPANY_EMPLOYEES:10}"
-    regular-minimum-service-years: "${PAYLUME_GRATUITY_REGULAR_MINIMUM_SERVICE_YEARS:5}"
-    fixed-term-minimum-service-years: "${PAYLUME_GRATUITY_FIXED_TERM_MINIMUM_SERVICE_YEARS:1}"
-    round-up-after-months: "${PAYLUME_GRATUITY_ROUND_UP_AFTER_MONTHS:6}"
-    maximum-benefit-inr: "${PAYLUME_GRATUITY_MAXIMUM_BENEFIT_INR:2000000}"
+    minimum-company-employees: "${WORKHARBOR_GRATUITY_MINIMUM_COMPANY_EMPLOYEES:${PAYLUME_GRATUITY_MINIMUM_COMPANY_EMPLOYEES:10}}"
+    regular-minimum-service-years: "${WORKHARBOR_GRATUITY_REGULAR_MINIMUM_SERVICE_YEARS:${PAYLUME_GRATUITY_REGULAR_MINIMUM_SERVICE_YEARS:5}}"
+    fixed-term-minimum-service-years: "${WORKHARBOR_GRATUITY_FIXED_TERM_MINIMUM_SERVICE_YEARS:${PAYLUME_GRATUITY_FIXED_TERM_MINIMUM_SERVICE_YEARS:1}}"
+    round-up-after-months: "${WORKHARBOR_GRATUITY_ROUND_UP_AFTER_MONTHS:${PAYLUME_GRATUITY_ROUND_UP_AFTER_MONTHS:6}}"
+    maximum-benefit-inr: "${WORKHARBOR_GRATUITY_MAXIMUM_BENEFIT_INR:${PAYLUME_GRATUITY_MAXIMUM_BENEFIT_INR:2000000}}"

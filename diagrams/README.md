@@ -1,4 +1,4 @@
-# PayLume diagrams
+# WorkHarbor diagrams
 
 These diagrams describe workflows implemented in the current application, grouped by task.
 
@@ -9,7 +9,7 @@ These diagrams describe workflows implemented in the current application, groupe
 | [Employee lifecycle](employee-lifecycle.md) | Create an account, onboard, manage employment changes, offboard, and rehire |
 | [Leave approval](leave-approval.md) | Request, review, and connect approved leave to attendance |
 | [Payroll, attendance, and payslips](payroll-scope.md) | Confirm attendance, create and pay payroll, and access payslips |
-| [Feature tree](paylume-feature-tree.md) | Current application capabilities and boundaries |
+| [Feature tree](workharbor-feature-tree.md) | Current application capabilities and boundaries |
 
 ## Role names
 

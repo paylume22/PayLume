@@ -9,8 +9,8 @@
         <version>3.5.16</version>
         <relativePath/>
     </parent>
-    <groupId>com.paylume</groupId>
-    <artifactId>paylume-hr</artifactId>
+    <groupId>com.workharbor</groupId>
+    <artifactId>workharbor-hr</artifactId>
     <version>1.0.0</version>
     <properties>
         <java.version>25</java.version>
@@ -38,7 +38,7 @@
         <dependency><groupId>org.springframework.security</groupId><artifactId>spring-security-test</artifactId><scope>test</scope></dependency>
     </dependencies>
     <build>
-        <finalName>paylume-hr</finalName>
+        <finalName>workharbor-hr</finalName>
         <resources>
             <resource><directory>src/main/resources</directory></resource>
             <resource><directory>../frontend/dist</directory><targetPath>static</targetPath></resource>

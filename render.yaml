@@ -1,5 +1,6 @@
 services:
   - type: web
+    # Preserve the existing Render service name so Blueprint sync updates it in place.
     name: paylume-hr
     runtime: docker
     plan: free

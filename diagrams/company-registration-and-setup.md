@@ -24,7 +24,7 @@ flowchart TD
 
 - The Company Owner can add a Manager or Employee. A Manager can add Employees to their own team.
 - The Company Owner can import Employees from CSV and review the import before creating accounts.
-- During guided setup, the Company Owner enters a starting monthly salary for each Manager or Employee. PayLume creates the first effective-dated salary revision using the company payroll currency and the person’s start date.
+- During guided setup, the Company Owner enters a starting monthly salary for each Manager or Employee. WorkHarbor creates the first effective-dated salary revision using the company payroll currency and the person’s start date.
 - If a later Manager-added or CSV-imported team member has no salary effective for the selected month, Payroll lists that person and blocks draft creation until the Company Owner adds the salary.
 - Creating a team account creates the company account and employee record. The app generates a one-time password setup link; the creator copies and shares it with that person.
 - No invitation or verification email is sent by the current setup flow. A fresh link can be generated for accounts that still need password setup.

@@ -122,7 +122,7 @@ const localToday = () => {
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-mark" aria-hidden="true">P</span><span>PayLume</span></div>
+  return <div className="brand"><img className="brand-mark" src="/workharbor-mark.png" alt="" width="37" height="37" /><span>WorkHarbor</span></div>
 }
 
 function PasswordField({ label = 'Password', name = 'password', existing = false }) {
@@ -154,7 +154,7 @@ function Auth({ onLogin }) {
       <div className="auth-title"><span className="eyebrow">PEOPLE OPERATIONS PLATFORM</span>
         <h1>People operations, made simple.</h1>
         <p>Manage your team, time off, and employee lifecycle in one clear workspace.</p>
-        <ul className="auth-highlights" aria-label="PayLume workspace features">
+        <ul className="auth-highlights" aria-label="WorkHarbor workspace features">
           <li><span aria-hidden="true">✓</span> Employee records</li>
           <li><span aria-hidden="true">✓</span> Leave management</li>
           <li><span aria-hidden="true">✓</span> Onboarding workflows</li>
@@ -214,7 +214,7 @@ function Auth({ onLogin }) {
           </ActionForm>
           <div className="auth-links">
             <div className={mode === 'login' ? 'auth-register-link' : 'auth-back-link'}>
-              {mode === 'login' && <span>New to PayLume?</span>}
+              {mode === 'login' && <span>New to WorkHarbor?</span>}
               <button className="text-button" onClick={() => {
                 if (mode === 'reset') backToLogin()
                 else { setMode(register ? 'login' : 'register'); setNotice('') }
@@ -368,7 +368,7 @@ function Overview({ user, data, navigate, onRequest, refresh, personalView, canR
   }
 
   if (user.role === 'OWNER') return <div className="dashboard">
-    <section className="dashboard-hero company-hero"><div><span className="eyebrow">PAYLUME PLATFORM</span><h2>{greeting}, {user.name.split(' ')[0]}.</h2><p>Monitor company workspaces across the platform.</p>
+    <section className="dashboard-hero company-hero"><div><span className="eyebrow">WORKHARBOR PLATFORM</span><h2>{greeting}, {user.name.split(' ')[0]}.</h2><p>Monitor company workspaces across the platform.</p>
       <div className="dashboard-hero-actions"><button className="primary" onClick={() => navigate('companies')}>View companies</button></div></div><div className="hero-mark" aria-hidden="true"><span>✳</span><i /><i /><i /></div></section>
     <section className="dashboard-stats"><DashboardStat icon="▤" label="Companies" value={(data.companies || []).length} detail="Registered workspaces" onClick={() => navigate('companies')} /></section>
     <Panel title="Recently registered companies"><Table headings={['Company', 'Registered on', 'Members']} empty="No companies have registered yet."
@@ -718,7 +718,7 @@ function InvitationPanel({ list, refresh }) {
     catch (failure) { setError(failure.message) }
     finally { setWorking(null) }
   }
-  return <Panel title="Team setup links" description="Generate a one-time password setup link and share it directly with each Manager or Employee. PayLume does not send email during development.">
+  return <Panel title="Team setup links" description="Generate a one-time password setup link and share it directly with each Manager or Employee. WorkHarbor does not send email during development.">
     {error && <p className="feedback error" role="alert">{error}</p>}
     {notice && <p className="feedback success" role="status">{notice}</p>}
     {setupUrl && <SetupLinkCard url={setupUrl} />}
@@ -802,7 +802,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
     {managerMode ? null : <>
     <InvitationPanel list={invitations} refresh={refresh} />
     <PeopleCsvImport refresh={refresh} />
-    <Panel title="Role access" description="Choose a role when creating an account. PayLume applies that role’s permissions across the app and API.">
+    <Panel title="Role access" description="Choose a role when creating an account. WorkHarbor applies that role’s permissions across the app and API.">
       <Table headings={['Feature','Company Owner','Manager','Employee']} empty=""
         rows={[
           { id: 'records', cells: ['Employee records','All company records','Assigned direct reports','Own profile'] },
@@ -1483,7 +1483,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const steps = ['Company profile', 'Organization', 'Team members', 'Leave settings', 'Review setup']
   return <main className="setup-shell">
     <header className="setup-header"><Brand /><button className="secondary" onClick={onSignOut}>Sign out</button></header>
-    <section className="setup-intro"><span className="eyebrow">WELCOME TO PAYLUME</span><h1>Set up {profile.companyName}</h1>
+    <section className="setup-intro"><span className="eyebrow">WELCOME TO WORKHARBOR</span><h1>Set up {profile.companyName}</h1>
       <p>Let’s get your company workspace ready. You can change these details later.</p></section>
     <nav className="setup-progress" aria-label="Company setup steps">{steps.map((label, index) => <button type="button" key={label} onClick={() => index <= step && setStep(index)} aria-current={step === index ? 'step' : undefined} disabled={index > step}>
       <span>{index < step ? '✓' : index + 1}</span>{label}
@@ -1504,7 +1504,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 
     {step === 2 && <>
       <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form, including a starting monthly salary. If no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose their role, start date, organization details, and starting salary. PayLume creates the salary revision and an offer letter PDF, then saves the letter to the employee’s documents. You can download it with the setup link below; no email is sent.">
+      <Panel title="Add a team member" description="Choose their role, start date, organization details, and starting salary. WorkHarbor creates the salary revision and an offer letter PDF, then saves the letter to the employee’s documents. You can download it with the setup link below; no email is sent.">
         <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setTeamOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
           onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null,
             monthlySalary: Number(body.monthlySalary), salaryCurrency: payrollSettings?.currency || 'INR' } })}>
@@ -1527,7 +1527,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
               <Field label="Location assignment"><select name="locationId" defaultValue=""><option value="">Choose later</option>{organization.locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
             </>}
           </div>
-          <p className="setup-note">Starting pay is saved as the person’s first effective-dated salary revision. PayLume uses the company payroll currency; later salary changes are recorded separately.</p>
+          <p className="setup-note">Starting pay is saved as the person’s first effective-dated salary revision. WorkHarbor uses the company payroll currency; later salary changes are recorded separately.</p>
           <p className="setup-note">{roleAccess[role]}</p>
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
         </ActionForm>
@@ -1563,7 +1563,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 function LeavePoliciesPage({ policies, types, balanceSettings, refresh }) {
   const insufficientBalanceAction = balanceSettings?.insufficientBalanceAction || 'ASK_MANAGER'
   return <>
-    <Panel title="When a request exceeds the leave balance" description="By default, send it to the Manager to resolve. PayLume never converts the extra days to unpaid leave automatically.">
+    <Panel title="When a request exceeds the leave balance" description="By default, send it to the Manager to resolve. WorkHarbor never converts the extra days to unpaid leave automatically.">
       <ActionForm className="panel-form" button="Save balance handling" onSuccess={refresh}
         onSave={(body) => api('/leave-policies/settings', { method: 'PUT', body })}>
         <Field label="Insufficient balance action"><select name="insufficientBalanceAction" defaultValue={insufficientBalanceAction}>
@@ -1617,7 +1617,7 @@ function Reviews({ list, refresh }) {
       {!pending.length && <p className="empty">You’re up to date. No requests need your decision.</p>}
       {pending.map((item) => <div className="review" key={item.id}>
         <div><h3>{item.employeeName}</h3><p>{item.typeName} · {item.paid ? 'Paid' : 'Unpaid'} · {dateRange(item)}</p></div>
-        {item.insufficientBalance && <p className="feedback warning" role="status">This request exceeds the employee’s current paid leave balance. Resolve it before approval; PayLume will not automatically convert the extra days to unpaid leave.</p>}
+        {item.insufficientBalance && <p className="feedback warning" role="status">This request exceeds the employee’s current paid leave balance. Resolve it before approval; WorkHarbor will not automatically convert the extra days to unpaid leave.</p>}
         <ActionForm button="Save decision" onSuccess={refresh}
           onSave={(body) => api(`/reviews/${item.id}`, { method: 'PATCH', body })}>
           <div className="form-grid">
@@ -1904,13 +1904,13 @@ function BankTransferPanel({ run }) {
       const file = await response.blob()
       const href = URL.createObjectURL(file)
       const link = document.createElement('a')
-      link.href = href; link.download = `paylume-bank-transfer-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
+      link.href = href; link.download = `workharbor-bank-transfer-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(href)
       await load()
     } catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
-  return <Panel title="Bank transfer file" description="Download a CSV for this approved or paid payroll. PayLume does not connect to or submit payments to a bank.">
+  return <Panel title="Bank transfer file" description="Download a CSV for this approved or paid payroll. WorkHarbor does not connect to or submit payments to a bank.">
     {error && <p className="feedback error" role="alert">{error}</p>}
     {readiness && <>
       <p className={readiness.canDownload ? 'feedback success' : 'feedback warning'} role="status">{readiness.message}</p>
@@ -1937,12 +1937,12 @@ function StatutoryReportsPanel({ run, esiEnabled, pfEnabled }) {
       const file = await response.blob()
       const href = URL.createObjectURL(file)
       const link = document.createElement('a')
-      link.href = href; link.download = `paylume-${type.toLowerCase()}-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
+      link.href = href; link.download = `workharbor-${type.toLowerCase()}-${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}.csv`
       document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(href)
     } catch (failure) { setError(failure.message) }
     finally { setBusy('') }
   }
-  return <Panel title="Statutory contribution reports" description="Review calculated monthly amounts and download a CSV for your payroll filing workflow. PayLume does not submit statutory returns or remittances.">
+  return <Panel title="Statutory contribution reports" description="Review calculated monthly amounts and download a CSV for your payroll filing workflow. WorkHarbor does not submit statutory returns or remittances.">
     {error && <p className="feedback error" role="alert">{error}</p>}
     <div className="button-row">
       <button className="secondary" disabled={!esiEnabled || Boolean(busy)} onClick={() => download('ESI')}>{busy === 'ESI' ? 'Preparing ESI…' : 'Download ESI report'}</button>
@@ -2183,7 +2183,7 @@ function MinimumWageSettingsPanel({ people, settings = [], currency = 'INR', ref
     </div><button className="secondary" type="submit" disabled={!employeeId}>Save reference</button></form>
     <Table headings={['Employee','Owner-set monthly reference','Updated']} empty="No employee minimum-wage references set." rows={settings.map((setting) => ({ id: setting.employeeId,
       cells: [setting.employeeName, moneyFormat(setting.minimumMonthlyWage, currency), setting.updatedAt ? auditTime.format(new Date(setting.updatedAt)) : '—'] }))} />
-    <p className="muted">Karnataka minimum rates vary by industry and zone. PayLume does not hard-code a legal rate; confirm the company’s applicable reference with a CA or labour advisor.</p>
+    <p className="muted">Karnataka minimum rates vary by industry and zone. WorkHarbor does not hard-code a legal rate; confirm the company’s applicable reference with a CA or labour advisor.</p>
   </Panel>
 }
 
@@ -2326,7 +2326,7 @@ function PayrollPage({ settings, runs, people, user, settlements, leaveEncashmen
         <Field label="Employer EPS rate (%)"><input name="pfEpsRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEpsRate ?? 8.33} required /></Field>
         <Field label="Employer EDLI rate (%)"><input name="pfEdliRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfEdliRate ?? 0.5} required /></Field>
         <Field label="PF administration rate (%)"><input name="pfAdminRate" type="number" min="0" max="100" step="0.0001" defaultValue={config.pfAdminRate ?? 0.5} required /></Field>
-      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">ESI defaults on at 10 employees and PF at 20 employees; the Company Owner can change either setting. A reason is required when changing applicability. Excluding an eligible employee from ESI also requires a reason on that employee’s payroll details. Statutory rates, coverage, wage ceilings, exemptions, and rounding need CA confirmation.</p><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">Leave encashment uses the loss-of-pay divisor as its per-day rate divisor. Former employees can view only paid payslips and paid full and final settlements for the configured period, then sign-in is disabled.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. PayLume prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
+      </div><button className="primary" type="submit">Save payroll settings</button><p className="muted">ESI defaults on at 10 employees and PF at 20 employees; the Company Owner can change either setting. A reason is required when changing applicability. Excluding an eligible employee from ESI also requires a reason on that employee’s payroll details. Statutory rates, coverage, wage ceilings, exemptions, and rounding need CA confirmation.</p><p className="muted">If enabled, your Company Owner account is linked to a payroll employee record and included in new payroll drafts from the start date. Directors and partners may be treated differently for tax and statutory contributions. Confirm with your CA. Turning this off keeps old payroll runs and payslips.</p><p className="muted">Leave encashment uses the loss-of-pay divisor as its per-day rate divisor. Former employees can view only paid payslips and paid full and final settlements for the configured period, then sign-in is disabled.</p><p className="muted">LWF is disabled until the Company Owner confirms coverage. Statutory wages use counted wage components or the 50% total-remuneration floor. Confirm this calculation with a CA. WorkHarbor prepares calculations and payslips; statutory filing and remittance are not performed here.</p></form>
     </Panel>
     {config.ownerSalaryEnabled && user && <SalaryRevisionPanel employee={{ id: user.id, name: user.name }}
       profile={{ salaryAmount: ownerRevisions[0]?.monthlyAmount ?? null, salaryCurrency: config.currency || 'INR', payFrequency: 'MONTHLY' }}
@@ -2479,7 +2479,7 @@ function PayrollRulesPanel({ people }) {
   return <Panel title="Payroll deduction rules" description="Set up recurring employee deductions and employer contributions. Rule changes are saved to the Company Owner audit history.">
     {error && <p className="feedback error" role="alert">{error}</p>}{message && <p className="feedback success" role="status">{message}</p>}
     <div className="button-row"><button className="secondary" onClick={() => prefill('tds')}>Set up manual TDS</button></div>
-    <p className="muted">ESI and PF are calculated from Payroll settings and appear as named lines in each new payroll draft. Confirm rates, coverage, ceilings, and exemptions with your CA. TDS remains a manual rule; create a selected-employee rule when amounts differ. PayLume does not calculate income tax or file statutory returns.</p>
+    <p className="muted">ESI and PF are calculated from Payroll settings and appear as named lines in each new payroll draft. Confirm rates, coverage, ceilings, and exemptions with your CA. TDS remains a manual rule; create a selected-employee rule when amounts differ. WorkHarbor does not calculate income tax or file statutory returns.</p>
     <form className="panel-form" onSubmit={saveRule}><h3>{editingId ? 'Edit payroll rule' : 'Create a payroll rule'}</h3><div className="form-grid">
       <Field label="Rule name"><input value={form.name} maxLength="120" onChange={(event) => updateForm('name', event.target.value)} required /></Field>
       <Field label="Category"><select value={form.category} onChange={(event) => updateForm('category', event.target.value)}><option value="employee_deduction">Employee deduction</option><option value="employer_contribution">Employer contribution</option></select></Field>
@@ -2741,14 +2741,14 @@ class AppErrorBoundary extends Component {
   static getDerivedStateFromError() { return { failed: true } }
 
   componentDidCatch(error, info) {
-    console.error('PayLume could not render this screen.', error, info)
+    console.error('WorkHarbor could not render this screen.', error, info)
   }
 
   render() {
     if (this.state.failed) return <main className="startup">
       <Brand />
-      <p role="alert">PayLume could not load this screen.</p>
-      <button className="secondary" onClick={() => window.location.reload()}>Reload PayLume</button>
+      <p role="alert">WorkHarbor could not load this screen.</p>
+      <button className="secondary" onClick={() => window.location.reload()}>Reload WorkHarbor</button>
     </main>
     return this.props.children
   }
@@ -2764,7 +2764,7 @@ function App() {
     api('/me').then((person) => { if (active) setUser(person) }).catch((failure) => {
       if (!active) return
       if (failure.status === 401) setUser(null)
-      else setError('Could not connect to PayLume. Check that the server is running and try again.')
+      else setError('Could not connect to WorkHarbor. Check that the server is running and try again.')
     })
     return () => { active = false }
   }, [attempt])

@@ -1,6 +1,6 @@
 # Paid enterprise hosting
 
-Provider documentation checked December 7, 2026. These deployments run the existing PayLume container. Complete the application and operational launch criteria below before migrating real employee data. Cloud plans provide infrastructure features such as private networking and failover. PayLume’s authentication, authorization, and data lifecycle still need to meet each customer's requirements.
+Provider documentation checked December 7, 2026. These deployments run the existing WorkHarbor container. Complete the application and operational launch criteria below before migrating real employee data. Cloud plans provide infrastructure features such as private networking and failover. WorkHarbor’s authentication, authorization, and data lifecycle still need to meet each customer's requirements.
 
 ## Compare the options
 
@@ -17,13 +17,13 @@ Estimate staging and production separately. Include minimum replicas, PostgreSQL
 ## Common setup and launch criteria
 
 1. Set up separate staging and production environments, secrets, and databases. Build the same versioned image from the repository root for both, using `deployment-and-setup/Dockerfile`. Promote by digest after staging passes. Keep the React app, API, and Swagger on the same HTTPS origin.
-2. Use managed PostgreSQL with private connectivity where available, TLS verification, encrypted storage, and a dedicated database role. Use the provider’s hostname and trust chain. Configure `DATABASE_JDBC_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `SESSION_COOKIE_SECURE=true`. Keep secrets in the provider’s secret manager. Set `PAYLUME_OWNER_EMAIL` and `PAYLUME_OWNER_PASSWORD` only for bootstrap, verify owner sign-in, then remove them.
+2. Use managed PostgreSQL with private connectivity where available, TLS verification, encrypted storage, and a dedicated database role. Use the provider’s hostname and trust chain. Configure `DATABASE_JDBC_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `SESSION_COOKIE_SECURE=true`. Keep secrets in the provider’s secret manager. Set `WORKHARBOR_OWNER_EMAIL` and `WORKHARBOR_OWNER_PASSWORD` only for bootstrap, verify owner sign-in, then remove them.
 3. Move schema changes to a versioned migration tool and use a separate migration identity before running replicas or changing schemas in production. The existing startup SQL creates the initial schema. Decide how to roll back application revisions and handle incompatible database changes.
-4. Implement and test shared sessions before running multiple app replicas. PayLume currently stores Spring Security sessions in one JVM. A Redis-backed Spring Session store is one implementation path. Until that work is complete, use a single replica for staging and plan for sign-in after restarts.
+4. Implement and test shared sessions before running multiple app replicas. WorkHarbor currently stores Spring Security sessions in one JVM. A Redis-backed Spring Session store is one implementation path. Until that work is complete, use a single replica for staging and plan for sign-in after restarts.
 5. Add owner and admin MFA or SSO, account recovery and offboarding, and registration and login abuse controls. Extend the [company audit log](../architecture/SECURITY.md#audit-history) with security events and retention controls required by your customers. Restrict production Swagger access where required. Define retention and deletion for leave records and confirm who may access support and logs.
 6. Define uptime and recovery targets. Enable monitoring and alerts, run load tests, rehearse a backup restore and database failover, and test cross-company access on a disposable environment. Use `/api/health` as an HTTP liveness check and monitor database connectivity and sign-in separately. Use synthetic records for end-to-end checks.
 
-[Current high-level design](../architecture/HLD.md) · [PayLume configuration](README.md) · [pgJDBC TLS settings](https://jdbc.postgresql.org/documentation/use/)
+[Current high-level design](../architecture/HLD.md) · [WorkHarbor configuration](README.md) · [pgJDBC TLS settings](https://jdbc.postgresql.org/documentation/use/)
 
 ## Paid Render + Render PostgreSQL
 
@@ -49,7 +49,7 @@ Estimate staging and production separately. Include minimum replicas, PostgreSQL
 
 1. Create a VPC spanning at least two Availability Zones with public subnets for the HTTPS Application Load Balancer and private subnets for the ECS tasks and RDS. Allow port 8080 from the load balancer to the tasks and port 5432 from the tasks to the database using security groups.
 2. Provision an encrypted private Amazon RDS for PostgreSQL instance with Multi-AZ and automated backups. Create a dedicated role and obtain the RDS CA bundle. Build the JDBC URL with `sslmode=verify-full` and a trusted RDS certificate chain.
-3. Build and push the PayLume image to a private ECR repository. Create a Fargate task definition with container port `8080`, CloudWatch logging, and a task execution role scoped to the required image and secrets. Reference the database credentials and owner bootstrap password from Secrets Manager.
+3. Build and push the WorkHarbor image to a private ECR repository. Create a Fargate task definition with container port `8080`, CloudWatch logging, and a task execution role scoped to the required image and secrets. Reference the database credentials and owner bootstrap password from Secrets Manager.
 4. Deploy an ECS service to private subnets. Provide the required access to ECR, Secrets Manager, and CloudWatch through VPC endpoints or managed outbound connectivity. Configure the load balancer with an IP target group, `/api/health`, a certificate from ACM, and an HTTPS listener.
 5. Point your domain to the load balancer. Run staging checks, test database failover, and configure alarms. Add multiple ECS tasks and scaling once the app is ready for shared sessions and versioned migrations.
 

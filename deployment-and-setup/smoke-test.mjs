@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
-const base = new URL(process.env.PAYLUME_TEST_URL || 'http://localhost:8080')
-const ownerEmail = process.env.PAYLUME_OWNER_EMAIL
-const ownerPassword = process.env.PAYLUME_OWNER_PASSWORD
+const base = new URL(process.env.WORKHARBOR_TEST_URL || 'http://localhost:8080')
+const ownerEmail = process.env.WORKHARBOR_OWNER_EMAIL
+const ownerPassword = process.env.WORKHARBOR_OWNER_PASSWORD
 assert(ownerEmail && ownerPassword, 'Set the owner credentials for the disposable test instance.')
 const testId = randomUUID().slice(0, 8)
-const password = 'PayLume-Smoke-Only-2026'
+const password = 'WorkHarbor-Smoke-Only-2026'
 const email = (role) => `${role}-${testId}@${role.toLowerCase()}-${testId}.test`
 const today = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date())
 const employeeJob = { startDate: today, jobTitle: 'Analyst', department: 'Operations' }

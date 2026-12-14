@@ -8,7 +8,7 @@
 
 ## Roles and company isolation
 
-The [security package](../backend/src/main/java/com/paylume/hr/security/) holds the Spring Security filter chain, session administration, the former employee access filter, and the password-reset IP limiter. `SecurityConfig` maps account roles to Spring Security authorities and defines the API route rules. Services then enforce company, employee, and reviewer access using the signed-in account. Recruitment loads a candidate by both candidate ID and company ID and returns 404 for a record outside the caller’s company. Composite foreign keys reinforce same-company reporting, reviewer assignments, and recruitment-to-employee links.
+The [security package](../backend/src/main/java/com/workharbor/hr/security/) holds the Spring Security filter chain, session administration, the former employee access filter, and the password-reset IP limiter. `SecurityConfig` maps account roles to Spring Security authorities and defines the API route rules. Services then enforce company, employee, and reviewer access using the signed-in account. Recruitment loads a candidate by both candidate ID and company ID and returns 404 for a record outside the caller’s company. Composite foreign keys reinforce same-company reporting, reviewer assignments, and recruitment-to-employee links.
 
 | Role | Access boundary |
 | --- | --- |
@@ -24,7 +24,7 @@ The React workspace uses role-specific navigation. Every API call still passes t
 
 JWT support is opt-in for API clients. The JWT contains an account and token-session identifier. The server checks the signature, issuer, audience, expiry, token session, and current account before applying the same route and data permissions as browser sessions. The JWT does not grant additional roles or workspace views.
 
-Access tokens default to 15 minutes. A refresh session defaults to seven days from sign-in. Each successful refresh replaces the previous refresh secret without extending that deadline. Store refresh secrets in the API client's secure storage. PayLume stores a hash of the refresh secret and can revoke the token session immediately. Account role changes, offboarding, password changes or resets, and Company Owner session revocation invalidate affected API sessions. Browser sign-in continues to use the session cookie and CSRF.
+Access tokens default to 15 minutes. A refresh session defaults to seven days from sign-in. Each successful refresh replaces the previous refresh secret without extending that deadline. Store refresh secrets in the API client's secure storage. WorkHarbor stores a hash of the refresh secret and can revoke the token session immediately. Account role changes, offboarding, password changes or resets, and Company Owner session revocation invalidate affected API sessions. Browser sign-in continues to use the session cookie and CSRF.
 
 `X-Request-ID` links responses to server logs through MDC. The filter accepts a short identifier containing letters, digits, hyphens, or underscores and generates a UUID when it needs a replacement.
 

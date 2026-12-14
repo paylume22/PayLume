@@ -4,7 +4,7 @@
 
 | Component | Responsibility |
 | --- | --- |
-| `com.paylume.hr.security` | Spring Security form login, cookie sessions, CSRF, route roles, session administration, and former employee access |
+| `com.workharbor.hr.security` | Spring Security form login, cookie sessions, CSRF, route roles, session administration, and former employee access |
 | `HrController` | JSON input records, validation, business routes, and error mapping |
 | `HrService` | Owner initialization, tenant-scoped JDBC queries, assignments, and state transitions |
 | `RecruitmentController` | Recruitment HTTP routes, validated request records, and error responses |

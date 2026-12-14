@@ -28,7 +28,7 @@ button.primary, button.secondary { padding: .72rem 1rem; border-radius: 8px; fon
 .muted { color: var(--muted); }
 .eyebrow { font-size: .73rem; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; overflow-wrap: anywhere; }
 .brand { display: flex; gap: .75rem; align-items: center; font-weight: 760; font-size: 1.25rem; letter-spacing: -.035em; }
-.brand-mark { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 11px; background: var(--mint); color: #173546; font-size: 1.31rem; }
+.brand-mark { flex: none; display: block; }
 .auth { min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); }
 .auth-brand { overflow: hidden; position: relative; isolation: isolate; display: grid; grid-template-rows: auto 1fr; color: #f4fbff; background: linear-gradient(145deg, #101f33 10%, #183752 72%, #166b69); padding: clamp(2rem, 5.5vw, 5.5rem); }
 .auth-title { max-width: 39rem; align-self: center; padding: 3rem 0 5rem; }

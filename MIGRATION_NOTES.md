@@ -1,12 +1,12 @@
 # Database access notes
 
-PayLume uses Spring JDBC with `JdbcClient` and PostgreSQL. Spring Data JPA, Hibernate, and Flyway are not part of the runtime persistence stack. Keep the existing feature behavior and use the repository's JDBC access patterns for future work.
+WorkHarbor uses Spring JDBC with `JdbcClient` and PostgreSQL. Spring Data JPA, Hibernate, and Flyway are not part of the runtime persistence stack. Keep the existing feature behavior and use the repository's JDBC access patterns for future work.
 
 ## Runtime schema
 
 - `backend/src/main/resources/schema.sql` is the canonical schema. Spring Boot runs it on startup; statements use idempotent creation/add-column patterns and must preserve existing rows.
 - There is no migration history table or versioned schema tool.
-- Local development defaults to file-backed H2 (`jdbc:h2:file:./data/paylume`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is included at runtime.
+- Local development defaults to file-backed H2 (`jdbc:h2:file:./data/workharbor`). Production can supply `DATABASE_JDBC_URL`, `DATABASE_USER`, and `DATABASE_PASSWORD`; PostgreSQL is included at runtime.
 - Services mark multi-step writes transactional. `JdbcClient` and repository operations use the same Spring datasource and transaction manager.
 - IDs are UUID strings. Tenant-owned records carry `company_id`; queries for company data must include the authenticated company ID. A globally unique account email or token hash may be used for identity lookup, followed by company authorization where needed.
 
@@ -21,7 +21,7 @@ PayLume uses Spring JDBC with `JdbcClient` and PostgreSQL. Spring Data JPA, Hibe
 | `AccountSetupService.java` | Account setup links and password reset tokens | JDBC-backed repositories; token hashes are parameterized lookups |
 | `SecurityConfig.java` | Sign-in account lookup | JDBC-backed account repository |
 | `SecuritySessionController.java` | Company account list and session revocation | JDBC-backed account repository plus Spring Security `SessionRegistry` |
-| `backend/src/main/java/com/paylume/hr/repository/` | Typed repository contracts used by services | Registered by `JdbcRepositoryRegistrar`; CRUD and derived predicates execute through `JdbcClient` |
+| `backend/src/main/java/com/workharbor/hr/repository/` | Typed repository contracts used by services | Registered by `JdbcRepositoryRegistrar`; CRUD and derived predicates execute through `JdbcClient` |
 | `persistence/JdbcRepositoryFactory.java` | Maps the plain model classes and repository method predicates to bound SQL | `JdbcClient`; no EntityManager or ORM |
 | `JdbcClientExecutor.java` | Maps explicit SQL projections to DTO records | `JdbcClient` |
 
