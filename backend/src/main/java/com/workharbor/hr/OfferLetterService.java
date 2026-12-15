@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.workharbor.hr.repository.AccountInvitationRepository;
 
 @Service
 class OfferLetterService {
@@ -17,14 +18,19 @@ class OfferLetterService {
     private final PayrollService payroll;
     private final CompanySetupService companySetup;
     private final OfferLetterPdf pdf;
+    private final AccountSetupService accountSetup;
+    private final AccountInvitationRepository invitations;
 
     OfferLetterService(HrService hr, EmployeeService employees, PayrollService payroll,
-                       CompanySetupService companySetup, OfferLetterPdf pdf) {
+                       CompanySetupService companySetup, OfferLetterPdf pdf, AccountSetupService accountSetup,
+                       AccountInvitationRepository invitations) {
         this.hr = hr;
         this.employees = employees;
         this.payroll = payroll;
         this.companySetup = companySetup;
         this.pdf = pdf;
+        this.accountSetup = accountSetup;
+        this.invitations = invitations;
     }
 
     @Transactional
@@ -57,6 +63,23 @@ class OfferLetterService {
         if (!salaryExists) return Optional.empty();
         return Optional.of(generate(actor, employeeId));
     }
+
+    AcceptanceResult recordAcceptance(HrService.Person actor, String employeeId, LocalDate acceptedOn) {
+        requireOwner(actor);
+        employees.recordOfferAcceptance(actor, employeeId, acceptedOn);
+        boolean setupComplete = invitations.findByCompanyIdAndAccountId(actor.companyId(), employeeId)
+                .map(invitation -> "ACCEPTED".equals(invitation.getStatus())).orElse(false);
+        if (setupComplete) return new AcceptanceResult(acceptedOn, null, "This employee has already completed account setup.");
+        try {
+            return new AcceptanceResult(acceptedOn, accountSetup.createAccountSetupLink(employeeId, actor.id()),
+                    "Acceptance recorded. Copy and share this one-time setup link with the employee.");
+        } catch (ResponseStatusException failure) {
+            return new AcceptanceResult(acceptedOn, null,
+                    "Acceptance was recorded, but a setup link could not be generated right now. Use Team setup links to try again.");
+        }
+    }
+
+    record AcceptanceResult(LocalDate acceptedOn, String setupUrl, String setupMessage) {}
 
     private void requireOwner(HrService.Person actor) {
         if (actor.role() != HrService.Role.COMPANY_ADMIN) {

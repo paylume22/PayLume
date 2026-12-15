@@ -32,7 +32,7 @@ class TeamMemberProvisioningService {
 
     record ProvisionedAccount(String id, String email, String setupUrl, String offerLetterDocumentId) {}
 
-    // Roll back the employee record if salary setup or link creation fails.
+    // Roll back the employee record if salary setup, offer generation, or provisioning fails.
     @Transactional
     public ProvisionedAccount addPerson(HrService.Person actor, String name, String email, HrService.Role role,
             String managerId, LocalDate startDate, String jobTitle, String department,
@@ -65,7 +65,9 @@ class TeamMemberProvisioningService {
     }
 
     private ProvisionedAccount provisionedAccount(HrService.Person actor, HrService.ImportedAccount account, boolean salaryProvided) {
-        String setupUrl = accountSetup.createAccountSetupLink(account.id(), actor.id());
+        // Employees receive their setup link only after the Owner records offer acceptance.
+        String setupUrl = account.role() == HrService.Role.EMPLOYEE ? null
+                : accountSetup.createAccountSetupLink(account.id(), actor.id());
         String offerLetterId = salaryProvided && actor.role() == HrService.Role.COMPANY_ADMIN
                 ? offerLetters.generateIfReady(actor, account.id()).map(EmployeeService.EmployeeDocument::id).orElse(null)
                 : null;

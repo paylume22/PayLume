@@ -87,6 +87,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .onboarding-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .86rem; }
 .activate-employee { background: #e2f6f2; border: 1px solid #c3e8df; color: #06554f; border-radius: 7px; padding: .28rem .55rem; font-weight: 650; }
 .activate-employee:hover:not(:disabled) { background: #cceee8; }
+.setup-link-card.offer-only { grid-template-columns: minmax(0, 1fr); }
 .status { display: inline-block; padding: .3rem .65rem; border-radius: 99px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
 .status.open { color: #315c43; background: #eaf4e6; }
 .status.confirmed, .status.approved { color: #26583a; background: #e3f3e6; }

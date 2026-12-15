@@ -44,7 +44,7 @@ class HrService {
         COMPANY_REGISTERED, COMPANY_PROFILE_UPDATED, COMPANY_LOGO_UPLOADED, COMPANY_LOGO_REMOVED,
         ACCOUNT_CREATED, EMPLOYEE_ONBOARDING_STARTED, EMPLOYEE_UPDATED, EMPLOYEE_ACTIVATED, EMPLOYEE_OFFBOARDED,
         EMPLOYEE_REHIRED, MANAGER_CHANGED, ACCOUNT_ROLE_CHANGED, ONBOARDING_TEMPLATE_UPDATED, ORGANIZATION_STRUCTURE_CHANGED,
-        OFFER_LETTER_GENERATED,
+        OFFER_LETTER_GENERATED, OFFER_ACCEPTED,
         HOLIDAY_ADDED, HOLIDAY_UPDATED, HOLIDAY_REMOVED, LEAVE_TYPE_ADDED, WEEKLY_OFF_DAYS_UPDATED,
         PAY_COMPONENT_WAGE_FLAG_CHANGED, ATTENDANCE_WARNING_ACKNOWLEDGED, ATTENDANCE_MONTH_REOPENED,
         PAYROLL_ADJUSTMENT_ADDED, PAYROLL_ADJUSTMENT_REMOVED, PAYROLL_RUN_REOPENED, SALARY_REVISION_CREATED,
@@ -58,13 +58,13 @@ class HrService {
     record Company(String id, String name, LocalDate createdOn, long peopleCount) {}
     record BulkPerson(String name, String email, Role role, String managerEmail, LocalDate startDate,
                       String jobTitle, String department, BigDecimal monthlySalary, String salaryCurrency) {}
-    record ImportedAccount(String id, String email) {}
+    record ImportedAccount(String id, String email, Role role) {}
     record RegistrationCheck(boolean duplicateName, boolean matchingDomain) {}
     record OwnerAccount(String companyId, String email) {}
     record Person(String id, String name, String email, Role role, String companyId, String companyName,
                   String managerId, String managerName, EmploymentStatus employmentStatus, LocalDate startDate,
                   String jobTitle, String department, LocalDate endDate, String offboardingReason,
-                  boolean companySetupComplete) {}
+                  boolean companySetupComplete, boolean offerAccepted) {}
     record Holiday(String id, String name, LocalDate date) {}
     record AuditEvent(String id, String actorName, AuditAction action, String targetId, String targetLabel, String details, OffsetDateTime createdAt) {}
     record LeaveType(String id, String name, boolean paid, boolean builtIn) {}
@@ -85,7 +85,10 @@ class HrService {
             SELECT a.id, a.name, a.email, a.role, a.company_id, c.name AS company_name,
                    a.manager_id, m.name AS manager_name, a.employment_status, a.start_date,
                    a.job_title, a.department, a.end_date, a.offboarding_reason,
-                   COALESCE(c.setup_completed, TRUE) AS company_setup_complete
+                   COALESCE(c.setup_completed, TRUE) AS company_setup_complete,
+                   EXISTS (SELECT 1 FROM employee_history eh
+                           WHERE eh.company_id = a.company_id AND eh.employee_id = a.id
+                             AND eh.event_type = 'OFFER_ACCEPTED') AS offer_accepted
             FROM accounts a
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN accounts m ON m.id = a.manager_id
@@ -280,7 +283,7 @@ class HrService {
         }
         applyOnboardingTemplates(admin.companyId(), role, departmentId, accountId, reviewer,
                 startDate == null ? LocalDate.now() : startDate);
-        return new ImportedAccount(accountId, email);
+        return new ImportedAccount(accountId, email, role);
     }
 
     @Transactional
@@ -336,7 +339,7 @@ class HrService {
             }
             String accountId = jdbc.sql("SELECT id FROM accounts WHERE company_id = :company AND email = :email")
                     .param("company", admin.companyId()).param("email", email).query(String.class).single();
-            created.add(new ImportedAccount(accountId, email));
+            created.add(new ImportedAccount(accountId, email, row.role()));
         }
         return created;
     }
@@ -552,6 +555,10 @@ class HrService {
                 .query(Person.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee not found."));
         if (status == EmploymentStatus.ACTIVE && employee.employmentStatus() == EmploymentStatus.ONBOARDING) {
+            Long offerAccepted = jdbc.sql("SELECT COUNT(*) FROM employee_history WHERE company_id = :company AND employee_id = :employee AND event_type = 'OFFER_ACCEPTED'")
+                    .param("company", admin.companyId()).param("employee", accountId).query(Long.class).single();
+            if (offerAccepted == 0) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Record the employee’s offer acceptance before activating them.");
             if (effectiveDate.isAfter(LocalDate.now())) {
                 throw badRequest("An employee cannot be activated before their start date.");
             }

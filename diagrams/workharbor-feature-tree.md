@@ -17,6 +17,10 @@ mindmap
       Team member and CSV setup
       Offer letter generated from onboarding and salary details
       Offer letter saved to employee documents for download
+      Owner records offer acceptance date and optional signed copy
+      Employee setup link becomes available after offer acceptance
+      Owner activates employee on or after the planned start date
+      Manager completes onboarding tasks assigned by the Owner
       Manual password setup links
     Roles and access
       Platform Owner
@@ -74,6 +78,10 @@ WorkHarbor
 │   ├── Add Employees by Company Owner or their Manager
 │   ├── CSV import, onboarding templates, tasks and documents
 │   ├── Owner-generated offer letter PDF from job, start date and salary details
+│   ├── Owner records acceptance date and may upload the signed offer copy
+│   ├── Employee account setup link is generated after offer acceptance
+│   ├── Owner activates the Employee on or after their planned start date
+│   ├── Manager completes onboarding tasks assigned by the Owner
 │   ├── Salary revisions and employment history
 │   ├── Leave of absence, return, offboarding, settlement and rehire
 │   └── Goals, reviews, training, certifications and skills

@@ -49,7 +49,7 @@ const navigationGroups = [
   { label: 'Settings', items: ['organization', 'leave-types', 'leave-policies', 'audit', 'security', 'account'] },
 ]
 const documentLabels = {
-  OFFER_LETTER: 'Offer letter', CONTRACT: 'Contract', TAX_FORM: 'Tax form',
+  OFFER_LETTER: 'Offer letter', OFFER_ACCEPTANCE: 'Signed offer acceptance', CONTRACT: 'Contract', TAX_FORM: 'Tax form',
   POLICY_ACK: 'Policy acknowledgement', PAYSLIP: 'Payslip', OTHER: 'Other',
 }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
@@ -70,6 +70,7 @@ const auditActions = {
   ACCOUNT_ROLE_CHANGED: 'Account role changed',
   ORGANIZATION_STRUCTURE_CHANGED: 'Organization structure changed',
   OFFER_LETTER_GENERATED: 'Offer letter generated',
+  OFFER_ACCEPTED: 'Offer acceptance recorded',
   ONBOARDING_TEMPLATE_UPDATED: 'Onboarding template updated',
   EMPLOYEE_ONBOARDING_STARTED: 'Employee onboarding started',
   CANDIDATE_ADDED: 'Candidate added',
@@ -509,6 +510,8 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   const [error, setError] = useState('')
   const [offerLetterError, setOfferLetterError] = useState('')
   const [generatingOfferLetter, setGeneratingOfferLetter] = useState(false)
+  const [acceptanceSetupUrl, setAcceptanceSetupUrl] = useState('')
+  const [acceptanceSetupNotice, setAcceptanceSetupNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision((value) => value + 1)
   useEffect(() => {
@@ -531,6 +534,7 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   if (!data) return <p role="status" className="muted">Loading employee record…</p>
   const { profile, organization, types } = data
   const offerLetter = data.documents.find((document) => document.category === 'OFFER_LETTER')
+  const offerAcceptance = data.history.find((event) => event.eventType === 'OFFER_ACCEPTED')
   const offerEffectiveDate = employee.startDate || localToday()
   const salaryReadyForOffer = data.salaryRevisions.some((item) => item.effectiveFrom <= offerEffectiveDate)
   async function generateOfferLetter() {
@@ -547,12 +551,27 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   }
   return <>
     <div className="record-toolbar"><button className="secondary" onClick={close}>← Team directory</button><span className={`badge employee-${employee.employmentStatus.toLowerCase()}`}>{employee.employmentStatus.replace('_', ' ')}</span></div>
-    {salaryManagementEnabled && <Panel title="Offer letter">
+    {salaryManagementEnabled && <Panel title="Offer and acceptance" description="The Company Owner issues the offer, records the acceptance date, and then shares the employee’s account setup link.">
       <div className="panel-inset offer-letter-panel">
         {offerLetter ? <OfferLetterDownload id={offerLetter.id} detail={offerLetter.fileName} />
           : salaryReadyForOffer ? <button className="primary" disabled={generatingOfferLetter} onClick={generateOfferLetter}>{generatingOfferLetter ? 'Generating…' : 'Generate offer letter'}</button>
             : <p className="muted">Add a starting salary effective on or before the employee’s start date to generate the offer letter.</p>}
         {offerLetterError && <p className="feedback error" role="alert">{offerLetterError}</p>}
+        {offerLetter && !offerAcceptance && employee.employmentStatus === 'ONBOARDING' && <>
+          <p className="muted">When the employee accepts, record the date below. WorkHarbor will then create a fresh one-time setup link.</p>
+          <ActionForm className="panel-form" button="Record acceptance & create setup link"
+            onSuccess={(result) => { setAcceptanceSetupUrl(result.setupUrl || ''); setAcceptanceSetupNotice(result.setupMessage || 'Acceptance recorded.'); refresh() }}
+            onSave={(body) => api(`/people/${employee.id}/offer-acceptance`, { method: 'POST', body: { acceptedOn: body.acceptedOn } })}>
+            <Field label="Date accepted" name="acceptedOn" type="date" defaultValue={localToday()} max={localToday()} />
+          </ActionForm>
+        </>}
+        {offerAcceptance && <>
+          <p className="feedback success" role="status">Accepted on {formatDate(offerAcceptance.effectiveOn)}.</p>
+          {acceptanceSetupNotice && <p className={acceptanceSetupUrl ? 'feedback success' : 'feedback'} role="status">{acceptanceSetupNotice}</p>}
+          {acceptanceSetupUrl ? <SetupLinkCard url={acceptanceSetupUrl} email={employee.email} />
+            : !acceptanceSetupNotice && <p className="muted">If the employee still needs to set a password, generate a link from Team setup links.</p>}
+          <p className="muted">Optional signed copy: upload it under “Signed offer acceptance” in Secure documents.</p>
+        </>}
       </div>
     </Panel>}
     <Panel title={`Employee record · ${employee.name}`} description={`${employee.jobTitle || 'Employee'} · ${employee.email}`}>
@@ -610,7 +629,7 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
       rows={data.tasks.map((task) => ({ id: task.id, cells: [<><span className="badge">{task.taskType === 'DOCUMENT' ? 'Document' : 'Task'}</span> {task.title}<small className="cell-detail">{task.description}</small></>, task.assignedToName || '—', task.dueDate ? formatDate(task.dueDate) : '—', task.completedAt ? auditTime.format(new Date(task.completedAt)) : 'No',
         <button className="text-button" onClick={async () => { await api(`/people/${employee.id}/tasks/${task.id}`, { method: 'PATCH', body: { completed: !task.completedAt } }); refresh() }}>{task.completedAt ? 'Reopen' : 'Mark complete'}</button>] }))} />
     </Panel>
-    <Panel title="Secure documents"><DocumentUpload employeeId={employee.id} refresh={refresh} />
+    <Panel title="Secure documents"><DocumentUpload employeeId={employee.id} refresh={refresh} allowOfferDocuments={salaryManagementEnabled} />
       <Table headings={['File','Type','Retention','Download']} empty="No employee documents."
         rows={data.documents.map((doc) => ({ id: doc.id, cells: [doc.fileName, documentLabels[doc.category], doc.retentionUntil ? formatDate(doc.retentionUntil) : '—', <DocumentDownload doc={doc} />] }))} />
     </Panel>
@@ -687,12 +706,12 @@ function PeopleCsvImport({ refresh }) {
     setRows(parsed); setErrors(errorsForRows)
   }
   async function confirmImport() {
-    if (!window.confirm(`Create ${rows.length} accounts and generate one-time setup links to share with each person?`)) return
+    if (!window.confirm(`Create ${rows.length} accounts? Manager setup links will be ready now; Employee setup links are created after the Owner records offer acceptance.`)) return
     setBusy(true); setMessage('')
     setSetupLinks([])
     try {
       const result = await api('/people/import', { method: 'POST', body: { people: rows } })
-      setMessage(`${result.created} accounts created. Copy and share each one-time setup link below.`)
+      setMessage(`${result.created} accounts created. Offer letters were generated for members with a starting salary. For an Employee without an offer, add salary and generate the offer from their HR record. Record acceptance to create each Employee setup link; Manager links are ready below.`)
       setSetupLinks(result.setupLinks || [])
       setRows([]); setFileName(''); refresh()
     } catch (failure) { setErrors([failure.message]) }
@@ -727,12 +746,12 @@ function InvitationPanel({ list, refresh }) {
     catch (failure) { setError(failure.message) }
     finally { setWorking(null) }
   }
-  return <Panel title="Team setup links" description="Generate a one-time password setup link and share it directly with each Manager or Employee. WorkHarbor does not send email during development.">
+  return <Panel title="Team setup links" description="Generate and share a one-time password setup link. Record an Employee’s offer acceptance first. WorkHarbor does not send email during development.">
     {error && <p className="feedback error" role="alert">{error}</p>}
     {notice && <p className="feedback success" role="status">{notice}</p>}
     {setupUrl && <SetupLinkCard url={setupUrl} />}
     <Table headings={['Team member','Role','Account setup','Link generated','Action']} empty="Add a Manager or Employee to generate a setup link."
-      rows={list.map((item) => ({ id: item.id, cells: [item.name, roleNames[item.role] || item.role, item.status === 'ACCEPTED' ? 'Password set' : 'Needs password setup', item.linkGeneratedAt ? auditTime.format(new Date(item.linkGeneratedAt)) : 'Not generated', item.status === 'ACCEPTED' ? 'Complete' : <button className="text-button" disabled={working === item.id} onClick={() => resend(item)}>{working === item.id ? 'Generating…' : item.linkGeneratedAt ? 'Generate new link' : 'Generate setup link'}</button>] }))} />
+      rows={list.map((item) => ({ id: item.id, cells: [item.name, roleNames[item.role] || item.role, item.status === 'ACCEPTED' ? 'Password set' : 'Needs password setup', item.linkGeneratedAt ? auditTime.format(new Date(item.linkGeneratedAt)) : 'Not generated', item.status === 'ACCEPTED' ? 'Complete' : item.role === 'EMPLOYEE' && !item.offerAccepted ? 'Awaiting offer acceptance' : <button className="text-button" disabled={working === item.id} onClick={() => resend(item)}>{working === item.id ? 'Generating…' : item.linkGeneratedAt ? 'Generate new link' : 'Generate setup link'}</button>] }))} />
   </Panel>
 }
 
@@ -744,6 +763,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   const [actionError, setActionError] = useState('')
   const [setupUrl, setSetupUrl] = useState('')
   const [offerLetterDocumentId, setOfferLetterDocumentId] = useState(null)
+  const [employeeSetupPending, setEmployeeSetupPending] = useState(false)
   const [recordId, setRecordId] = useState(null)
   const [roleChangeId, setRoleChangeId] = useState(null)
   const managers = list.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
@@ -767,8 +787,8 @@ function People({ list, refresh, managerMode = false, organization, invitations 
   }
   if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
-    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="Create their account and share the one-time password setup link directly.">
-      <ActionForm className="panel-form onboarding-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); refresh() }}
+    <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. The Company Owner records offer acceptance before an Employee setup link is created. No email is sent during development.">
+      <ActionForm className="panel-form onboarding-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl || ''); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setEmployeeSetupPending(selectedRole === 'EMPLOYEE' && !result.setupUrl); setRole('MANAGER'); refresh() }}
         onSave={(body) => api('/people', { method: 'POST', body: { ...body, role: selectedRole,
           monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
           salaryCurrency: body.monthlySalary ? (body.salaryCurrency || 'INR').toUpperCase() : null } })}>
@@ -805,6 +825,7 @@ function People({ list, refresh, managerMode = false, organization, invitations 
         {!managerMode && selectedRole === 'EMPLOYEE' && !managers.length && <p className="muted">The Company Owner will temporarily receive this employee’s approvals. Reassign the employee to a Manager later from the team directory.</p>}
       </ActionForm>
       {setupUrl && <SetupLinkCard url={setupUrl} offerLetterDocumentId={offerLetterDocumentId} />}
+      {employeeSetupPending && !offerLetterDocumentId && <p className="feedback success" role="status">The Employee’s account setup link will be generated after the Company Owner adds the salary, issues the offer letter, and records acceptance. Open their employee record to continue.</p>}
     </Panel>
     {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status']} empty="You have not added any employees yet."
       rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' ')] }))} /></Panel>}
@@ -873,8 +894,10 @@ function People({ list, refresh, managerMode = false, organization, invitations 
             {person.role === 'EMPLOYEE' && <>
               <button className="text-button" aria-label={`Edit ${person.name}`} onClick={() => setEmployeeId(person.id)}>Edit</button>
               <button className="text-button" aria-label={`Open HR record for ${person.name}`} onClick={() => setRecordId(person.id)}>HR record</button>
-              {person.employmentStatus === 'ONBOARDING' && <button className="activate-employee" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
-                aria-label={`Activate ${person.name}`} onClick={() => activate(person)}>{workingId === person.id ? 'Saving…' : 'Activate'}</button>}
+              {person.employmentStatus === 'ONBOARDING' && (person.offerAccepted
+                ? <button className="activate-employee" disabled={workingId === person.id || (person.startDate && person.startDate > localToday())}
+                    aria-label={`Activate ${person.name}`} onClick={() => activate(person)}>{workingId === person.id ? 'Saving…' : 'Activate'}</button>
+                : <span className="cell-detail">Awaiting offer acceptance</span>)}
               {['ACTIVE','ON_LEAVE'].includes(person.employmentStatus) && <button className="text-button danger" aria-label={`Offboard ${person.name}`}
                 onClick={() => setOffboardingId(person.id)}>Offboard</button>}
             </>}
@@ -1196,7 +1219,7 @@ function EmployeeProfilePage({ profile, employeeId, refresh, showBankDetails }) 
   </>
 }
 
-function DocumentUpload({ employeeId, refresh }) {
+function DocumentUpload({ employeeId, refresh, allowOfferDocuments = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [category, setCategory] = useState('CONTRACT')
@@ -1221,11 +1244,11 @@ function DocumentUpload({ employeeId, refresh }) {
   return <form className="panel-form" onSubmit={submit}>
     <fieldset disabled={busy}><div className="form-grid">
       <Field label="Document type"><select name="category" value={category} onChange={(event) => setCategory(event.target.value)}>
-        {Object.entries(documentLabels).filter(([value]) => employeeId || value !== 'OFFER_LETTER')
+        {Object.entries(documentLabels).filter(([value]) => allowOfferDocuments || !['OFFER_LETTER', 'OFFER_ACCEPTANCE'].includes(value))
           .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></Field>
       <Field label="Keep until (optional)" name="retentionUntil" type="date" required={false} />
-      <Field label="File"><input name="file" type="file" accept={category === 'OFFER_LETTER' ? '.pdf' : '.pdf,.docx,.jpg,.jpeg,.png,.txt'} required /></Field>
+      <Field label="File"><input name="file" type="file" accept={['OFFER_LETTER', 'OFFER_ACCEPTANCE'].includes(category) ? '.pdf' : '.pdf,.docx,.jpg,.jpeg,.png,.txt'} required /></Field>
     </div><div className="form-actions"><button className="primary">{busy ? 'Uploading…' : 'Upload document'}</button></div></fieldset>
     {error && <p className="feedback error" role="alert">{error}</p>}
   </form>
@@ -1450,6 +1473,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
   const [saving, setSaving] = useState(false)
   const [teamSetupUrl, setTeamSetupUrl] = useState('')
   const [teamOfferLetterDocumentId, setTeamOfferLetterDocumentId] = useState(null)
+  const [teamEmployeeSetupPending, setTeamEmployeeSetupPending] = useState(false)
   const managers = people.filter((person) => person.role === 'MANAGER' && person.employmentStatus === 'ACTIVE')
 
   function setStep(nextStep) {
@@ -1513,8 +1537,8 @@ function CompanySetup({ user, onComplete, onSignOut }) {
 
     {step === 2 && <>
       <div className="setup-step-heading"><span>03 / 05 · Optional</span><h2>Build your team</h2><p>Add Managers and Employees from the same form, including a starting monthly salary. If no Manager exists yet, the Company Owner can temporarily receive employee approvals. You can skip this and add people later.</p></div>
-      <Panel title="Add a team member" description="Choose their role, start date, organization details, and starting salary. WorkHarbor creates the salary revision and an offer letter PDF, then saves the letter to the employee’s documents. You can download it with the setup link below; no email is sent.">
-        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl); setTeamOfferLetterDocumentId(result.offerLetterDocumentId || null); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
+      <Panel title="Add a team member" description="Choose their role, start date, organization details, and starting salary. WorkHarbor creates the salary revision and offer letter PDF. Employee setup links are generated after acceptance; Manager links are ready to share. No email is sent during development.">
+        <ActionForm className="panel-form" button={role === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setTeamSetupUrl(result.setupUrl || ''); setTeamOfferLetterDocumentId(result.offerLetterDocumentId || null); setTeamEmployeeSetupPending(role === 'EMPLOYEE' && !result.setupUrl); setRole('MANAGER'); loadSetup().catch((failure) => setError(failure.message)) }}
           onSave={(body) => api('/people', { method: 'POST', body: { ...body, startDate: body.startDate || null,
             monthlySalary: Number(body.monthlySalary), salaryCurrency: payrollSettings?.currency || 'INR' } })}>
           <div className="form-grid">
@@ -1541,6 +1565,7 @@ function CompanySetup({ user, onComplete, onSignOut }) {
           {role === 'EMPLOYEE' && !managers.length && <p className="setup-note">You can add the employee now. The Company Owner will temporarily receive approvals; assign a Manager from People later.</p>}
         </ActionForm>
         {teamSetupUrl && <SetupLinkCard url={teamSetupUrl} offerLetterDocumentId={teamOfferLetterDocumentId} />}
+        {teamEmployeeSetupPending && !teamOfferLetterDocumentId && <p className="feedback success" role="status">The Employee’s account setup link will be available after the Company Owner adds salary, issues the offer letter, and records acceptance from the employee record.</p>}
         <Table headings={['Name','Email','Role','Reports to','Status']} empty="No additional team members added yet. The Company Owner account is ready."
           rows={people.filter((person) => ['MANAGER','EMPLOYEE'].includes(person.role)).map((person) => ({ id: person.id, cells: [person.name,person.email,roleNames[person.role],person.managerName || '—',person.employmentStatus.replace('_',' ')] }))} />
       </Panel>

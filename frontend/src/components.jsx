@@ -62,8 +62,8 @@ export function Table({ headings, rows, empty }) {
 export function SetupLinkCard({ url, email, offerLetterDocumentId }) {
   const [copyResult, setCopyResult] = useState(null)
   const linkInput = useRef(null)
-  if (!url) return null
-  const fullUrl = new URL(url, window.location.origin).toString()
+  if (!url && !offerLetterDocumentId) return null
+  const fullUrl = url ? new URL(url, window.location.origin).toString() : ''
   const result = copyResult?.url === fullUrl ? copyResult.message : null
   async function copyLink() {
     try {
@@ -75,16 +75,16 @@ export function SetupLinkCard({ url, email, offerLetterDocumentId }) {
       setCopyResult({ url: fullUrl, message: 'Copy the selected link to share it.' })
     }
   }
-  return <div className="setup-link-card">
+  return <div className={`setup-link-card ${url ? '' : 'offer-only'}`}>
     <div className="setup-link-heading">
-      <div><strong>Account setup link</strong>{email && <small>{email}</small>}</div>
-      <span className="setup-link-expiry">Expires in 30 minutes</span>
+      <div><strong>{url ? 'Account setup link' : 'Offer letter ready'}</strong>{email && <small>{email}</small>}</div>
+      {url && <span className="setup-link-expiry">Expires in 30 minutes</span>}
     </div>
-    <p>Share the link directly with the team member so they can set a password.</p>
-    <div className="setup-link-actions">
+    <p>{url ? 'Share the link directly with the team member so they can set a password.' : 'Record the employee’s acceptance from their employee record to generate an account setup link.'}</p>
+    {url && <div className="setup-link-actions">
       <input ref={linkInput} aria-label={`Setup link for ${email || 'team member'}`} readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
       <button type="button" className="secondary" onClick={copyLink}>Copy link</button>
-    </div>
+    </div>}
     {result && <p className="setup-link-result" role="status">{result}</p>}
     {offerLetterDocumentId && <OfferLetterDownload id={offerLetterDocumentId} detail="Saved to the employee’s documents." />}
   </div>

@@ -20,22 +20,25 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/invitations")
 class InvitationController {
     record Invitation(String id, String name, String email, String role, String status,
-                      OffsetDateTime linkGeneratedAt, OffsetDateTime acceptedAt) {}
+                      OffsetDateTime linkGeneratedAt, OffsetDateTime acceptedAt, boolean offerAccepted) {}
     record SetupLink(String setupUrl) {}
     private final HrService hr;
     private final AccountInvitationRepository invitations;
     private final AccountRepository accounts;
     private final AccountSetupService accountSetup;
+    private final EmployeeService employees;
 
-    InvitationController(HrService hr, AccountInvitationRepository invitations, AccountRepository accounts, AccountSetupService accountSetup) {
+    InvitationController(HrService hr, AccountInvitationRepository invitations, AccountRepository accounts,
+                         AccountSetupService accountSetup, EmployeeService employees) {
         this.hr = hr; this.invitations = invitations; this.accounts = accounts; this.accountSetup = accountSetup;
+        this.employees = employees;
     }
 
     @GetMapping
     List<Invitation> list(Principal principal) {
         HrService.Person owner = owner(principal);
         return invitations.findAllByCompanyIdOrderByStatusAscInvitedEmailAscIdAsc(owner.companyId()).stream()
-                .map(invitation -> toInvitation(invitation, owner.companyId())).toList();
+                .map(invitation -> toInvitation(invitation, owner)).toList();
     }
 
     @PostMapping("/{invitationId}/resend")
@@ -44,14 +47,18 @@ class InvitationController {
         var invitation = invitations.findByIdAndCompanyId(invitationId, owner.companyId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation not found."));
         if ("ACCEPTED".equals(invitation.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "This invitation has already been accepted.");
+        if ("EMPLOYEE".equals(invitation.getRole()) && !employees.offerAccepted(owner, invitation.getAccountId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Record the employee’s offer acceptance before generating an account setup link.");
+        }
         return new SetupLink(accountSetup.createAccountSetupLink(invitation.getAccountId(), owner.id()));
     }
 
-    private Invitation toInvitation(AccountInvitationEntity invitation, String companyId) {
-        AccountEntity account = accounts.findByIdAndCompanyId(invitation.getAccountId(), companyId)
+    private Invitation toInvitation(AccountInvitationEntity invitation, HrService.Person owner) {
+        AccountEntity account = accounts.findByIdAndCompanyId(invitation.getAccountId(), owner.companyId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invitation account not found."));
         return new Invitation(invitation.getId(), account.getName(), invitation.getInvitedEmail(), invitation.getRole(),
-                invitation.getStatus(), invitation.getSentAt(), invitation.getAcceptedAt());
+                invitation.getStatus(), invitation.getSentAt(), invitation.getAcceptedAt(),
+                !"EMPLOYEE".equals(invitation.getRole()) || employees.offerAccepted(owner, invitation.getAccountId()));
     }
 
     private HrService.Person owner(Principal principal) {

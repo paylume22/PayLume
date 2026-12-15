@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
@@ -27,8 +28,9 @@ import com.workharbor.hr.repository.LeaveRequestRepository;
 
 @Service
 class EmployeeService {
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
     enum EmploymentType { FULL_TIME, PART_TIME, CONTRACTOR, INTERN, TEMPORARY }
-    enum DocumentCategory { OFFER_LETTER, CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER }
+    enum DocumentCategory { OFFER_LETTER, OFFER_ACCEPTANCE, CONTRACT, TAX_FORM, POLICY_ACK, PAYSLIP, OTHER }
     enum DevelopmentType { TRAINING, CERTIFICATION, SKILL }
 
     record EmployeeProfile(String employeeId, String name, String workEmail, String jobTitle, String managerId,
@@ -472,8 +474,11 @@ class EmployeeService {
     EmployeeDocument uploadDocument(HrService.Person actor, String employeeId, DocumentCategory category,
                                     LocalDate retentionUntil, MultipartFile file) {
         requireSelfOrAdmin(actor, employeeId);
-        if (category == DocumentCategory.OFFER_LETTER && actor.role() != HrService.Role.COMPANY_ADMIN) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can issue offer letters.");
+        if (isOfferDocument(category) && actor.role() != HrService.Role.COMPANY_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can manage offer documents.");
+        }
+        if (category == DocumentCategory.OFFER_ACCEPTANCE && !offerAccepted(actor, employeeId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Record the employee’s offer acceptance before uploading a signed copy.");
         }
         ensureEmployeeRecord(actor.companyId(), employeeId);
         if (file == null || file.isEmpty() || file.getSize() > MAX_DOCUMENT_BYTES) {
@@ -489,11 +494,12 @@ class EmployeeService {
         if (fileName.isBlank()) fileName = "document";
         try {
             byte[] bytes = file.getBytes();
-            if (category == DocumentCategory.OFFER_LETTER
+            if (isOfferDocument(category)
                     && (!"application/pdf".equals(contentType) || !hasPdfHeader(bytes))) {
-                throw badRequest("Upload the offer letter as a PDF.");
+                throw badRequest("Upload offer documents as PDFs.");
             }
             String id = id();
+            // TODO hardening: encrypt employee documents at rest.
             jdbc.sql("""
                     INSERT INTO employee_documents (id, company_id, employee_id, file_name, category,
                         content_type, content_base64, retention_until)
@@ -530,6 +536,42 @@ class EmployeeService {
         return document(actor.companyId(), fileId).metadata();
     }
 
+    @Transactional
+    void recordOfferAcceptance(HrService.Person actor, String employeeId, LocalDate acceptedOn) {
+        requireAdmin(actor);
+        jdbc.sql("SELECT id FROM accounts WHERE id = :employee AND company_id = :company AND role = 'EMPLOYEE' AND employment_status = 'ONBOARDING' FOR UPDATE")
+                .param("company", actor.companyId()).param("employee", employeeId).query(String.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Offer acceptance can be recorded for an employee who is still onboarding."));
+        HrService.Person employee = hr.personById(actor, employeeId);
+        if (employee.role() != HrService.Role.EMPLOYEE || employee.employmentStatus() != HrService.EmploymentStatus.ONBOARDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Offer acceptance can be recorded for an employee who is still onboarding.");
+        }
+        if (acceptedOn.isAfter(LocalDate.now(BUSINESS_ZONE))) throw badRequest("The acceptance date cannot be in the future.");
+        boolean letterExists = jdbc.sql("SELECT COUNT(*) FROM employee_documents WHERE company_id = :company AND employee_id = :employee AND category = 'OFFER_LETTER'")
+                .param("company", actor.companyId()).param("employee", employeeId).query(Long.class).single() > 0;
+        if (!letterExists) throw new ResponseStatusException(HttpStatus.CONFLICT, "Generate the offer letter before recording acceptance.");
+        Long alreadyAccepted = jdbc.sql("SELECT COUNT(*) FROM employee_history WHERE company_id = :company AND employee_id = :employee AND event_type = 'OFFER_ACCEPTED'")
+                .param("company", actor.companyId()).param("employee", employeeId).query(Long.class).single();
+        if (alreadyAccepted > 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "This offer has already been recorded as accepted.");
+        history(actor.companyId(), employeeId, "OFFER_ACCEPTED", acceptedOn, "OFFERED", "ACCEPTED",
+                "Company Owner recorded the employee’s offer acceptance.");
+        CompanyAuditEventEntity event = new CompanyAuditEventEntity();
+        event.setId(id()); event.setCompanyId(actor.companyId()); event.setActorId(actor.id());
+        event.setAction(HrService.AuditAction.OFFER_ACCEPTED.name()); event.setTargetId(employeeId);
+        event.setTargetLabel(employee.name()); event.setDetails("Recorded offer acceptance effective " + acceptedOn + ".");
+        event.setCreatedAt(OffsetDateTime.now()); companyAuditRepository.save(event);
+    }
+
+    boolean offerAccepted(HrService.Person actor, String employeeId) {
+        requireAdmin(actor);
+        return jdbc.sql("SELECT COUNT(*) FROM employee_history WHERE company_id = :company AND employee_id = :employee AND event_type = 'OFFER_ACCEPTED'")
+                .param("company", actor.companyId()).param("employee", employeeId).query(Long.class).single() > 0;
+    }
+
+    private static boolean isOfferDocument(DocumentCategory category) {
+        return category == DocumentCategory.OFFER_LETTER || category == DocumentCategory.OFFER_ACCEPTANCE;
+    }
+
     private static boolean hasPdfHeader(byte[] bytes) {
         return bytes.length >= 5 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D'
                 && bytes[3] == 'F' && bytes[4] == '-';
@@ -549,8 +591,8 @@ class EmployeeService {
     @Transactional
     void deleteDocument(HrService.Person actor, String documentId) {
         StoredDocument doc = downloadDocument(actor, documentId);
-        if (doc.metadata().category() == DocumentCategory.OFFER_LETTER && actor.role() != HrService.Role.COMPANY_ADMIN) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can remove offer letters.");
+        if (isOfferDocument(doc.metadata().category()) && actor.role() != HrService.Role.COMPANY_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the Company Owner can remove offer documents.");
         }
         if (doc.metadata().retentionUntil() != null && doc.metadata().retentionUntil().isAfter(LocalDate.now())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This document is protected by its retention period.");

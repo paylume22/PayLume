@@ -68,6 +68,7 @@ class EmployeeController {
     record DevelopmentInput(@NotNull EmployeeService.DevelopmentType itemType,
                             @NotBlank @Size(max = 160) String title, @Size(max = 160) String provider,
                             LocalDate completedOn, LocalDate expiresOn, @Size(max = 1000) String notes) {}
+    record OfferAcceptanceInput(@NotNull LocalDate acceptedOn) {}
 
     private final HrService hr;
     private final EmployeeService employees;
@@ -111,6 +112,12 @@ class EmployeeController {
     @ResponseStatus(CREATED)
     EmployeeService.EmployeeDocument generateOfferLetter(Principal principal, @PathVariable String employeeId) {
         return offerLetters.generate(me(principal), employeeId);
+    }
+
+    @PostMapping("/people/{employeeId}/offer-acceptance")
+    OfferLetterService.AcceptanceResult recordOfferAcceptance(Principal principal, @PathVariable String employeeId,
+                                                               @Valid @RequestBody OfferAcceptanceInput input) {
+        return offerLetters.recordAcceptance(me(principal), employeeId, input.acceptedOn());
     }
 
     @GetMapping("/employee-profile")
