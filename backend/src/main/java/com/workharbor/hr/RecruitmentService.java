@@ -5,6 +5,7 @@ import com.workharbor.hr.repository.DepartmentRepository;
 import com.workharbor.hr.repository.RecruitmentCandidateRepository;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.http.HttpStatus;
@@ -19,7 +20,7 @@ class RecruitmentService {
 
     record Candidate(String id, String fullName, String email, String position, Stage stage,
                      OffsetDateTime interviewAt, String interviewLocation, String employeeId, OffsetDateTime createdAt) {}
-    record HireResult(String employeeId, String email, String setupUrl) {}
+    record HireResult(String employeeId, String email, String setupUrl, String offerLetterDocumentId) {}
 
     private final RecruitmentCandidateRepository candidates;
     private final DepartmentRepository departments;
@@ -92,7 +93,7 @@ class RecruitmentService {
 
     @Transactional
     public HireResult hire(HrService.Person actor, String id, LocalDate startDate, String departmentName,
-                           String departmentId, String managerId) {
+                           String departmentId, String managerId, BigDecimal monthlySalary, String salaryCurrency) {
         var record = lockCandidate(actor, id);
         if (!Stage.OFFERED.name().equals(record.getStage())) {
             throw invalidTransition("Record an offer before starting onboarding.");
@@ -106,11 +107,12 @@ class RecruitmentService {
         }
         // Keep the employee, setup link, and candidate update in one transaction so onboarding cannot start twice.
         var employee = provisioning.addPerson(actor, record.getFullName(), record.getEmail(), HrService.Role.EMPLOYEE,
-                managerId, startDate, record.getPosition(), department, selectedDepartmentId, null, null, null, null);
+                managerId, startDate, record.getPosition(), department, selectedDepartmentId, null, null,
+                monthlySalary, salaryCurrency);
         record.setStage(Stage.HIRED.name());
         record.setEmployeeId(employee.id());
         audit(actor, record, HrService.AuditAction.CANDIDATE_HIRED);
-        return new HireResult(employee.id(), employee.email(), employee.setupUrl());
+        return new HireResult(employee.id(), employee.email(), employee.setupUrl(), employee.offerLetterDocumentId());
     }
 
     private RecruitmentCandidateEntity lockCandidate(HrService.Person actor, String id) {

@@ -8,6 +8,9 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Pattern;
+import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -39,7 +42,9 @@ class RecruitmentController {
     record StageInput(@NotNull RecruitmentService.StageAction action) {}
     record InterviewInput(@NotNull OffsetDateTime interviewAt, @NotBlank @Size(max = 300) String location) {}
     record HireInput(@NotNull LocalDate startDate, @Size(max = 120) String department,
-                     @Size(max = 36) String departmentId, @Size(max = 36) String managerId) {}
+                     @Size(max = 36) String departmentId, @Size(max = 36) String managerId,
+                     @DecimalMin("0.01") BigDecimal monthlySalary,
+                     @Pattern(regexp = "[A-Za-z]{3}") String salaryCurrency) {}
 
     private final HrService hr;
     private final RecruitmentService recruitment;
@@ -88,14 +93,14 @@ class RecruitmentController {
     @PostMapping("/{id}/hire")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Hire a candidate and start onboarding",
-            description = "Requires a recorded offer, a start date, and a department. Returns a one-time account setup link.")
+            description = "Requires a recorded offer, a start date, and a department. An employee setup link is available after offer acceptance is recorded.")
     @ApiResponse(responseCode = "201", description = "Employee created in onboarding", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "400", description = "Invalid onboarding details")
     @ApiResponse(responseCode = "404", description = "Candidate or department not found in the signed-in company")
     @ApiResponse(responseCode = "409", description = "Candidate cannot be hired from the current stage or the email is already registered")
     RecruitmentService.HireResult hire(Principal principal, @PathVariable String id, @Valid @RequestBody HireInput input) {
         return recruitment.hire(hr.person(principal.getName()), id, input.startDate(), input.department(),
-                input.departmentId(), input.managerId());
+                input.departmentId(), input.managerId(), input.monthlySalary(), input.salaryCurrency());
     }
 
     @ExceptionHandler(ResponseStatusException.class)

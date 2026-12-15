@@ -27,14 +27,16 @@ class PayslipController {
     private final HrService hr;
     private final PayrollService payroll;
     private final FullFinalSettlementService settlements;
+    private final CompanySetupService companySetup;
     private final PayslipPdf pdf;
     private final PayrollNotifications notifications;
 
     PayslipController(HrService hr, PayrollService payroll, FullFinalSettlementService settlements,
-                      PayslipPdf pdf, PayrollNotifications notifications) {
+                      CompanySetupService companySetup, PayslipPdf pdf, PayrollNotifications notifications) {
         this.hr = hr;
         this.payroll = payroll;
         this.settlements = settlements;
+        this.companySetup = companySetup;
         this.pdf = pdf;
         this.notifications = notifications;
     }
@@ -42,13 +44,17 @@ class PayslipController {
     @GetMapping(value = "/payslips/{id}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     @Operation(summary = "Download an authorized monthly payslip revision as a PDF")
     ResponseEntity<byte[]> monthly(Principal principal, @PathVariable String id) {
-        return attachment(pdf.monthly(payroll.payslip(hr.sessionPerson(principal.getName()), id)));
+        HrService.Person actor = hr.sessionPerson(principal.getName());
+        var slip = payroll.payslip(actor, id);
+        return attachment(pdf.monthly(slip, companySetup.logoForPayslip(actor)));
     }
 
     @GetMapping(value = "/settlement-payslips/{id}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     @Operation(summary = "Download an authorized paid final-settlement payslip as a PDF")
     ResponseEntity<byte[]> settlement(Principal principal, @PathVariable String id) {
-        return attachment(pdf.settlement(settlements.paidPayslip(hr.sessionPerson(principal.getName()), id)));
+        HrService.Person actor = hr.sessionPerson(principal.getName());
+        var slip = settlements.paidPayslip(actor, id);
+        return attachment(pdf.settlement(slip, companySetup.logoForPayslip(actor)));
     }
 
     @GetMapping("/my-payslips/summary")

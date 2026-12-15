@@ -107,6 +107,12 @@ class CompanySetupService {
         return new Logo(company.getLogoContentType(), company.getLogoData());
     }
 
+    Logo logoForPayslip(HrService.Person actor) {
+        if (actor.companyId() == null) return null;
+        CompanyEntity company = company(actor.companyId());
+        return company.getLogoData() == null ? null : new Logo(company.getLogoContentType(), company.getLogoData());
+    }
+
     @Transactional
     void deleteLogo(HrService.Person actor) {
         requireOwner(actor);

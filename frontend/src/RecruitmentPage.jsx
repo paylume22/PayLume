@@ -18,7 +18,7 @@ function localDateTime(value) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-export default function RecruitmentPage({ candidates, people, departments, refresh, openPeople }) {
+export default function RecruitmentPage({ candidates, people, departments, salaryCurrency = 'INR', refresh, openPeople }) {
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
@@ -79,10 +79,14 @@ export default function RecruitmentPage({ candidates, people, departments, refre
     </Panel>}
 
     {selected?.form === 'hire' && <Panel title={`Start onboarding for ${item.fullName}`}
-      description={`The employee account will use ${item.email} and the position ${item.position}.`}>
-      <ActionForm className="panel-form" key={item.id} button="Create employee and setup link"
+      description={`The employee account will use ${item.email} and the position ${item.position}. Add starting salary to generate the offer letter; share the account setup link after recording acceptance.`}>
+      <ActionForm className="panel-form" key={item.id} button="Add employee to onboarding"
         onSuccess={(result) => { setSetupLink(result); setSelected(null); refresh() }}
-        onSave={(body) => api(`/recruitment/${item.id}/hire`, { method: 'POST', body })}>
+        onSave={(body) => api(`/recruitment/${item.id}/hire`, { method: 'POST', body: {
+          ...body,
+          monthlySalary: body.monthlySalary ? Number(body.monthlySalary) : null,
+          salaryCurrency: body.monthlySalary ? salaryCurrency : null,
+        } })}>
         <div className="form-grid three">
           <Field label="Start date" name="startDate" type="date" autoFocus />
           {departments.length ? <Field label="Department"><select name="departmentId" required defaultValue="">
@@ -93,14 +97,18 @@ export default function RecruitmentPage({ candidates, people, departments, refre
             <option value="">Company Owner</option>
             {managers.map((manager) => <option key={manager.id} value={manager.id}>{manager.name} ({manager.email})</option>)}
           </select></Field>
+          <Field label={`Starting monthly salary (${salaryCurrency}) · Optional`} name="monthlySalary" type="number" min="0.01" step="0.01" placeholder="e.g. 45000.00" />
         </div>
+        <p className="muted">If salary is not ready, add it from the employee record before issuing an offer.</p>
         <button className="text-button" type="button" onClick={() => setSelected(null)}>Cancel</button>
       </ActionForm>
     </Panel>}
 
     {setupLink && <Panel title="Employee onboarding started">
       <div className="panel-form">
-        <SetupLinkCard url={setupLink.setupUrl} email={setupLink.email} />
+        <SetupLinkCard url={setupLink.setupUrl} email={setupLink.email} offerLetterDocumentId={setupLink.offerLetterDocumentId} />
+        {!setupLink.setupUrl && !setupLink.offerLetterDocumentId && <p className="feedback success" role="status">Employee record created. Add a starting salary and generate the offer from People, then record acceptance to create the setup link.</p>}
+        {setupLink.offerLetterDocumentId && !setupLink.setupUrl && <p className="muted">Record acceptance from the employee record to generate their account setup link.</p>}
         <button className="secondary" onClick={openPeople}>Open People</button>
       </div>
     </Panel>}

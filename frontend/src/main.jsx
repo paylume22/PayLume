@@ -625,6 +625,7 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
         <Field label="Task or document" name="title" maxLength={160} /><Field label="Due date" name="dueDate" type="date" required={false} />
         <Field label="Responsible person"><select name="assigneeId" defaultValue={employee.id}>{people.filter((person) => person.employmentStatus !== 'OFFBOARDED').map((person) => <option key={person.id} value={person.id}>{person.name} · {roleNames[person.role]}</option>)}</select></Field></div>
       <Field label="Instructions" name="description" maxLength={500} required={false} />
+      <p className="muted setup-note">Examples: prepare a laptop and work email, grant Git or project-tool access, complete policy acknowledgement, schedule orientation, or collect tax and bank documents.</p>
     </ActionForm><Table headings={['Checklist item','Responsible','Due','Completed','Action']} empty="No onboarding tasks."
       rows={data.tasks.map((task) => ({ id: task.id, cells: [<><span className="badge">{task.taskType === 'DOCUMENT' ? 'Document' : 'Task'}</span> {task.title}<small className="cell-detail">{task.description}</small></>, task.assignedToName || '—', task.dueDate ? formatDate(task.dueDate) : '—', task.completedAt ? auditTime.format(new Date(task.completedAt)) : 'No',
         <button className="text-button" onClick={async () => { await api(`/people/${employee.id}/tasks/${task.id}`, { method: 'PATCH', body: { completed: !task.completedAt } }); refresh() }}>{task.completedAt ? 'Reopen' : 'Mark complete'}</button>] }))} />
@@ -1421,7 +1422,26 @@ function OrganizationReportingTree({ people }) {
   </Panel>
 }
 
+function companyTimezoneForCountry(country) {
+  const normalized = (country || '').trim().toLocaleLowerCase()
+  return ['india', 'republic of india', 'in'].includes(normalized) ? 'Asia/Kolkata' : ''
+}
+
 function CompanyProfileForm({ profile, refresh }) {
+  const [country, setCountry] = useState(profile.country || '')
+  const [timezone, setTimezone] = useState(() => companyTimezoneForCountry(profile.country) || profile.timezone || '')
+  useEffect(() => {
+    setCountry(profile.country || '')
+    setTimezone(companyTimezoneForCountry(profile.country) || profile.timezone || '')
+  }, [profile.country, profile.timezone])
+
+  function updateCountry(value) {
+    const suggestedTimezone = companyTimezoneForCountry(value)
+    setCountry(value)
+    if (suggestedTimezone) setTimezone(suggestedTimezone)
+    else if (companyTimezoneForCountry(country)) setTimezone('')
+  }
+
   async function save(values) {
     const { logo, ...company } = values
     await api('/company-profile', { method: 'PUT', body: {
@@ -1447,13 +1467,14 @@ function CompanyProfileForm({ profile, refresh }) {
     <ActionForm className="panel-form" button="Save company profile" onSuccess={refresh} onSave={save}>
       <div className="form-grid">
         <Field label="Company name" name="companyName" maxLength={120} defaultValue={profile.companyName} autoComplete="organization" />
-        <Field label="Country" name="country" maxLength={100} defaultValue={profile.country || ''} placeholder="e.g. India" autoComplete="country-name" />
-        <Field label="Time zone" name="timezone" maxLength={80} defaultValue={profile.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || ''} placeholder="e.g. Asia/Kolkata" />
+        <Field label="Country"><input name="country" maxLength={100} value={country} onChange={(event) => updateCountry(event.target.value)} placeholder="e.g. India" autoComplete="country-name" required /></Field>
+        <Field label="Time zone"><input name="timezone" maxLength={80} value={timezone} onChange={(event) => setTimezone(event.target.value)} placeholder="e.g. Asia/Kolkata" required /></Field>
         <Field label="Industry" name="industry" maxLength={120} defaultValue={profile.industry || ''} required={false} placeholder="e.g. Financial services" />
         <Field label="Company size"><select name="companySize" defaultValue={profile.companySize || ''}><option value="">Choose later</option>{['1-10','11-50','51-200','201-500','501-1000','1000+'].map((size) => <option key={size} value={size}>{size} employees</option>)}</select></Field>
         <Field label="Website" name="website" type="url" maxLength={254} defaultValue={profile.website || ''} required={false} placeholder="https://example.com" autoComplete="url" />
         <Field label="Company logo"><input type="file" name="logo" accept="image/png,image/jpeg,image/webp" /></Field>
       </div>
+      <p className="muted setup-note">India automatically uses Asia/Kolkata. For another country, enter its IANA time zone; this field does not use your device’s time zone.</p>
       <Field label="Business address"><textarea name="businessAddress" maxLength={500} rows={3} defaultValue={profile.businessAddress || ''} /></Field>
       <p className="muted setup-note">PNG, JPG, or WebP · Up to 5 MB · Optional now, editable later</p>
     </ActionForm>
@@ -1690,7 +1711,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
       : page === 'holidays' && canRequestLeave ? [['holidays', pagePaths.holidays], ['leave', pagePaths.leave]]
       : page === 'organization' ? [['organization', pagePaths.organization], ['people', pagePaths.people], ['companyProfile', '/company-profile']]
       : page === 'people' && user.role === 'COMPANY_ADMIN' ? [['people', pagePaths.people], ['organization', '/organization'], ['invitations', '/invitations']]
-      : page === 'recruitment' ? [['recruitment', pagePaths.recruitment], ['people', pagePaths.people], ['organization', pagePaths.organization]]
+      : page === 'recruitment' ? [['recruitment', pagePaths.recruitment], ['people', pagePaths.people],
+        ['organization', pagePaths.organization], ['payrollSettings', '/payroll/settings']]
       : page === 'leave-policies' ? [['policies', pagePaths['leave-policies']], ['leave-types', pagePaths['leave-types']], ['balanceSettings', '/leave-policies/settings']]
       : page === 'security' ? [['sessions', pagePaths.security]]
       : page === 'onboarding' ? [['templates', pagePaths.onboarding], ['organization', '/organization']]
@@ -1726,7 +1748,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
     case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
     case 'recruitment': return <RecruitmentPage candidates={data.recruitment} people={data.people}
-      departments={data.organization.departments} refresh={refresh} openPeople={() => navigate('people')} />
+      departments={data.organization.departments} salaryCurrency={data.payrollSettings.currency}
+      refresh={refresh} openPeople={() => navigate('people')} />
     case 'profile': return <EmployeeProfilePage profile={data.profile} employeeId={user.id} refresh={refresh}
       showBankDetails={user.role !== 'COMPANY_ADMIN'} />
     case 'documents': return <DocumentsPage list={data.documents} refresh={refresh} />
@@ -2664,7 +2687,8 @@ function OnboardingTemplatesPage({ templates, departments, refresh }) {
         <div className="form-grid"><Field label="Checklist item type"><select name="itemType"><option value="TASK">Task</option><option value="DOCUMENT">Required document</option></select></Field>
           <Field label="Task or document name" name="title" maxLength={160} /><Field label="Responsible role"><select name="assigneeRole"><option value="EMPLOYEE">Employee</option><option value="MANAGER">Reporting manager</option><option value="OWNER">Company Owner</option></select></Field>
           <Field label="Due days after start" name="dueAfterDays" type="number" min="0" max="365" defaultValue="7" /></div>
-        <Field label="Instructions" name="description" maxLength={500} required={false} />
+      <Field label="Instructions" name="description" maxLength={500} required={false} />
+      <p className="muted setup-note">Examples: prepare a laptop and work email, grant Git and project-tool access, complete security or policy acknowledgement, schedule team orientation, or collect tax and bank documents. Use “Required document” for a document checklist item.</p>
       </ActionForm>
       <Table headings={['Type','Checklist item','Responsible','Due']} empty="No checklist items yet."
         rows={template.items.map((item) => ({ id: item.id, cells: [item.itemType === 'DOCUMENT' ? 'Document' : 'Task', <>{item.title}<small className="cell-detail">{item.description}</small></>, item.assigneeRole === 'OWNER' ? 'Company Owner' : roleNames[item.assigneeRole], `${item.dueAfterDays} days after start`] }))} />

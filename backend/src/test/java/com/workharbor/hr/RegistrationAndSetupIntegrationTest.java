@@ -26,7 +26,10 @@ import com.workharbor.hr.repository.EmployeePayrollDetailsRepository;
 import com.workharbor.hr.repository.EmployeePayrollDetailsChangeRequestRepository;
 import com.workharbor.hr.repository.PayrollSettingsRepository;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.text.PDFTextStripper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -48,6 +51,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterAll;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -321,6 +325,9 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.accountId").isNotEmpty()).andReturn();
         assertNotNull(registered.getResponse().getContentAsString());
         MockHttpSession ownerSession = login(ownerEmail, ownerPassword);
+        mvc.perform(multipart("/api/company-profile/logo").file(new MockMultipartFile("file", "company-logo.png",
+                        "image/png", tinyPng())).session(ownerSession).with(csrf()))
+                .andExpect(status().isNoContent());
         mvc.perform(get("/api/me").session(ownerSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("COMPANY_ADMIN"))
                 .andExpect(jsonPath("$.workspaceViews").value(org.hamcrest.Matchers.contains("COMPANY", "EMPLOYEE")));
@@ -365,7 +372,8 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(get("/api/invitations").session(managerSession)).andExpect(status().isForbidden());
 
         mvc.perform(post("/api/people").session(managerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json(new NewPerson("Taylor Employee", "employee@workharbor.test", "EMPLOYEE", null, java.time.LocalDate.of(2026, 1, 5), "Analyst", "Operations", null, null, null))))
+                        .content(json(new NewPerson("Taylor Employee", "employee@workharbor.test", "EMPLOYEE", null,
+                                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")), "Analyst", "Operations", null, null, null))))
                 .andExpect(status().isCreated());
         mvc.perform(get("/api/people").session(managerSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].email").value("employee@workharbor.test"));
@@ -386,6 +394,26 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(patch("/api/people/" + employeeId + "/profile").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(employeeProfile))
                 .andExpect(status().isNoContent());
+        mvc.perform(patch("/api/people/" + employeeId + "/lifecycle").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\",\"effectiveDate\":\"" + today + "\"}"))
+                .andExpect(status().isConflict());
+
+        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000}"))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}"))
+                .andExpect(status().isCreated());
+        addStartingSalary(ownerSession, employeeId, today.withDayOfMonth(1), "30000.00",
+                "[{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000},"
+                        + "{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}]");
+        mvc.perform(post("/api/people/" + employeeId + "/offer-letter/generate").session(ownerSession).with(csrf()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.category").value("OFFER_LETTER"));
+        mvc.perform(post("/api/people/" + employeeId + "/offer-acceptance").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("acceptedOn", today))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.setupUrl").isNotEmpty());
         mvc.perform(patch("/api/people/" + employeeId + "/lifecycle").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\",\"effectiveDate\":\"" + today + "\"}"))
                 .andExpect(status().isNoContent());
@@ -412,18 +440,7 @@ class RegistrationAndSetupIntegrationTest {
                         .param("month", String.valueOf(today.getMonthValue())).param("selfOnly", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].newNote").value("Manager self entry"));
-        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000}"))
-                .andExpect(status().isCreated());
-        mvc.perform(post("/api/people/" + employeeId + "/pay-components").session(ownerSession).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}"))
-                .andExpect(status().isCreated());
         addStartingSalary(ownerSession, managerId, today.withDayOfMonth(1), "40000.00", "[]");
-        addStartingSalary(ownerSession, employeeId, today.withDayOfMonth(1), "30000.00",
-                "[{\"name\":\"Transport allowance\",\"componentType\":\"EARNING\",\"monthlyAmount\":1000},"
-                        + "{\"name\":\"Monthly recovery\",\"componentType\":\"EMPLOYEE_DEDUCTION\",\"monthlyAmount\":100}]");
         ObjectNode payrollSettings = (ObjectNode) JSON.readTree(mvc.perform(get("/api/payroll/settings").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         payrollSettings.put("legalName", "Northwind Studio Pvt Ltd").put("lwfEnabled", true)
@@ -563,6 +580,11 @@ class RegistrationAndSetupIntegrationTest {
             assertTrue(text.contains("Monthly payslip"));
             assertTrue(text.contains("Taylor Employee"));
             assertTrue(text.contains(today.getMonthValue() == 2 ? "30275.00" : "30375.00"));
+            boolean containsLogo = false;
+            for (var name : document.getPage(0).getResources().getXObjectNames()) {
+                if (document.getPage(0).getResources().getXObject(name) instanceof PDImageXObject) containsLogo = true;
+            }
+            assertTrue(containsLogo, "The downloaded payslip should include the company's uploaded logo.");
         }
         mvc.perform(get("/api/payroll/my-payslips").session(employeeSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].netPay").value(today.getMonthValue() == 2 ? 30275 : 30375));
@@ -733,13 +755,20 @@ class RegistrationAndSetupIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"RECORD_OFFER\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("OFFERED"));
 
-        String hire = json(Map.of("startDate", LocalDate.now().plusDays(5).toString(), "department", "Operations"));
+        LocalDate startDate = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(5);
+        String hire = json(Map.of("startDate", startDate.toString(), "department", "Operations",
+                "monthlySalary", 42000, "salaryCurrency", "INR"));
         MvcResult hired = mvc.perform(post(candidatePath + "/hire").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(hire))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.email").value(email)).andReturn();
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.setupUrl").isEmpty()).andExpect(jsonPath("$.offerLetterDocumentId").isNotEmpty()).andReturn();
         JsonNode hireResult = JSON.readTree(hired.getResponse().getContentAsString());
-        assertTrue(LINK_TOKEN.matcher(hireResult.get("setupUrl").asText()).find());
         String employeeId = hireResult.get("employeeId").asText();
+        MvcResult accepted = mvc.perform(post("/api/people/" + employeeId + "/offer-acceptance").session(ownerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("acceptedOn",
+                                LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.setupUrl").isNotEmpty()).andReturn();
+        assertTrue(LINK_TOKEN.matcher(JSON.readTree(accepted.getResponse().getContentAsString()).get("setupUrl").asText()).find());
         mvc.perform(post(candidatePath + "/hire").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(hire))
                 .andExpect(status().isConflict());
@@ -765,9 +794,27 @@ class RegistrationAndSetupIntegrationTest {
         String ownerPassword = "CompanyOwnerPassword-123";
         String employeeEmail = "analyst@offer-onboarding.test";
         String employeePassword = "EmployeeAccountPassword-123";
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         registerRecruitingCompany(company, ownerEmail, ownerPassword);
         MockHttpSession owner = login(ownerEmail, ownerPassword);
+
+        MvcResult templateResponse = mvc.perform(post("/api/onboarding/templates").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "Employee starter", "targetRole", "EMPLOYEE"))))
+                .andExpect(status().isCreated()).andReturn();
+        String templateId = JSON.readTree(templateResponse.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(post("/api/onboarding/templates/" + templateId + "/items").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("itemType", "TASK", "title", "Prepare laptop and work email",
+                                "description", "Set up the employee's equipment and account.", "dueAfterDays", 0,
+                                "assigneeRole", "OWNER"))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/onboarding/templates/" + templateId + "/items").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("itemType", "DOCUMENT", "title", "Collect PAN and bank details",
+                                "description", "Collect the payroll documents needed for setup.", "dueAfterDays", 7,
+                                "assigneeRole", "EMPLOYEE"))))
+                .andExpect(status().isCreated());
 
         ObjectNode input = JSON.createObjectNode()
                 .put("name", "Taylor Analyst").put("email", employeeEmail).put("role", "EMPLOYEE")
@@ -777,11 +824,18 @@ class RegistrationAndSetupIntegrationTest {
         MvcResult created = mvc.perform(post("/api/people").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(input)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.offerLetterDocumentId").isNotEmpty())
-                .andExpect(jsonPath("$.setupUrl").isNotEmpty()).andReturn();
+                .andExpect(jsonPath("$.setupUrl").isEmpty()).andReturn();
         JsonNode employee = JSON.readTree(created.getResponse().getContentAsString());
         String employeePath = "/api/people/" + employee.get("id").asText();
         String documentId = employee.get("offerLetterDocumentId").asText();
         String documentPath = "/api/documents/" + documentId;
+        mvc.perform(get(employeePath + "/tasks").session(owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].title").value("Prepare laptop and work email"))
+                .andExpect(jsonPath("$[1].title").value("Collect PAN and bank details"));
+        mvc.perform(patch(employeePath + "/lifecycle").session(owner).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("status", "ACTIVE", "effectiveDate", today))))
+                .andExpect(status().isConflict());
         MvcResult downloaded = mvc.perform(get(documentPath).session(owner)).andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF)).andReturn();
         byte[] pdf = downloaded.getResponse().getContentAsByteArray();
@@ -796,7 +850,10 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.category").value("OFFER_LETTER"));
         mvc.perform(get(documentPath)).andExpect(status().isUnauthorized());
 
-        String token = tokenFrom(employee.get("setupUrl").asText());
+        MvcResult accepted = mvc.perform(post(employeePath + "/offer-acceptance").session(owner).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(Map.of("acceptedOn", today))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.setupUrl").isNotEmpty()).andReturn();
+        String token = tokenFrom(JSON.readTree(accepted.getResponse().getContentAsString()).get("setupUrl").asText());
         mvc.perform(post("/api/password/reset").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(json(new PasswordReset(token, employeePassword))))
                 .andExpect(status().isNoContent());
@@ -886,6 +943,15 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(post("/api/people/" + employeeId + "/salary-revisions")
                         .session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(revisionRequest))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.monthlyAmount").value(Double.parseDouble(monthlyAmount)));
+    }
+
+    private byte[] tinyPng() throws java.io.IOException {
+        BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, 0xff1c372d);
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            ImageIO.write(image, "png", output);
+            return output.toByteArray();
+        }
     }
 
     private String findAccount(JsonNode rows, String email) {

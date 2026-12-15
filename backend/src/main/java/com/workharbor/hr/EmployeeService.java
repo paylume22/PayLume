@@ -373,7 +373,10 @@ class EmployeeService {
 
     @Transactional
     void completeTask(HrService.Person actor, String employeeId, String taskId, boolean completed) {
-        requireSelfManagerOrAdmin(actor, employeeId);
+        if (actor.companyId() == null || !List.of(HrService.Role.COMPANY_ADMIN, HrService.Role.MANAGER, HrService.Role.EMPLOYEE)
+                .contains(actor.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Company task access is required.");
+        }
         int updated = jdbc.sql("""
                 UPDATE onboarding_tasks SET completed_at = :completed
                 WHERE id = :id AND employee_id = :employee AND company_id = :company
