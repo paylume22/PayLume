@@ -407,6 +407,7 @@ function Overview({ user, data, navigate, onRequest, refresh, personalView, canR
           id: item.id, cells: [item.employeeName, item.typeName, dateRange(item)],
         }))} />
     </Panel>
+    <MyOnboardingTasks tasks={data.onboardingTasks} refresh={refresh} />
   </div>
 
   const balances = data.balances || []
@@ -505,7 +506,7 @@ function Holidays({ list, leave, editable, canRequest, refresh, onRequest }) {
   </>
 }
 
-function EmployeeRecord({ employee, managers, people, close, refreshPeople, salaryManagementEnabled = false }) {
+function EmployeeRecord({ employee, managers, people, currentUser, managerMode = false, close, refreshPeople, salaryManagementEnabled = false }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [offerLetterError, setOfferLetterError] = useState('')
@@ -517,6 +518,15 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   useEffect(() => {
     let active = true
     const id = employee.id
+    if (managerMode) {
+      Promise.all([api(`/people/${id}/profile`), api(`/people/${id}/tasks`), api(`/people/${id}/reviews`)]).then(([profile, tasks, reviews]) => {
+        if (active) {
+          setData({ profile, tasks, reviews })
+          setError('')
+        }
+      }).catch((failure) => { if (active) setError(failure.message) })
+      return () => { active = false }
+    }
     const salaryRequests = salaryManagementEnabled
       ? [api(`/people/${id}/salary-revisions`), api(`/people/${id}/pay-components`)]
       : [Promise.resolve([]), Promise.resolve([])]
@@ -529,14 +539,16 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
       if (active) { setData({ profile, tasks, documents, balances, goals, reviews, development, history, absences, organization, types, salaryRevisions, payComponents }); setError('') }
     }).catch((failure) => { if (active) setError(failure.message) })
     return () => { active = false }
-  }, [employee.id, revision])
+  }, [employee.id, revision, managerMode, salaryManagementEnabled])
   if (error) return <Panel title={`HR record · ${employee.name}`}><p className="feedback error" role="alert">{error}</p><button className="secondary" onClick={close}>Back to directory</button></Panel>
   if (!data) return <p role="status" className="muted">Loading employee record…</p>
   const { profile, organization, types } = data
-  const offerLetter = data.documents.find((document) => document.category === 'OFFER_LETTER')
-  const offerAcceptance = data.history.find((event) => event.eventType === 'OFFER_ACCEPTED')
+  const offerLetter = (data.documents || []).find((document) => document.category === 'OFFER_LETTER')
+  const offerAcceptance = (data.history || []).find((event) => event.eventType === 'OFFER_ACCEPTED')
   const offerEffectiveDate = employee.startDate || localToday()
-  const salaryReadyForOffer = data.salaryRevisions.some((item) => item.effectiveFrom <= offerEffectiveDate)
+  const salaryReadyForOffer = (data.salaryRevisions || []).some((item) => item.effectiveFrom <= offerEffectiveDate)
+  if (managerMode) return <ManagerEmployeeRecord employee={employee} profile={profile} tasks={data.tasks} reviews={data.reviews}
+    currentUser={currentUser} close={close} refresh={refresh} />
   async function generateOfferLetter() {
     setGeneratingOfferLetter(true)
     setOfferLetterError('')
@@ -662,6 +674,63 @@ function EmployeeRecord({ employee, managers, people, close, refreshPeople, sala
   </>
 }
 
+function ManagerEmployeeRecord({ employee, profile, tasks, reviews, currentUser, close, refresh }) {
+  const [taskError, setTaskError] = useState('')
+  async function setTaskCompleted(task, completed) {
+    setTaskError('')
+    try {
+      await api(`/people/${employee.id}/tasks/${task.id}`, { method: 'PATCH', body: { completed } })
+      refresh()
+    } catch (failure) { setTaskError(failure.message) }
+  }
+  return <>
+    <div className="record-toolbar"><button className="secondary" onClick={close}>← Team directory</button><span className={`badge employee-${employee.employmentStatus.toLowerCase()}`}>{employee.employmentStatus.replace('_', ' ')}</span></div>
+    <Panel title={`Employee profile · ${employee.name}`} description="Team details for your direct report. Salary and payroll details are not available in the Manager workspace.">
+      <dl className="profile-details">
+        <div><dt>Work email</dt><dd>{employee.email}</dd></div><div><dt>Job title</dt><dd>{employee.jobTitle || '—'}</dd></div>
+        <div><dt>Department</dt><dd>{profile.department || employee.department || '—'}</dd></div><div><dt>Reports to</dt><dd>{employee.managerName || currentUser?.name || '—'}</dd></div>
+        <div><dt>Start date</dt><dd>{employee.startDate ? formatDate(employee.startDate) : '—'}</dd></div>
+        <div><dt>Employment type</dt><dd>{profile.employmentType?.replace('_', ' ') || '—'}</dd></div>
+        <div><dt>Team</dt><dd>{profile.team || '—'}</dd></div><div><dt>Location</dt><dd>{profile.location || '—'}</dd></div>
+        <div><dt>Probation ends</dt><dd>{profile.probationEndDate ? formatDate(profile.probationEndDate) : '—'}</dd></div>
+      </dl>
+    </Panel>
+    <Panel title="Onboarding checklist" description="Assign a task to yourself or this Employee, set a due date, and track completion.">
+      {taskError && <p className="feedback error" role="alert">{taskError}</p>}
+      <ActionForm className="panel-form" button="Add checklist item" onSuccess={refresh}
+        onSave={(body) => api(`/people/${employee.id}/tasks`, { method: 'POST', body: { ...body, dueDate: body.dueDate || null } })}>
+        <div className="form-grid">
+          <Field label="Type"><select name="taskType"><option value="TASK">Task</option><option value="DOCUMENT">Required document</option></select></Field>
+          <Field label="Task or document" name="title" maxLength={160} />
+          <Field label="Due date" name="dueDate" type="date" required={false} />
+          <Field label="Responsible person"><select name="assigneeId" defaultValue={employee.id}>
+            <option value={employee.id}>{employee.name} · Employee</option>
+            {currentUser && <option value={currentUser.id}>{currentUser.name} · Manager</option>}
+          </select></Field>
+        </div>
+        <Field label="Instructions" name="description" maxLength={500} required={false} />
+        <p className="muted setup-note">Examples: prepare a laptop and work email, grant Git or project-tool access, schedule a team introduction, complete a policy acknowledgement, or collect a required document.</p>
+      </ActionForm>
+      <Table headings={['Checklist item', 'Responsible', 'Due', 'Completed', 'Action']} empty="No onboarding tasks."
+        rows={tasks.map((task) => ({ id: task.id, cells: [<><span className="badge">{task.taskType === 'DOCUMENT' ? 'Document' : 'Task'}</span> {task.title}<small className="cell-detail">{task.description}</small></>,
+          task.assignedToName || '—', task.dueDate ? formatDate(task.dueDate) : '—', task.completedAt ? auditTime.format(new Date(task.completedAt)) : 'No',
+          task.assignedToId === currentUser?.id
+            ? <button className="text-button" onClick={() => setTaskCompleted(task, !task.completedAt)}>{task.completedAt ? 'Reopen' : 'Mark complete'}</button>
+            : <span className="muted">{task.completedAt ? 'Complete' : `Assigned to ${task.assignedToName || 'another user'}`}</span>] }))} />
+    </Panel>
+    <Panel title="Performance reviews" description="Record and review feedback for your direct report.">
+      <ActionForm className="panel-form" button="Record review" onSuccess={refresh}
+        onSave={(body) => api(`/people/${employee.id}/reviews`, { method: 'POST', body: { ...body, rating: body.rating ? Number(body.rating) : null } })}>
+        <div className="form-grid"><Field label="Period start" name="periodStart" type="date" /><Field label="Period end" name="periodEnd" type="date" />
+          <Field label="Rating (0–5)" name="rating" type="number" min="0" max="5" step="0.1" required={false} /></div>
+        <Field label="Summary" name="summary" maxLength={2000} />
+      </ActionForm>
+      <Table headings={['Period', 'Reviewer', 'Rating', 'Summary']} empty="No reviews."
+        rows={reviews.map((review) => ({ id: review.id, cells: [`${formatDate(review.periodStart)} – ${formatDate(review.periodEnd)}`, review.reviewerName, review.rating ?? '—', review.summary] }))} />
+    </Panel>
+  </>
+}
+
 function PeopleCsvImport({ refresh }) {
   const [rows, setRows] = useState([])
   const [errors, setErrors] = useState([])
@@ -756,7 +825,7 @@ function InvitationPanel({ list, refresh }) {
   </Panel>
 }
 
-function People({ list, refresh, managerMode = false, organization, invitations = [] }) {
+function People({ list, refresh, managerMode = false, organization, invitations = [], currentUser }) {
   const [role, setRole] = useState('MANAGER')
   const [employeeId, setEmployeeId] = useState(null)
   const [offboardingId, setOffboardingId] = useState(null)
@@ -786,7 +855,8 @@ function People({ list, refresh, managerMode = false, organization, invitations 
       setWorkingId(null)
     }
   }
-  if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
+  if (selectedRecord) return <EmployeeRecord employee={selectedRecord} managers={managers} people={list} currentUser={currentUser}
+    managerMode={managerMode} close={() => setRecordId(null)} refreshPeople={refresh} salaryManagementEnabled={!managerMode} />
   return <>
     <Panel title={managerMode ? 'Add an employee to your team' : 'Add a team member'} description="New employees enter onboarding. The Company Owner records offer acceptance before an Employee setup link is created. No email is sent during development.">
       <ActionForm className="panel-form onboarding-form" button={managerMode ? 'Add employee' : selectedRole === 'MANAGER' ? 'Add manager' : 'Add employee'} onSuccess={(result) => { setSetupUrl(result.setupUrl || ''); setOfferLetterDocumentId(result.offerLetterDocumentId || null); setEmployeeSetupPending(selectedRole === 'EMPLOYEE' && !result.setupUrl); setRole('MANAGER'); refresh() }}
@@ -828,8 +898,9 @@ function People({ list, refresh, managerMode = false, organization, invitations 
       {setupUrl && <SetupLinkCard url={setupUrl} offerLetterDocumentId={offerLetterDocumentId} />}
       {employeeSetupPending && !offerLetterDocumentId && <p className="feedback success" role="status">The Employee’s account setup link will be generated after the Company Owner adds the salary, issues the offer letter, and records acceptance. Open their employee record to continue.</p>}
     </Panel>
-    {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status']} empty="You have not added any employees yet."
-      rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' ')] }))} /></Panel>}
+    {managerMode && <Panel title="Your team"><Table headings={['Name','Email','Job title','Status','Record']} empty="You have not added any employees yet."
+      rows={list.map((person) => ({ id: person.id, cells: [person.name, person.email, person.jobTitle || '—', person.employmentStatus.replace('_', ' '),
+        <button className="text-button" onClick={() => setRecordId(person.id)}>Open record</button>] }))} /></Panel>}
     {managerMode ? null : <>
     <InvitationPanel list={invitations} refresh={refresh} />
     <PeopleCsvImport refresh={refresh} />
@@ -1703,7 +1774,7 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
       ? [['people', '/people'], ['holidays', '/holidays'], ['reviews', '/reviews'], ['audit', '/audit'], ['onboardingTasks', '/onboarding/my-tasks'],
         ['companyProfile', '/company-profile'], ['organization', '/organization'], ['policies', '/leave-policies'], ['invitations', '/invitations']]
       : user.role === 'MANAGER'
-        ? [['people', '/people'], ['reviews', '/reviews']]
+        ? [['people', '/people'], ['reviews', '/reviews'], ['onboardingTasks', '/onboarding/my-tasks']]
         : [['companies', '/companies']]
     const requests = page === 'overview' ? overviewRequests
       : page === 'account' ? []
@@ -1746,7 +1817,8 @@ function Page({ page, user, navigate, onSignOut, requestedDate, onRequest, perso
       canRequest={canRequestLeave && user.employmentStatus === 'ACTIVE'}
       refresh={refresh} onRequest={onRequest} />
     case 'leave-types': return <LeaveTypes list={data['leave-types']} refresh={refresh} />
-    case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations} refresh={refresh} managerMode={user.role === 'MANAGER'} />
+    case 'people': return <People list={data.people} organization={data.organization} invitations={data.invitations}
+      refresh={refresh} managerMode={user.role === 'MANAGER'} currentUser={user} />
     case 'recruitment': return <RecruitmentPage candidates={data.recruitment} people={data.people}
       departments={data.organization.departments} salaryCurrency={data.payrollSettings.currency}
       refresh={refresh} openPeople={() => navigate('people')} />

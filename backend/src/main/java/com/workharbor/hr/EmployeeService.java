@@ -107,7 +107,7 @@ class EmployeeService {
     }
 
     EmployeeProfile profile(HrService.Person actor, String employeeId) {
-        requireSelfOrAdmin(actor, employeeId);
+        requireSelfManagerOrAdmin(actor, employeeId);
         return jdbc.sql(PROFILE_QUERY + "WHERE a.id = :id AND a.company_id = :company")
                 .param("id", employeeId).param("company", actor.companyId()).query(EmployeeProfile.class).optional()
                 .orElseThrow(() -> notFound("Employee not found."));

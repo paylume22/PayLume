@@ -136,7 +136,14 @@ class EmployeeController {
     @GetMapping("/people/{employeeId}/profile")
     EmployeeService.EmployeeProfile profile(Principal principal, @PathVariable String employeeId) {
         HrService.Person actor = me(principal);
-        return withCurrentSalary(actor, employees.profile(actor, employeeId));
+        EmployeeService.EmployeeProfile profile = employees.profile(actor, employeeId);
+        if (actor.role() == HrService.Role.MANAGER && !actor.id().equals(employeeId)) {
+            return new EmployeeService.EmployeeProfile(profile.employeeId(), profile.name(), profile.workEmail(), profile.jobTitle(),
+                    profile.managerId(), null, null, null, null, null, profile.employmentType(), profile.department(), profile.departmentId(),
+                    profile.team(), profile.teamId(), profile.location(), profile.locationId(), profile.probationEndDate(),
+                    null, null, null);
+        }
+        return withCurrentSalary(actor, profile);
     }
 
     @PatchMapping("/people/{employeeId}/profile")

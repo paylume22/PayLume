@@ -390,7 +390,7 @@ class RegistrationAndSetupIntegrationTest {
         mvc.perform(patch("/api/people/" + managerId + "/profile").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(profile))
                 .andExpect(status().isNoContent());
-        String employeeProfile = "{\"employmentType\":\"FULL_TIME\"}";
+        String employeeProfile = "{\"employmentType\":\"FULL_TIME\",\"phone\":\"+91-9000000012\",\"personalEmail\":\"private@workharbor.test\",\"address\":\"Private home address\",\"emergencyContactName\":\"Private contact\",\"emergencyContactPhone\":\"+91-9000000013\"}";
         mvc.perform(patch("/api/people/" + employeeId + "/profile").session(ownerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(employeeProfile))
                 .andExpect(status().isNoContent());
@@ -418,6 +418,38 @@ class RegistrationAndSetupIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\",\"effectiveDate\":\"" + today + "\"}"))
                 .andExpect(status().isNoContent());
 
+        mvc.perform(get("/api/people/" + employeeId + "/profile").session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Taylor Employee"))
+                .andExpect(jsonPath("$.phone").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.personalEmail").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.address").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.emergencyContactName").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.emergencyContactPhone").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.salaryAmount").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.salaryCurrency").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(get("/api/people/" + employeeId + "/documents").session(managerSession))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/people/" + employeeId + "/salary-revisions").session(managerSession))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/people/" + employeeId + "/tasks").session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Prepare laptop\",\"description\":\"Set up the workstation\",\"taskType\":\"TASK\",\"assigneeId\":\"" + managerId + "\",\"dueDate\":\"" + today + "\"}"))
+                .andExpect(status().isCreated());
+        JsonNode managerTasks = JSON.readTree(mvc.perform(get("/api/people/" + employeeId + "/tasks").session(managerSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String managerTaskId = null;
+        for (JsonNode task : managerTasks) {
+            if ("Prepare laptop".equals(task.path("title").asText())) managerTaskId = task.path("id").asText();
+        }
+        assertNotNull(managerTaskId);
+        mvc.perform(patch("/api/people/" + employeeId + "/tasks/" + managerTaskId).session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"completed\":true}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/people/" + employeeId + "/reviews").session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"periodStart\":\"" + today.withDayOfMonth(1) + "\",\"periodEnd\":\"" + today + "\",\"rating\":4.5,\"summary\":\"Strong onboarding progress\"}"))
+                .andExpect(status().isCreated());
+
         mvc.perform(get("/api/payroll/settings").session(ownerSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.stateCode").value("KA"))
                 .andExpect(jsonPath("$.ptSalaryThreshold").value(25000));
@@ -432,6 +464,20 @@ class RegistrationAndSetupIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"workDate\":\"" + today
                                 + "\",\"status\":\"PRESENT\",\"note\":\"Manager self entry\"}"))
                 .andExpect(status().isOk());
+        mvc.perform(post("/api/attendance/confirm").session(managerSession).with(csrf())
+                        .param("year", String.valueOf(today.getYear())).param("month", String.valueOf(today.getMonthValue())))
+                .andExpect(status().isOk());
+        JsonNode confirmedTeamAttendance = JSON.readTree(mvc.perform(get("/api/attendance").session(managerSession)
+                        .param("year", String.valueOf(today.getYear())).param("month", String.valueOf(today.getMonthValue())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        boolean teamRecordConfirmedByManager = false;
+        for (JsonNode row : confirmedTeamAttendance) {
+            if (employeeId.equals(row.path("employeeId").asText())) {
+                teamRecordConfirmedByManager = "Morgan Manager".equals(row.path("confirmedBy").asText())
+                        && !row.path("confirmedAt").isMissingNode() && !row.path("confirmedAt").isNull();
+            }
+        }
+        assertTrue(teamRecordConfirmedByManager);
         mvc.perform(get("/api/attendance").session(managerSession).param("year", String.valueOf(today.getYear()))
                         .param("month", String.valueOf(today.getMonthValue())).param("selfOnly", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
@@ -474,6 +520,9 @@ class RegistrationAndSetupIntegrationTest {
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("DRAFT"))
                 .andExpect(jsonPath("$.employeeCount").value(2)).andReturn();
         String runId = JSON.readTree(draftResult.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(put("/api/people/" + employeeId + "/attendance").session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"workDate\":\"" + today + "\",\"status\":\"PRESENT\"}"))
+                .andExpect(status().isConflict());
         JsonNode payrollRows = JSON.readTree(mvc.perform(get("/api/payroll/runs/" + runId + "/items").session(ownerSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         String employeeItemId = findAccount(payrollRows, "employee@workharbor.test");
@@ -504,6 +553,19 @@ class RegistrationAndSetupIntegrationTest {
                         .content(json(new PasswordReset(employeeSetupToken, "EmployeeAccountPassword-123"))))
                 .andExpect(status().isNoContent());
         MockHttpSession employeeSession = login("employee@workharbor.test", "EmployeeAccountPassword-123");
+        LocalDate reportLeaveStart = today.plusMonths(1).with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.WEDNESDAY));
+        mvc.perform(post("/api/leave").session(employeeSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"ANNUAL\",\"start\":\"" + reportLeaveStart + "\",\"end\":\"" + reportLeaveStart + "\"}"))
+                .andExpect(status().isCreated());
+        JsonNode managerLeaveReviews = JSON.readTree(mvc.perform(get("/api/reviews").session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].employeeName").value("Taylor Employee"))
+                .andReturn().getResponse().getContentAsString());
+        String reportLeaveId = managerLeaveReviews.get(0).get("id").asText();
+        mvc.perform(patch("/api/reviews/" + reportLeaveId).session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\",\"note\":\"Approved by the reporting manager\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/reviews").session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("APPROVED"));
         String employeeBank = "/api/people/" + employeeId + "/payroll-details";
         mvc.perform(put(employeeBank).session(ownerSession).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pan\":\"SYNTHETIC-INVALID-PAN\"}"))
